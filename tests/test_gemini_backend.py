@@ -19,8 +19,9 @@ def make_backend(responses, seen):
         seen.append(json.loads(request.content))
         status, body = responses.pop(0)
         return httpx.Response(status, json=body)
+    # Tekrar deneme kapalı: her sahte yanıt tek bir HTTP isteğine karşılık gelir ve test beklemez.
     return OpenAICompatBackend("sys", "gemini-test", "KEY", "https://x.test/v1beta/openai",
-                               "low", transport=httpx.MockTransport(handler))
+                               "low", transport=httpx.MockTransport(handler), retries_per_model=0)
 
 
 def test_tool_call_and_self_correction():
