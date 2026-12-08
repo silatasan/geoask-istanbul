@@ -5,14 +5,17 @@ import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
+from urllib.parse import quote
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .config import settings
 from .db import Database
-from .errors import LocationError
+from .errors import LocationError, RecoverableError
+from .export import ExportError, safe_stem, to_geopackage, to_shapefile_zip
 from .guard import validate
 from .llm import (HISTORY_LIMITS, HISTORY_MAX_TURNS, AskFailed, LLMProviderError, SqlGenerator,
                   build_system_prompt, create_backend)
@@ -215,6 +218,46 @@ def ask(body: AskIn, request: Request):
         "sure_ms": ms,
         "sonuc": out.result,
     }
+
+
+class ExportIn(BaseModel):
+    sql: str = Field(min_length=1, max_length=20000)
+    format: Literal["shp", "gpkg"]
+    ad: str | None = Field(default=None, max_length=200)  # dosya adı kökü; sunucuda yeniden temizlenir
+
+
+EXPORT_TYPES = {"shp": ("application/zip", "zip"), "gpkg": ("application/geopackage+sqlite3", "gpkg")}
+
+
+@app.post("/api/export")
+def export(body: ExportIn, request: Request):
+    """Sonucu Shapefile (zip) veya GeoPackage olarak döndürür. SQL istemciden gelir: güvenilmez, guard'dan geçer
+    ve /api/ask ile aynı satır limiti, zaman aşımı ve rate limit uygulanır."""
+    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?")
+    limiter.check(client_ip.split(",")[0].strip())
+
+    t0 = time.perf_counter()
+    try:
+        res = state["db"].run(validate(body.sql))
+    except RecoverableError as e:
+        raise HTTPException(422, {"mesaj": f"Sorgu dışa aktarılamadı: {e}"}) from e
+
+    stem = safe_stem(body.ad)
+    try:
+        data = (to_shapefile_zip if body.format == "shp" else to_geopackage)(res["geojson"], res["columns"], stem)
+    except ExportError as e:
+        raise HTTPException(422, {"mesaj": str(e)}) from e
+
+    # Loga SQL yazılmaz: kullanıcı konumunun koordinatlarını içerebilir.
+    _log({"export": body.format, "rows": res["row_count"], "truncated": res["truncated"],
+          "ms": round((time.perf_counter() - t0) * 1000)})
+    media, ext = EXPORT_TYPES[body.format]
+    filename = f"{stem}.{ext}"
+    return Response(data, media_type=media, headers={
+        "Content-Disposition": f"attachment; filename=\"{filename}\"; filename*=UTF-8''{quote(filename)}",
+        "X-Satir-Sayisi": str(res["row_count"]),
+        "X-Kesildi": "1" if res["truncated"] else "0",
+    })
 
 
 app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
