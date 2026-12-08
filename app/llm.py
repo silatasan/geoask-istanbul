@@ -76,6 +76,10 @@ POPULATION (nufus)
 - Population density = nufus / alan_km2 (kişi/km²), rounded to whole numbers.
 - In mahalle-level per-person rankings very small populations give extreme values; also return nufus so the
   user can judge.
+- Ties: values often tie (e.g. several mahalleler with 0 parks). For "en düşük / en yüksek N" add a tie-breaker
+  to ORDER BY (nufus DESC: a larger population with the same value is the more notable case) so the answer is
+  stable, and if more rows tie at the cut-off than fit in N, say so in the explanation (e.g. "7 mahallede hiç
+  park yok, nüfusu en kalabalık 5'ini gösterdim").
 
 WHEN YOU CANNOT ANSWER
 - If the data cannot answer the question (e.g. prices, traffic, real-time data, travel-time comparisons or
