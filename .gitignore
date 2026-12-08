@@ -1,0 +1,12 @@
+.env
+__pycache__/
+.pytest_cache/
+cache/
+data/raw/*.geojson
+data/raw/*.csv
+data/raw/*.pbf
+*.pyc
+data/*.duckdb
+data/*.duckdb.wal
+data/query_log.jsonl
+data/.duckdb_extensions/
