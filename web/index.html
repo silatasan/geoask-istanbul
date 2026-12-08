@@ -13,7 +13,7 @@
   :root {
     --page: #f4f2ee; --paper: #ffffff; --ink: #14181f; --ink-2: #3a4150; --muted: #8a909a;
     --faint: #b4b8bf; --line: #e6e3de; --line-2: #d9d5ce; --navy: #0f2d52; --hl: #d63ccf;
-    --send: #e8475f; --err: #c2410c; --err-bg: #fff4ed;
+    --send: #e8475f; --err: #c2410c; --err-bg: #fff4ed; --me: #1a73e8;
     --sans: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     --serif: "Source Serif 4", Georgia, "Times New Roman", serif;
     --mono: "JetBrains Mono", ui-monospace, Consolas, Menlo, monospace;
@@ -176,6 +176,28 @@
 
   .maplibregl-ctrl-attrib { font-size: 10px; }
 
+  /* ---- konum ---- */
+  #loc { position: absolute; top: 14px; right: 14px; z-index: 2; display: flex; flex-direction: column;
+    align-items: flex-end; gap: 6px; }
+  .loc-bar { display: flex; background: var(--paper); border: 1px solid var(--line-2); border-radius: 8px;
+    box-shadow: 0 4px 16px rgba(20, 24, 31, .08); overflow: hidden; }
+  .loc-bar button { display: flex; align-items: center; gap: 6px; border: 0; background: none; padding: 7px 10px;
+    font-size: 12.5px; color: var(--ink-2); cursor: pointer; white-space: nowrap; }
+  .loc-bar button[hidden] { display: none; }
+  .loc-bar button + button { border-left: 1px solid var(--line); }
+  .loc-bar button:hover { background: #f6f4f1; color: var(--ink); }
+  .loc-bar button.on { background: #e8f0fe; color: #1a56c4; }
+  .loc-bar svg { width: 14px; height: 14px; flex: none; }
+  .loc-note { max-width: 250px; padding: 7px 10px; border-radius: 6px; background: var(--navy); color: #fff;
+    font-size: 12px; line-height: 1.35; box-shadow: 0 4px 16px rgba(20, 24, 31, .12); }
+  .loc-note:empty { display: none; }
+  .loc-note.err { background: var(--err); }
+  #loc.flash .loc-bar { animation: flash 0.6s 3; }
+  @keyframes flash { 50% { box-shadow: 0 0 0 4px rgba(26, 115, 232, .45); } }
+  .me { width: 18px; height: 18px; border-radius: 50%; background: var(--me); border: 3px solid #fff; cursor: grab;
+    box-shadow: 0 0 0 7px rgba(26, 115, 232, .22), 0 1px 4px rgba(0, 0, 0, .35); }
+  .me:active { cursor: grabbing; }
+
   @media (max-width: 760px) {
     #app { flex-direction: column; padding: 0; }
     #stage { flex: none; height: 52vh; border-radius: 0; border: 0; }
@@ -187,6 +209,8 @@
     .card-head .chev { display: block; }
     #card.collapsed .card-head .chev { transform: rotate(180deg); }
     #res-list.open { max-height: 40vh; }
+    #loc { top: 10px; right: 10px; }
+    .loc-bar .lbl { display: none; }   /* dar ekranda yalnızca simge (title açıklar) */
   }
 </style>
 </head>
@@ -208,6 +232,23 @@
         <div id="legend"></div>
       </div>
     </aside>
+    <div id="loc">
+      <div class="loc-bar" role="group" aria-label="Başlangıç konumu">
+        <button type="button" id="loc-gps" title="Tarayıcının konum bilgisini kullan">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="4.5"/><circle cx="8" cy="8" r="1.6" fill="currentColor"/><path d="M8 1v2.5M8 12.5V15M1 8h2.5M12.5 8H15"/></svg>
+          <span class="lbl">Konumumu kullan</span>
+        </button>
+        <button type="button" id="loc-pick" aria-pressed="false" title="Haritaya tıklayarak başlangıç noktası seç">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 15s5-4.6 5-8.5a5 5 0 00-10 0C3 10.4 8 15 8 15z"/><circle cx="8" cy="6.5" r="1.8"/></svg>
+          <span class="lbl">Haritadan seç</span>
+        </button>
+        <button type="button" id="loc-clear" hidden title="Konumu kaldır; sorularda ve rotada kullanılmaz">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+          <span>Konumu temizle</span>
+        </button>
+      </div>
+      <div class="loc-note" id="loc-note" role="status"></div>
+    </div>
   </div>
 
   <section id="side">
@@ -311,16 +352,90 @@ function setHover(id) {
 function hover(e) {
   const f = e.features[0];
   if (!f) return;
-  map.getCanvas().style.cursor = "pointer";
+  map.getCanvas().style.cursor = picking ? "crosshair" : "pointer";
   setHover(f.id);
   tipPopup.setLngLat(e.lngLat).setDOMContent(tipFor(f.properties)).addTo(map);
 }
 function unhover() {
   if (!mapReady) return;
-  map.getCanvas().style.cursor = "";
+  map.getCanvas().style.cursor = picking ? "crosshair" : "";
   setHover(null);
   tipPopup.remove();
 }
+
+/* ---------------- konum ---------------- */
+// Konum yalnızca kullanıcı açıkça seçince tutulur (sayfa yenilenince unutulur) ve "Konumu temizle" ile silinir.
+const IST = { lonMin: 27, lonMax: 31, latMin: 40, latMax: 42 };  // backend de bu aralık dışını reddeder
+let userLoc = null, picking = false, meMarker = null;
+const inIstanbul = (p) => !!p && p.lon >= IST.lonMin && p.lon <= IST.lonMax && p.lat >= IST.latMin && p.lat <= IST.latMax;
+
+function locNote(text, isErr) {
+  $("loc-note").textContent = text || "";
+  $("loc-note").classList.toggle("err", !!isErr);
+}
+
+function setLocation(lon, lat) {
+  userLoc = { lon: Number(lon.toFixed(6)), lat: Number(lat.toFixed(6)) };
+  if (!meMarker) {
+    const dot = el("div", "me");
+    dot.title = "Başlangıç konumu (sürükleyerek taşıyabilirsin)";
+    meMarker = new maplibregl.Marker({ element: dot, draggable: true }).setLngLat([lon, lat]).addTo(map);
+    meMarker.on("dragend", () => { const p = meMarker.getLngLat(); setLocation(p.lng, p.lat); });
+  } else {
+    meMarker.setLngLat([lon, lat]);
+  }
+  $("loc-clear").hidden = false;
+  locNote(inIstanbul(userLoc) ? "" : "Bu nokta İstanbul dışında; sorularda kullanılmayacak.", !inIstanbul(userLoc));
+}
+
+function clearLocation() {
+  userLoc = null;
+  if (meMarker) { meMarker.remove(); meMarker = null; }
+  $("loc-clear").hidden = true;
+  setPicking(false);
+  locNote("");
+}
+
+function setPicking(on) {
+  picking = on;
+  $("loc-pick").classList.toggle("on", on);
+  $("loc-pick").setAttribute("aria-pressed", String(on));
+  map.getCanvas().style.cursor = on ? "crosshair" : "";
+  if (on) locNote("Başlangıç noktası için haritaya tıkla. (Esc: vazgeç)");
+  else if ($("loc-note").textContent.startsWith("Başlangıç noktası için")) locNote("");
+}
+
+// Konum seçilmeden bir şey istendiğinde (ör. yol tarifi) düğmeleri kısa süre parlatır.
+function flashLoc() {
+  const box = $("loc");
+  box.classList.remove("flash");
+  void box.offsetWidth;
+  box.classList.add("flash");
+}
+
+$("loc-gps").onclick = () => {
+  setPicking(false);
+  if (!navigator.geolocation) { locNote("Tarayıcın konum paylaşımını desteklemiyor; haritadan seçebilirsin.", true); return; }
+  locNote("Konum alınıyor…");
+  $("loc-gps").disabled = true;
+  navigator.geolocation.getCurrentPosition((pos) => {
+    $("loc-gps").disabled = false;
+    const { longitude: lon, latitude: lat } = pos.coords;
+    setLocation(lon, lat);
+    map.flyTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 14), duration: 800 });
+  }, (err) => {
+    $("loc-gps").disabled = false;
+    locNote(err.code === 1 ? "Konum izni verilmedi; haritadan seçebilirsin." : "Konum alınamadı; haritadan seçebilirsin.", true);
+  }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
+};
+$("loc-pick").onclick = () => setPicking(!picking);
+$("loc-clear").onclick = () => clearLocation();
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && picking) setPicking(false); });
+map.on("click", (e) => {
+  if (!picking) return;
+  setLocation(e.lngLat.lng, e.lngLat.lat);
+  setPicking(false);
+});
 
 /* ---- adlar ---- */
 const KAT_AD = {
