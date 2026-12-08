@@ -209,6 +209,7 @@ def ask(body: AskIn, request: Request):
         "aciklama": out.explanation,
         "oneri": out.oneri,
         "rota": out.rota,
+        "baslik": out.baslik,
         "deneme": out.attempts,
         "sure_ms": ms,
         "sonuc": out.result,

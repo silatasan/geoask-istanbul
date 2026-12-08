@@ -151,6 +151,19 @@ def test_coordinates_typed_by_user_are_allowed():
     assert r.status_code == 200 and r.json()["deneme"] == 1
 
 
+def test_baslik_is_returned():
+    c = make_client([("SELECT ad, geom FROM poi WHERE kategori='eczane'", "Eczaneleri buldum.", None, None,
+                      "Kağıthane'deki eczaneler")])
+    r = c.post("/api/ask", json={"soru": "Kağıthanedeki eczaneleri sorgula bi bakayım"})
+    assert r.status_code == 200 and r.json()["baslik"] == "Kağıthane'deki eczaneler"
+
+
+def test_baslik_is_null_when_model_gives_none():
+    c = make_client([("SELECT ad, geom FROM poi", "ok")])
+    r = c.post("/api/ask", json={"soru": "test sorusu"})
+    assert r.status_code == 200 and r.json()["baslik"] is None
+
+
 def test_static_and_examples():
     c = make_client([])
     assert c.get("/api/ornekler").status_code == 200

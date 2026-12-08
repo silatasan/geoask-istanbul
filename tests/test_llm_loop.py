@@ -15,12 +15,14 @@ class FakeClient:
 
     def _create(self, **kw):
         self.calls.append(kw)
-        sql, expl, *rest = self.answers.pop(0)  # (sql, açıklama[, oneri[, rota]])
+        sql, expl, *rest = self.answers.pop(0)  # (sql, açıklama[, oneri[, rota[, baslik]]])
         inp = {"sql": sql, "explanation": expl}
         if rest and rest[0] is not None:
             inp["oneri"] = rest[0]
-        if len(rest) > 1:
+        if len(rest) > 1 and rest[1] is not None:
             inp["rota"] = rest[1]
+        if len(rest) > 2:
+            inp["baslik"] = rest[2]
         block = SimpleNamespace(type="tool_use", id=f"t{len(self.calls)}", input=inp)
         return SimpleNamespace(content=[block])
 
@@ -97,6 +99,37 @@ def test_rota_is_false_without_sql():
     out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask("bana en yakın eczaneye yol tarifi",
                                                                        lambda s: (s, {}))
     assert out.sql is None and out.rota is False
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("Kağıthane'deki eczaneler", "Kağıthane'deki eczaneler"),
+    ("  Taksim çevresindeki   duraklar ", "Taksim çevresindeki duraklar"),   # boşluklar toparlanır
+    (None, None), ("", None),
+])
+def test_baslik_is_parsed(raw, expected):
+    client = FakeClient([("SELECT 1 AS x", "ok", None, None, raw)])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask("q", lambda s: (s, {"row_count": 1}))
+    assert out.baslik == expected
+
+
+def test_long_baslik_is_clipped_to_40():
+    uzun = "Kağıthane ilçesindeki tüm nöbetçi ve normal eczanelerin listesi"
+    client = FakeClient([("SELECT 1 AS x", "ok", None, None, uzun)])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask("q", lambda s: (s, {"row_count": 1}))
+    assert len(out.baslik) == 40 and out.baslik.endswith("…") and uzun.startswith(out.baslik[:-1])
+
+
+def test_baslik_is_kept_without_sql():
+    client = FakeClient([("", "Konum kapalı.", None, None, "Konuma en yakın eczane")])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask("bana en yakın eczane", lambda s: (s, {}))
+    assert out.sql is None and out.baslik == "Konuma en yakın eczane"
+
+
+def test_tool_schema_requires_baslik():
+    client = FakeClient([("SELECT 1 AS x", "ok")])
+    SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask("q", lambda s: (s, {"row_count": 1}))
+    schema = client.calls[0]["tools"][0]["input_schema"]
+    assert schema["properties"]["baslik"]["type"] == "string" and "baslik" in schema["required"]
 
 
 def test_retries_after_error_then_succeeds():

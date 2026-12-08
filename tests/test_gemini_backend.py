@@ -88,6 +88,18 @@ def test_konum_and_rota_with_openai_compat():
     assert out.rota is True
 
 
+def test_baslik_with_openai_compat():
+    seen = []
+    body = tool_msg("SELECT 5", "Kağıthane'deki eczaneleri buldum.", "c1")
+    body["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] = json.dumps(
+        {"sql": "SELECT 5", "explanation": "Kağıthane'deki eczaneleri buldum.", "baslik": "Kağıthane'deki eczaneler"})
+    be = make_backend([(200, body)], seen)
+    out = SqlGenerator(be).ask("Kağıthanedeki eczaneleri sorgula bi bakayım", lambda s: (s, {"row_count": 1}))
+    params = seen[0]["tools"][0]["function"]["parameters"]
+    assert params["properties"]["baslik"]["type"] == "string" and "baslik" in params["required"]
+    assert out.baslik == "Kağıthane'deki eczaneler"
+
+
 @pytest.mark.parametrize("status,needle", [(429, "kota"), (401, "anahtar"), (500, "500")])
 def test_provider_errors(status, needle):
     be = make_backend([(status, {"error": "x"})], [])

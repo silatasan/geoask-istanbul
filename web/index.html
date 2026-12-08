@@ -138,7 +138,8 @@
   .item .txt { flex: 1; min-width: 0; }
   .item .nm, .item .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .item .nm { font-size: 13.5px; font-weight: 600; line-height: 1.25; }
-  .item .nm.unnamed { font-weight: 500; color: var(--ink-2); font-style: italic; }
+  .item .nm.unnamed { font-weight: 500; color: var(--muted); font-style: italic; }
+  table.res td.unnamed { color: var(--muted); font-style: italic; }
   .item .sub { font-size: 12px; color: var(--muted); line-height: 1.3; margin-top: 1px; }
   .item .val { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; flex: none; }
   .item .val.dist { font-weight: 500; color: var(--ink-2); font-size: 12.5px; }
@@ -205,7 +206,8 @@
   #route.err { background: var(--err-bg); }
   .rt-top { display: flex; align-items: flex-start; gap: 8px; }
   .rt-txt { flex: 1; min-width: 0; }
-  #rt-main { display: block; font-size: 15px; font-weight: 600; color: #1a56c4; font-variant-numeric: tabular-nums; }
+  #rt-main { display: block; font-size: 13.5px; font-weight: 600; line-height: 1.35; color: #1a56c4;
+    font-variant-numeric: tabular-nums; }
   #rt-main:empty { display: none; }
   #rt-sub { display: block; font-size: 12.5px; color: var(--ink-2); line-height: 1.4; margin-top: 1px; }
   #route.err #rt-sub { color: var(--err); }
@@ -458,8 +460,9 @@ function setLocation(lon, lat) {
   $("loc-clear").hidden = false;
   locNote(inIstanbul(userLoc) ? "" : "Bu nokta İstanbul dışında; sorularda kullanılmayacak.", !inIstanbul(userLoc));
   // Konum beklenen bir yol tarifi varsa şimdi çiz; konum taşındıysa mevcut rotayı yenile.
-  if (pendingRoute) routeTo(pendingRoute.f, pendingRoute.cb);
-  else if (route) routeTo(route.f, route.cb);
+  resortCurrent();
+  if (pendingRoute) routeTo(pendingRoute.f, pendingRoute.cb, pendingRoute.st);
+  else if (route) routeTo(route.f, route.cb, route.st);
 }
 
 function clearLocation() {
@@ -469,6 +472,7 @@ function clearLocation() {
   $("loc-clear").hidden = true;
   setPicking(false);
   locNote("");
+  resortCurrent();
 }
 
 function setPicking(on) {
@@ -549,13 +553,14 @@ function showRoute({ main = "", sub = "", err = false, loading = false }) {
 
 function clearRoute() {
   routeSeq++;
-  if (route && !route.done && route.cb) route.cb({ cancelled: true });
+  if (route && !route.done && route.cb) route.cb({ cancelled: true, f: route.f });
   route = null;
   pendingRoute = null;
   $("route").hidden = true;
   if (mapReady) map.getSource("route").setData(EMPTY);
 }
-$("rt-close").onclick = () => clearRoute();
+// Rota kapatılınca harita tekrar tüm sonuçlara sığar.
+$("rt-close").onclick = () => { clearRoute(); fitResults(current); };
 
 function setMode(mode) {
   travelMode = mode;
@@ -628,25 +633,29 @@ function pointOnSurface(poly) {
   return ring[0];
 }
 
-// cb (isteğe bağlı): sonuç {ok, distance, duration, mode} | {ok:false, msg} | {pending} | {cancelled} ile çağrılır.
-async function routeTo(f, cb) {
-  if (!f || !f.geometry) return;
+// f: hedef obje. st verilirse hedef otomatik seçilir (konuma en yakın isimli kayıt, konum gelince hesaplanır).
+// cb (isteğe bağlı): {ok, f, distance, duration, mode} | {ok:false, f, msg} | {pending, f} | {cancelled, f} ile çağrılır.
+async function routeTo(f, cb, st) {
   pinPopup.remove();
-  const name = displayName(f.properties).text;
-  if (route && !route.done && route.cb && route.cb !== cb) route.cb({ cancelled: true });
+  if (route && !route.done && route.cb && route.cb !== cb) route.cb({ cancelled: true, f: route.f });
   if (!userLoc) {
-    pendingRoute = { f, cb };
-    showRoute({ sub: `“${name}” için yol tarifi: önce başlangıç konumunu seç (“Konumumu kullan” ya da “Haritadan seç”).` });
+    if (!f && !st) return;
+    pendingRoute = { f, cb, st };
+    const what = !st && f ? `“${displayName(f.properties).text}” için yol tarifi` : "Yol tarifi";
+    showRoute({ sub: `${what}: önce başlangıç konumunu seç (“Konumumu kullan” ya da “Haritadan seç”).` });
     flashLoc();
-    if (cb) cb({ pending: true });
+    if (cb) cb({ pending: true, f: st ? null : f });
     return;
   }
+  if (st) f = nearestNamed(st);
+  if (!f || !f.geometry) return;
+  const dest = displayName(f.properties);
   pendingRoute = null;
   const seq = ++routeSeq;
   const mode = travelMode;
   const target = repPoint(f.geometry);
   const from = [userLoc.lon, userLoc.lat];
-  route = { f, mode, cb, done: false };
+  route = { f, mode, cb, st, done: false };
   if (mapReady) map.getSource("route").setData(EMPTY);  // yeni rota eskisini siler
   showRoute({ sub: `${MODE_AD[mode]} rota hesaplanıyor…`, loading: true });
 
@@ -666,17 +675,19 @@ async function routeTo(f, cb) {
       { type: "Feature", geometry: rt.geometry, properties: {} },
       { type: "Feature", geometry: { type: "Point", coordinates: target }, properties: {} },
     ] });
-    showRoute({ main: `${fmtKm(rt.distance)} · ${fmtMin(rt.duration)}`,
-                sub: `${MODE_AD[mode]} · ${name}${mode === "car" ? " · trafik hariç" : ""}` });
+    // "Alara Eczanesi'ne · 0,8 km · 11 dk yaya"
+    const to = (dest.named && dative(dest.text)) || dest.text;
+    showRoute({ main: `${to} · ${fmtKm(rt.distance)} · ${fmtMin(rt.duration)} ${mode === "car" ? "araç" : "yaya"}`,
+                sub: mode === "car" ? "Trafik hariç" : "" });
     const b = bbox({ features: [{ geometry: rt.geometry }, { geometry: { type: "Point", coordinates: from } }] });
     map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: mapPadding(), maxZoom: 16.5, duration: 900 });
     route.done = true;
-    if (cb) cb({ ok: true, distance: rt.distance, duration: rt.duration, mode });
+    if (cb) cb({ ok: true, f, distance: rt.distance, duration: rt.duration, mode });
   } catch (e) {
     if (seq !== routeSeq) return;
     route = null;
     showRoute({ sub: `Rota hesaplanamadı: ${msg}`, err: true });
-    if (cb) cb({ ok: false, msg });
+    if (cb) cb({ ok: false, f, msg });
   } finally {
     clearTimeout(timer);
   }
@@ -694,9 +705,11 @@ const KAT_AD = {
 const filled = (v) => v !== undefined && v !== null && v !== "" && v !== "null";
 const katAd = (k) => KAT_AD[k] || String(k).replace(/_/g, " ");
 
+// __kat: sonuçta kategori sütunu yoksa SQL'in süzdüğü tek kategori (prepare'de eklenir)
 function displayName(p) {
   if (filled(p.ad)) return { text: String(p.ad), named: true };
-  if (filled(p.kategori)) return { text: "Adsız " + katAd(p.kategori), named: false };
+  const k = filled(p.kategori) ? p.kategori : p.__kat;
+  if (filled(k)) return { text: "Adsız " + katAd(k), named: false };
   return { text: "Adsız kayıt", named: false };
 }
 function placeLine(p, name) {
@@ -720,9 +733,9 @@ function tipFor(p, f) {
     h.appendChild(m);
   }
   box.appendChild(h);
-  const skip = new Set(["ad", "deger", "mahalle", "ilce", "__rank"]);
+  const skip = new Set(["ad", "deger", "mahalle", "ilce"]);
   for (const [k, v] of Object.entries(p)) {
-    if (skip.has(k) || !filled(v) || typeof v === "object") continue;
+    if (skip.has(k) || k.startsWith("__") || !filled(v) || typeof v === "object") continue;
     const r = el("div", "tip-r");
     const dist = k === "mesafe_m" && Number.isFinite(Number(v));
     r.appendChild(el("span", null, dist ? "kuş uçuşu" : k.replace(/_/g, " ")));
@@ -753,21 +766,9 @@ function prepare(data) {
   const vals = feats.map((f) => Number(f.properties.deger));
   const metric = feats.length > 0 && vals.some(Number.isFinite);
 
-  // Liste sırası: deger varsa SQL'in yönüne uy (artan sıralıysa küçükten büyüğe), yoksa sonuç sırası
-  let order = feats.map((_, i) => i), dir = "desc";
-  if (metric) {
-    const finite = vals.filter(Number.isFinite);
-    const asc = finite.length > 1 && finite.every((v, i) => i === 0 || v >= finite[i - 1]) && finite[0] !== finite[finite.length - 1];
-    dir = asc ? "asc" : "desc";
-    order.sort((a, b) => {
-      const va = vals[a], vb = vals[b];
-      if (!Number.isFinite(va)) return 1;
-      if (!Number.isFinite(vb)) return -1;
-      return dir === "asc" ? va - vb : vb - va;
-    });
-  }
-  order.forEach((idx, r) => { feats[idx].properties.__rank = r + 1; });
-  const ranked = order.map((i) => feats[i]);
+  // Kategori sütunu yoksa ve SQL tek bir kategoriye süzüyorsa adsız kayıtlar "Adsız eczane" diye anılır.
+  const sqlCats = [...new Set([...(data.sql || "").matchAll(/kategori\s*=\s*'([a-z_]+)'/gi)].map((m) => m[1]))];
+  if (sqlCats.length === 1) feats.forEach((f) => { if (!filled(f.properties.kategori)) f.properties.__kat = sqlCats[0]; });
 
   // Kategoriler: birden fazlaysa (ve deger yoksa) her biri ayrı renk alır
   const catCount = new Map();
@@ -776,10 +777,56 @@ function prepare(data) {
   const catColor = new Map(cats.map(([k], i) => [k, CAT_COLORS[i] || OTHER]));
 
   const types = new Set(feats.map((f) => f.geometry && f.geometry.type));
-  return { fc: { type: "FeatureCollection", features: feats }, ranked, metric, dir,
-           vals: vals.filter(Number.isFinite), data, cats, catColor,
-           multiCat: !metric && cats.length > 1,
-           polys: types.has("Polygon") || types.has("MultiPolygon") };
+  const st = { fc: { type: "FeatureCollection", features: feats }, ranked: [], metric,
+               vals: vals.filter(Number.isFinite), data, cats, catColor,
+               multiCat: !metric && cats.length > 1,
+               polys: types.has("Polygon") || types.has("MultiPolygon") };
+  orderFeatures(st);
+  return st;
+}
+
+// Liste sırası: isimli kayıtlar önce, adsızlar sonda. İçinde: deger varsa azalan; yoksa konum açıksa
+// kuş uçuşu mesafe (haversine) artan; o da yoksa ada göre Türkçe alfabetik.
+function orderFeatures(st) {
+  const here = userLoc ? [userLoc.lon, userLoc.lat] : null;
+  st.fc.features.forEach((f) => {
+    f.properties.__dist = here && f.geometry ? Math.round(haversine(here, repPoint(f.geometry))) : null;
+  });
+  const nameOf = (f) => displayName(f.properties);
+  const val = (f) => Number(f.properties.deger);
+  const dist = (f) => (f.properties.__dist === null ? Infinity : f.properties.__dist);
+  const cmp = st.metric
+    ? (a, b) => (Number.isFinite(val(b)) - Number.isFinite(val(a))) || (val(b) - val(a)) || 0
+    : here ? (a, b) => dist(a) - dist(b)
+    : (a, b) => nameOf(a).text.localeCompare(nameOf(b).text, "tr");
+  st.ranked = [...st.fc.features].sort((a, b) => (nameOf(b).named - nameOf(a).named) || cmp(a, b));
+  st.ranked.forEach((f, r) => { f.properties.__rank = r + 1; });
+}
+
+function haversine(a, b) {
+  const R = 6371008.8, rad = Math.PI / 180;
+  const dLat = (b[1] - a[1]) * rad, dLon = (b[0] - a[0]) * rad;
+  const s = Math.sin(dLat / 2) ** 2 + Math.cos(a[1] * rad) * Math.cos(b[1] * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(s));
+}
+
+// Otomatik rota hedefi: konuma en yakın isimli kayıt (isimli yoksa en yakın kayıt; konum yoksa listedeki ilk).
+function nearestNamed(st) {
+  const withGeom = st.ranked.filter((f) => f.geometry);
+  const named = withGeom.filter((f) => displayName(f.properties).named);
+  const pool = named.length ? named : withGeom;
+  if (!pool.length) return null;
+  if (!userLoc) return pool[0];
+  const here = [userLoc.lon, userLoc.lat];
+  const d = (f) => haversine(here, repPoint(f.geometry));
+  return pool.reduce((a, b) => (d(b) < d(a) ? b : a));
+}
+
+// Konum seçilince/değişince/temizlenince haritadaki sonucun listesi yeniden sıralanır.
+function resortCurrent() {
+  if (!current || !current.fc.features.length) return;
+  orderFeatures(current);
+  renderList(current);
 }
 
 function breaks(vals) {
@@ -831,9 +878,14 @@ function draw(st) {
   map.setPaintProperty("res-line", "line-width", st.metric || st.multiCat ? 0.6 : 1.2);
   map.setPaintProperty("res-point", "circle-color", ["case", isHover, HL, color]);
   renderCard(st);
+  fitResults(st);
+}
 
+// Haritayı sonucun tamamına sığdırır ("bana en yakın ..." sonuçlarında başlangıç noktası da görünür).
+function fitResults(st) {
+  if (!mapReady || !st) return;
   let b = bbox(st.fc);
-  const k = st.data._konum;  // "bana en yakın ..." sonuçlarında başlangıç noktası da görünsün
+  const k = st.data._konum;
   if (b && k) b = [Math.min(b[0], k.lon), Math.min(b[1], k.lat), Math.max(b[2], k.lon), Math.max(b[3], k.lat)];
   if (b) map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: mapPadding(), maxZoom: 15.5, duration: 900 });
 }
@@ -882,7 +934,8 @@ function renderCard(st) {
 
   const res = st.data.sonuc;
   const total = res ? res.row_count : st.fc.features.length;
-  $("card-title").textContent = shortTitle(st.data);
+  // Modelin verdiği kısa başlık (baslik); yoksa sorudan türetilir.
+  $("card-title").textContent = st.data.baslik || shortTitle(st.data);
   $("card-count").textContent = `${fmt(total)}${res && res.truncated ? "+" : ""} sonuç`;
   renderList(st);
   renderLegend(st);
@@ -910,10 +963,7 @@ function renderList(st) {
     if (sub) txt.appendChild(el("div", "sub", sub));
     row.appendChild(txt);
     if (st.metric && Number.isFinite(Number(p.deger))) row.appendChild(el("span", "val", fmt(Number(p.deger))));
-    else if (filled(p.mesafe_m) && Number.isFinite(Number(p.mesafe_m))) {
-      const m = Number(p.mesafe_m);
-      row.appendChild(el("span", "val dist", fmtDist(m)));
-    }
+    else if (filled(p.__dist)) row.appendChild(el("span", "val dist", fmtDist(p.__dist)));  // konuma kuş uçuşu
     const go = el("button", "go");
     go.type = "button";
     go.title = "Yol tarifi";
@@ -1062,8 +1112,10 @@ function renderSuccess(t, data) {
   } else {
     node.appendChild(el("div", "step", `Mevcut veriyle cevaplanamıyor · ${sec} sn`));
   }
+  const st = prepare(data);
+  t.state = st;
   if (res && res.rows.length) {
-    const sum = summaryText(prepare(data), res);
+    const sum = summaryText(st, res);
     if (sum) node.appendChild(el("p", "summary", sum));
   }
   if (data.aciklama) node.appendChild(el("p", "prose", data.aciklama));
@@ -1072,26 +1124,19 @@ function renderSuccess(t, data) {
     node.appendChild(el("p", "prose", "Sorgu çalıştı ama hiçbir sonuç dönmedi."));
   }
   if (res && res.rows.length) {
-    const st = prepare(data);
-    t.state = st;
     node.appendChild(resultTable(st, res));
-    t.qn.classList.add("clickable");
     t.qn.title = "Bu sonucu haritada göster";
-    t.qn.onclick = () => activate(t);
-    draw(st);
-  } else {
-    t.state = prepare(data);
-    t.qn.classList.add("clickable");
-    t.qn.onclick = () => activate(t);
-    draw(t.state);
   }
+  t.qn.classList.add("clickable");
+  t.qn.onclick = () => activate(t);
+  draw(st);
   if (data.oneri) {
     const chip = el("button", "oneri");
     chip.type = "button";
     chip.title = "Bu soruyu sor";
     chip.appendChild(el("span", "ar", "↳"));
     chip.appendChild(el("span", null, data.oneri));
-    // Yol tarifi önerisi: sonuç zaten elimizde, LLM'e sormadan ilk sonuca rota çizilir.
+    // Yol tarifi önerisi: sonuç zaten elimizde, LLM'e sormadan en yakın isimli kayda rota çizilir.
     chip.onclick = () => (isRouteText(data.oneri) && hasResults(t) ? routeWithNote(t, data.oneri) : ask(data.oneri));
     node.appendChild(chip);
   }
@@ -1112,11 +1157,14 @@ function summaryText(st, res) {
     if (withV.length === 1) return `${nm(hi)}: ${fmt(+hi.deger)}`;
     return `En yüksek: ${nm(hi)} (${fmt(+hi.deger)}) · en düşük: ${nm(lo)} (${fmt(+lo.deger)})`;
   }
-  const withD = rows.filter((p) => num(p.mesafe_m));
+  // Mesafe: konum açıksa listedekiyle aynı (haversine), değilse SQL'in mesafe_m'si. En yakın: önce isimliler.
+  const dist = (p) => (num(p.__dist) ? +p.__dist : num(p.mesafe_m) ? +p.mesafe_m : null);
+  const withD = rows.filter((p) => dist(p) !== null);
   if (withD.length) {
-    const near = withD.reduce((a, b) => (+b.mesafe_m < +a.mesafe_m ? b : a));
-    if (res.row_count === 1) return `En yakın: ${nm(near)} · kuş uçuşu ${fmtDist(+near.mesafe_m)}`;
-    return `${total} sonuç · en yakını ${nm(near)} (${fmtDist(+near.mesafe_m)})`;
+    const named = withD.filter((p) => displayName(p).named);
+    const near = (named.length ? named : withD).reduce((a, b) => (dist(b) < dist(a) ? b : a));
+    if (res.row_count === 1) return `En yakın: ${nm(near)} · kuş uçuşu ${fmtDist(dist(near))}`;
+    return `${total} sonuç · en yakını ${nm(near)} (${fmtDist(dist(near))})`;
   }
   return res.row_count === 1 ? `1 sonuç: ${nm(rows[0])}` : `${total} sonuç`;
 }
@@ -1157,27 +1205,28 @@ function routeLabel(f) {
   return d ? `${d} yol tarifi` : `${n.text} için yol tarifi`;
 }
 
-// Önceki sonucun ilk satırına (veya verilen objeye) rota çizer ve sohbete tek satır ekler.
-function routeWithNote(t, text, f = t.state.ranked[0]) {
+// Açık yol tarifi isteği: verilen objeye, verilmezse konuma en yakın isimli kayda rota çizer ve sohbete
+// tek satır ekler. Hedef konum seçildiğinde belirlenebileceği için satır metni sonuçla birlikte yazılır.
+function routeWithNote(t, text, f = null) {
   turns.forEach((x) => x.node.classList.toggle("inactive", x !== t));
   if (current !== t.state) { draw(t.state); history.replaceState(null, "", "?q=" + encodeURIComponent(t.q)); }
   const mode = modeFromText(text);
   if (mode) setMode(mode);
-  const label = routeLabel(f);
   const note = el("div", "route-note loading");
   note.innerHTML = ICON_GO;
-  const span = el("span", null, `${label} hesaplanıyor…`);
+  const span = el("span", null, f ? `${routeLabel(f)} hesaplanıyor…` : "Yol tarifi hesaplanıyor…");
   note.appendChild(span);
   $("thread").appendChild(note);
   note.scrollIntoView({ block: "end" });
   routeTo(f, (r) => {
+    const label = r.f ? routeLabel(r.f) : "Yol tarifi";
     note.classList.toggle("loading", false);
     note.classList.toggle("err", !!(r.msg || r.cancelled));
     if (r.ok) span.textContent = `${label}: ${fmtKm(r.distance)} · ${fmtMin(r.duration)} (${r.mode === "car" ? "araç" : "yaya"})`;
     else if (r.pending) { span.textContent = `${label}: önce başlangıç konumunu seç.`; note.classList.add("loading"); }
     else if (r.cancelled) span.textContent = `${label} iptal edildi.`;
     else span.textContent = `${label} alınamadı: ${r.msg}`;
-  });
+  }, f ? null : t.state);
 }
 
 // Model rota istedi ve ilk sonuç önceki turda zaten listelenmişse o objeyi döndürür.
@@ -1210,6 +1259,10 @@ function resultTable(st, res) {
       cols.forEach((c) => {
         const v = r.props[c];
         const num = typeof v === "number";
+        if (c === "ad" && !filled(v)) {  // adsız kayıt: "Adsız eczane", gri/italik
+          tr.appendChild(el("td", "unnamed", displayName(r.props).text));
+          return;
+        }
         const txt = v === null || v === undefined ? "—" : c === "mesafe_m" && num ? fmtDist(v) : num ? fmt(v) : String(v);
         tr.appendChild(el("td", num ? "n" : "", txt));
       });
@@ -1273,6 +1326,7 @@ async function ask(q) {
   // Konum yalnızca kullanıcı açtıysa ve İstanbul çevresindeyse gönderilir.
   const konum = inIstanbul(userLoc) ? { lon: userLoc.lon, lat: userLoc.lat } : null;
   const prev = turns.find((x) => x.state && x.state === current);  // haritada gösterilen tur
+  clearRoute();  // yeni soru: önceki rota kalkar (rota yalnızca açıkça istenince çizilir)
   const t = newTurn(q);
   try {
     const body = { soru: q, gecmis };
@@ -1289,7 +1343,7 @@ async function ask(q) {
     if (dup) {
       t.node.remove();
       turns.splice(turns.indexOf(t), 1);
-      routeWithNote(prev, q, dup);
+      routeWithNote(prev, q, displayName(dup.properties).named ? dup : null);
       return;
     }
     history.replaceState(null, "", "?q=" + encodeURIComponent(q));

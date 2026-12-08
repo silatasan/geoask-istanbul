@@ -118,6 +118,12 @@ EXPLANATION
   göre sıraladım", not "... listelenmiştir" / "... gösterilmektedir".
 - Do not repeat the row count or the top result: the app shows a summary line from the result itself.
 
+TITLE (baslik)
+- Always give a short, clean Turkish title for the result card: at most 40 characters, a noun phrase that
+  describes the result, not the user's raw wording ("Kağıthanedeki eczaneleri sorgula bi bakayım" →
+  "Kağıthane'deki eczaneler"; "Taksim çevresindeki duraklar"; "Konumuna en yakın eczane").
+  For follow-ups ("olur", "aynısını Şişli için yap") describe the new result.
+
 SUGGESTION (oneri)
 - Optional: one short Turkish follow-up the user can click, written as the user would ask it.
 - It must build on the CURRENT question and its result: narrow, sort, extend or act on it (e.g. "En yakın 3
@@ -204,13 +210,19 @@ TOOL = {
                 "description": "Optional: one short Turkish question the user can click to ask next "
                                "(required when sql is empty). Empty string if none.",
             },
+            "baslik": {
+                "type": "string",
+                "description": "Short, clean Turkish title for the result card, at most 40 characters, a noun phrase "
+                               "describing the result (e.g. \"Kağıthane'deki eczaneler\", \"Taksim çevresindeki "
+                               "duraklar\"). Not the raw question.",
+            },
             "rota": {
                 "type": "boolean",
                 "description": "True only if the user explicitly asks for directions (yol tarifi) to the place "
                                "in the first result row; the map then draws a route to it. Otherwise false.",
             },
         },
-        "required": ["sql", "explanation"],
+        "required": ["sql", "explanation", "baslik"],
     },
 }
 
@@ -224,6 +236,7 @@ class AskResult:
     errors: list[str] = field(default_factory=list)
     oneri: str | None = None
     rota: bool = False
+    baslik: str | None = None
 
 
 def _truthy(value) -> bool:
@@ -234,6 +247,7 @@ def _truthy(value) -> bool:
 # Geçmiş: en fazla bu kadar tur ve alan başına bu kadar karakter LLM'e gider.
 HISTORY_MAX_TURNS = 4
 HISTORY_LIMITS = {"soru": 300, "aciklama": 500, "sql": 1500, "oneri": 300}
+BASLIK_MAX = 40  # kart başlığı; model uzun yazarsa kırpılır
 
 
 def _clip(value, limit: int, keep_lines: bool = False) -> str:
@@ -454,13 +468,14 @@ class SqlGenerator:
             explanation = str(args.get("explanation") or "").strip()
             oneri = _clip(args.get("oneri"), HISTORY_LIMITS["oneri"]) or None
             rota = _truthy(args.get("rota"))
+            baslik = _clip(args.get("baslik"), BASLIK_MAX) or None
 
-            if not sql:
-                return AskResult(None, explanation, None, attempt, errors, oneri)  # rota için hedef yok
+            if not sql:  # rota için hedef yok
+                return AskResult(None, explanation, None, attempt, errors, oneri, baslik=baslik)
 
             try:
                 safe_sql, result = execute(sql)
-                return AskResult(safe_sql, explanation, result, attempt, errors, oneri, rota)
+                return AskResult(safe_sql, explanation, result, attempt, errors, oneri, rota, baslik)
             except RecoverableError as e:
                 errors.append(str(e))
                 self.backend.add_error(state, handle, e)
