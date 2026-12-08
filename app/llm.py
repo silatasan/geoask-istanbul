@@ -60,6 +60,9 @@ EXAMPLES
 Q: Kadıköy'deki eczaneler
 SQL: SELECT p.ad, p.mahalle, p.geom FROM poi p WHERE p.kategori = 'eczane' AND p.ilce_norm = norm('Kadıköy')
 
+Q: Kağıthane'deki metrobüs durakları
+SQL: SELECT p.ad, p.mahalle, p.geom FROM poi p WHERE p.kategori = 'metrobus_duragi' AND p.ilce_norm = norm('Kağıthane')
+
 Q: Beşiktaş'ta metro istasyonuna 500 metreden yakın okullar
 SQL: SELECT o.ad, o.mahalle, o.geom FROM poi o
 WHERE o.kategori = 'okul' AND o.ilce_norm = norm('Beşiktaş')

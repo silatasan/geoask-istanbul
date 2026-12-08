@@ -41,7 +41,7 @@ flowchart LR
 |---|---|
 | `ilceler` | 39 districts, area (km²), optional population |
 | `mahalleler` | neighbourhood boundaries, district link, area, optional population |
-| `poi` | schools, hospitals, pharmacies, metro/tram/train stations, bus stops, parks, assembly points, fire stations, libraries, mosques, cafés, restaurants, supermarkets… |
+| `poi` | schools, hospitals, pharmacies, metro/tram/train stations, Metrobüs stops, bus stops, parks, assembly points, fire stations, libraries, mosques, cafés, restaurants, supermarkets… |
 
 Each geometry is stored twice: `geom` (EPSG:4326, output) and `geom_m` (EPSG:32635 / UTM 35N, metres, analysis),
 with R-tree indexes on `geom_m`. A `norm()` macro and `*_norm` columns make Turkish name matching
