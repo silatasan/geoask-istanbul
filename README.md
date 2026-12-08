@@ -80,6 +80,7 @@ Set `LLM_PROVIDER` in `.env`:
 ## Limitations
 - Distances are straight-line, not road-network travel times.
 - OSM completeness varies by category and district.
+- District/neighbourhood assignment follows OSM administrative boundaries; stations on a boundary (e.g. Kozyatağı, Göztepe on the E-5) may fall into the neighbouring district.
 - LLM output can still be semantically wrong even when the SQL is valid; that is why the SQL is always shown.
 
 ## Roadmap
