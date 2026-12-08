@@ -10,12 +10,16 @@ B PLANI: Overpass sunucuları çalışmıyorsa OSM verisini hazır bir .pbf dosy
   data/raw/ilceler.geojson, data/raw/mahalleler.geojson, data/raw/poi.geojson
 İşlem bilgisayar hızına göre 5-15 dk sürebilir ve 2-3 GB RAM kullanabilir.
 """
+import math
+import re
 import sys
 import time
+import unicodedata
 from pathlib import Path
 
 import geopandas as gpd
 import osmium
+import pandas as pd
 import shapely.wkb
 from shapely.geometry import Point, box
 
@@ -100,6 +104,81 @@ def classify(tags: dict):
     return None
 
 
+STATION_CATEGORIES = ("metro_istasyonu", "metrobus_duragi", "tren_istasyonu", "tramvay_duragi", "funikuler")
+STATION_MERGE_M = 300
+_TR_FOLD = str.maketrans({"İ": "i", "I": "i", "ı": "i"})
+_PAREN = re.compile(r"\([^)]*\)")
+# İstasyon adındaki ulaşım ekleri: "Acıbadem", "Acıbadem Metrobüs" ve "Metrobüs Acıbadem" aynı istasyondur.
+_STATION_NOISE = {"metrobus", "istasyonu", "istasyon", "duragi", "durak", "peronlari", "peronu", "peron",
+                  "iett", "aktarma", "metro"}
+
+
+def norm(text: str) -> str:
+    """DB'deki norm() makrosunun Python karşılığı: küçük harf, Türkçe karakterler ascii."""
+    s = unicodedata.normalize("NFKD", text.translate(_TR_FOLD).lower())
+    return "".join(ch for ch in s if not unicodedata.combining(ch)).strip()
+
+
+def station_key(name) -> str:
+    if not isinstance(name, str):
+        return ""
+    tokens = re.split(r"[^a-z0-9]+", norm(_PAREN.sub(" ", name)))
+    return " ".join(t for t in tokens if t and t not in _STATION_NOISE)
+
+
+def dedupe_stations(gdf: gpd.GeoDataFrame, max_dist_m: float = STATION_MERGE_M) -> gpd.GeoDataFrame:
+    """Aynı kategori + aynı normalize ad + birbirine max_dist_m'den yakın istasyon kayıtlarını birleştirir.
+
+    OSM'de bir istasyon; istasyon objesi, peronlar ve durak noktaları olarak birden çok kez bulunur.
+    Zincir halinde yakın olanlar tek kümeye girer. Küme tek noktaya iner (üyelerin centroid'i);
+    osm_id ve ad, osm_id sırasına göre ilk kayıttan alınır. Tek kalan kayıtlar değişmez.
+    """
+    keys = gdf["ad"].map(station_key)
+    is_station = gdf["kategori"].isin(STATION_CATEGORIES) & (keys != "")
+    if not is_station.any():
+        return gdf
+    rest = gdf[~is_station]
+    st = gdf[is_station].assign(_key=keys[is_station]).sort_values("osm_id")
+    centroids = st.geometry.to_crs(32635).centroid
+    st = st.assign(_x=centroids.x.values, _y=centroids.y.values)
+
+    out = []
+    for _, grp in st.groupby(["kategori", "_key"], sort=False):
+        n = len(grp)
+        parent = list(range(n))
+
+        def find(i):
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+
+        xs, ys = grp["_x"].to_numpy(), grp["_y"].to_numpy()
+        for i in range(n):
+            for j in range(i + 1, n):
+                if math.hypot(xs[i] - xs[j], ys[i] - ys[j]) < max_dist_m:
+                    parent[find(j)] = find(i)
+
+        clusters: dict[int, list[int]] = {}
+        for i in range(n):
+            clusters.setdefault(find(i), []).append(i)
+        for members in clusters.values():
+            first = grp.iloc[members[0]]
+            if len(members) == 1:
+                out.append({"osm_id": first["osm_id"], "ad": first["ad"], "kategori": first["kategori"],
+                            "geometry": first.geometry})
+                continue
+            c = Point(xs[members].mean(), ys[members].mean())
+            c = gpd.GeoSeries([c], crs=32635).to_crs(gdf.crs).iloc[0]
+            out.append({"osm_id": first["osm_id"], "ad": first["ad"], "kategori": first["kategori"],
+                        "geometry": c})
+
+    merged = gpd.GeoDataFrame(out, geometry="geometry", crs=gdf.crs)
+    cols = ["osm_id", "ad", "kategori", "geometry"]
+    return gpd.GeoDataFrame(pd.concat([rest[cols], merged[cols]], ignore_index=True),
+                            geometry="geometry", crs=gdf.crs)
+
+
 def osm_id(obj) -> str:
     if obj.is_node():
         return f"node/{obj.id}"
@@ -182,6 +261,12 @@ def main():
         ilceler = ilceler.drop_duplicates("ad").drop(columns="_a")
     mahalleler = b[b["admin_level"] == "8"][["osm_id", "ad", "geometry"]]
     p = inside(pois).drop_duplicates("osm_id")[["osm_id", "ad", "kategori", "geometry"]]
+    before = p["kategori"].value_counts()
+    p = dedupe_stations(p)
+    after = p["kategori"].value_counts()
+    print("\n  İstasyon tekilleştirme (önce → sonra):")
+    for k in STATION_CATEGORIES:
+        print(f"    {k:<16} {before.get(k, 0):>4} → {after.get(k, 0)}")
 
     OUT.mkdir(parents=True, exist_ok=True)
     ilceler.to_file(OUT / "ilceler.geojson", driver="GeoJSON")
