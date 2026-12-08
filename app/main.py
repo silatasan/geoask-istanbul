@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .config import settings
 from .db import Database
+from .errors import LocationError
 from .guard import validate
 from .llm import (HISTORY_LIMITS, HISTORY_MAX_TURNS, AskFailed, LLMProviderError, SqlGenerator,
                   build_system_prompt, create_backend)
@@ -119,6 +120,24 @@ class AskIn(BaseModel):
 
 
 _NUM = re.compile(r"-?\d+\.\d+")
+_POINT = re.compile(r"st_(?:make)?point\s*\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)", re.I)
+
+
+def _konum_kontrol(sql: str, konum: dict | None, soru: str):
+    """Model kullanıcının konumunu uydurmasın: SQL'deki sabit noktalar <konum> ile ya da kullanıcının soruda
+    yazdığı sayılarla eşleşmeli. Eşleşmezse hata LLM'e geri beslenir (self-correction)."""
+    for lon_s, lat_s in _POINT.findall(sql):
+        lon, lat = float(lon_s), float(lat_s)
+        if konum and abs(lon - konum["lon"]) < 1e-3 and abs(lat - konum["lat"]) < 1e-3:
+            continue
+        if lon_s in soru and lat_s in soru:
+            continue  # koordinatı kullanıcı kendisi yazdı
+        if konum:
+            raise LocationError("The SQL uses a point that is not the user's location. "
+                                "Use exactly the coordinates in the <konum> block.")
+        raise LocationError("There is no <konum> block, so the user's location is unknown. Do not invent or reuse "
+                            "coordinates: return sql = \"\" and tell the user in Turkish to turn location on with "
+                            "\"Konumumu kullan\" or \"Haritadan seç\" and ask again.")
 
 
 def _konumu_gizle(sql: str | None, konum: dict | None) -> str | None:
@@ -158,12 +177,14 @@ def ask(body: AskIn, request: Request):
     db: Database = state["db"]
     gen: SqlGenerator = state["gen"]
 
-    def execute(sql: str):
-        safe = validate(sql)
-        return safe, db.run(safe)
-
     history = [t.model_dump() for t in body.gecmis]
     konum = body.konum.model_dump() if body.konum else None
+
+    def execute(sql: str):
+        safe = validate(sql)
+        _konum_kontrol(safe, konum, body.soru)
+        return safe, db.run(safe)
+
     t0 = time.perf_counter()
     try:
         out = gen.ask(body.soru, execute, history, konum)

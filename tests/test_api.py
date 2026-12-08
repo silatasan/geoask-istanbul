@@ -124,6 +124,33 @@ def test_log_does_not_store_coordinates():
     assert "ST_Point(<lon>, <lat>)" in rec["sql"] and "29.02" not in rec["sql"] and "40.99" not in rec["sql"]
 
 
+def test_invented_location_without_konum_is_sent_back_to_llm():
+    uydurma = YAKIN_SQL.replace("29.02399, 40.99151", "28.9785, 41.0082")
+    c = make_client([(uydurma, "Konumunuza en yakın eczane."),
+                     ("", "Konumun kapalı; Konumumu kullan ile açıp tekrar sor.", "Kadıköy'deki eczaneler")])
+    r = c.post("/api/ask", json={"soru": "bana en yakın eczane"})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["sql"] is None and d["deneme"] == 2 and "Konumun kapalı" in d["aciklama"]
+    feedback = c.fake_llm.calls[1]["messages"][-1]["content"][0]["content"]
+    assert "no <konum> block" in feedback
+
+
+def test_point_other_than_konum_is_rejected():
+    baska = YAKIN_SQL.replace("29.02399, 40.99151", "28.9785, 41.0082")
+    c = make_client([(baska, "x"), (YAKIN_SQL, "Konumuna en yakın eczane.")])
+    r = c.post("/api/ask", json={"soru": "bana en yakın eczane", "konum": KADIKOY})
+    assert r.status_code == 200 and r.json()["deneme"] == 2
+    assert "<konum> block" in c.fake_llm.calls[1]["messages"][-1]["content"][0]["content"]
+
+
+def test_coordinates_typed_by_user_are_allowed():
+    sql = YAKIN_SQL.replace("29.02399, 40.99151", "29.05, 41.02")
+    c = make_client([(sql, "ok")])
+    r = c.post("/api/ask", json={"soru": "29.05, 41.02 noktasına en yakın eczane"})
+    assert r.status_code == 200 and r.json()["deneme"] == 1
+
+
 def test_static_and_examples():
     c = make_client([])
     assert c.get("/api/ornekler").status_code == 200

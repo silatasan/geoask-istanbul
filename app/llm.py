@@ -86,6 +86,9 @@ USER LOCATION
 - Without a <konum> block, if the answer depends on the user's own position, return sql = "" and say in the
   explanation that location is off: turn it on with "Konumumu kullan" or pick a start point with
   "Haritadan seç" on the map, then ask again.
+- Never invent, guess or reuse a user position (not from the examples, not from earlier turns, not a city
+  centre): the only valid user position is the <konum> block of the current message. The server rejects any
+  other fixed point.
 - Do not write the coordinates in the explanation.
 
 ROUTE (rota)

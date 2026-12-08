@@ -8,3 +8,7 @@ class UnsafeSQL(RecoverableError):
 
 class QueryError(RecoverableError):
     """SQL çalışırken hata verdi veya zaman aşımına uğradı."""
+
+
+class LocationError(RecoverableError):
+    """SQL, kullanıcının göndermediği (uydurulmuş) bir konum kullanıyor."""
