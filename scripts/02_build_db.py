@@ -146,6 +146,7 @@ def main():
 
     if NUFUS_CSV.exists():
         add_population(con)
+        drop_unmatched_mahalleler(con)
 
     print("→ R-tree indeksleri")
     for t in ("ilceler", "mahalleler", "poi", "yerler"):
@@ -261,6 +262,81 @@ def add_population(con):
     print(f"  Nüfus almayan OSM objeleri ({len(eksik_o)}):")
     for ilce, ad, neden in eksik_o:
         print(f"    {ilce:<14} {ad:<40} {neden}")
+
+
+def drop_unmatched_mahalleler(con):
+    """Nüfus yüklüyken TÜİK'te karşılığı olmayan OSM 'mahalle' objelerini (muhtarlık binası, karakol, OSB, alt alan)
+    çıkarır. İçlerindeki POI ve yerler kalan (gerçek) mahallelere yeniden atanır; hiçbirine düşmeyenler mahallesiz
+    kalır, ilçeleri ilçe sınırından belirlenir."""
+    print("→ TÜİK'te karşılığı olmayan OSM mahalle kayıtları çıkarılıyor")
+    con.execute("CREATE TEMP TABLE cikan AS SELECT id, ad, ilce, alan_km2 FROM mahalleler WHERE nufus IS NULL")
+    con.execute("CREATE TEMP TABLE poi_eski AS SELECT id, mahalle_id FROM poi WHERE mahalle_id IN (SELECT id FROM cikan)")
+    con.execute("CREATE TEMP TABLE yer_eski AS SELECT y.id FROM yerler y JOIN cikan c ON y.mahalle = c.ad AND y.ilce = c.ilce")
+    con.execute("DELETE FROM mahalleler WHERE id IN (SELECT id FROM cikan)")
+
+    # Mahalle: kalan mahallelerden kapsayan (eskisi gibi en küçük id); yoksa NULL.
+    # İlçe: bulunan mahalleninki; mahalle yoksa ilçe sınırı; o da yoksa eskisi.
+    con.execute(
+        """
+        UPDATE poi SET mahalle_id = y.mahalle_id, mahalle = y.mahalle, mahalle_norm = y.mahalle_norm,
+                       ilce_id = y.ilce_id, ilce = y.ilce, ilce_norm = y.ilce_norm
+        FROM (
+            SELECT p.id, m.id AS mahalle_id, m.ad AS mahalle, m.ad_norm AS mahalle_norm,
+                   CASE WHEN m.id IS NOT NULL THEN m.ilce_id   WHEN i.id IS NOT NULL THEN i.id      ELSE p.ilce_id   END AS ilce_id,
+                   CASE WHEN m.id IS NOT NULL THEN m.ilce      WHEN i.id IS NOT NULL THEN i.ad      ELSE p.ilce      END AS ilce,
+                   CASE WHEN m.id IS NOT NULL THEN m.ilce_norm WHEN i.id IS NOT NULL THEN i.ad_norm ELSE p.ilce_norm END AS ilce_norm
+            FROM poi p
+            LEFT JOIN mahalleler m ON ST_Within(ST_PointOnSurface(p.geom_m), m.geom_m)
+            LEFT JOIN ilceler i ON ST_Within(ST_PointOnSurface(p.geom_m), i.geom_m)
+            WHERE p.id IN (SELECT id FROM poi_eski)
+            QUALIFY row_number() OVER (PARTITION BY p.id ORDER BY m.id, i.id) = 1
+        ) y
+        WHERE poi.id = y.id
+        """
+    )
+    con.execute(
+        """
+        UPDATE yerler SET mahalle = y.mahalle, ilce = y.ilce, ilce_norm = y.ilce_norm
+        FROM (
+            SELECT s.id, m.ad AS mahalle,
+                   CASE WHEN m.id IS NOT NULL THEN m.ilce      WHEN i.id IS NOT NULL THEN i.ad      ELSE s.ilce      END AS ilce,
+                   CASE WHEN m.id IS NOT NULL THEN m.ilce_norm WHEN i.id IS NOT NULL THEN i.ad_norm ELSE s.ilce_norm END AS ilce_norm
+            FROM yerler s
+            LEFT JOIN mahalleler m ON ST_Within(s.geom_m, m.geom_m)
+            LEFT JOIN ilceler i ON ST_Within(s.geom_m, i.geom_m)
+            WHERE s.id IN (SELECT id FROM yer_eski)
+            QUALIFY row_number() OVER (PARTITION BY s.id ORDER BY m.id, i.id) = 1
+        ) y
+        WHERE yerler.id = y.id
+        """
+    )
+
+    rows = con.execute(
+        """
+        SELECT c.ilce, c.ad, c.alan_km2,
+               count(e.id) AS poi,
+               count(e.id) FILTER (WHERE p.mahalle_id IS NOT NULL) AS tasinan,
+               string_agg(DISTINCT p.mahalle, ', ' ORDER BY p.mahalle) AS hedef
+        FROM cikan c
+        LEFT JOIN poi_eski e ON e.mahalle_id = c.id
+        LEFT JOIN poi p ON p.id = e.id
+        GROUP BY ALL ORDER BY c.ilce, c.ad
+        """
+    ).fetchall()
+    print(f"  Çıkarılan kayıtlar ({len(rows)}):")
+    for ilce, ad, alan, n, tasinan, hedef in rows:
+        poi_txt = f"{n} POI: {tasinan} gerçek mahalleye" + (f" ({hedef})" if hedef else "") + f", {n - tasinan} mahallesiz" if n else "POI yok"
+        print(f"    {ilce:<12} {ad:<38} {alan:>7.3f} km²  {poi_txt}")
+    n_yer = con.execute("SELECT count(*) FROM yer_eski").fetchone()[0]
+    if n_yer:
+        print(f"  {n_yer} yer kaydının mahallesi yeniden belirlendi")
+
+    n_mah, n_tuik = con.execute(
+        f"SELECT (SELECT count(*) FROM mahalleler), (SELECT count(*) FROM read_csv('{NUFUS_CSV.as_posix()}', header = true))"
+    ).fetchone()
+    if n_mah != n_tuik:
+        raise SystemExit(f"  ✗ mahalle sayısı {n_mah}, TÜİK'te {n_tuik}: eşleşme eksik ya da fazla")
+    print(f"  ✓ mahalle sayısı {n_mah} = TÜİK mahalle sayısı")
 
 
 if __name__ == "__main__":

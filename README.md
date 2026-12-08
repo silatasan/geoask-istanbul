@@ -94,9 +94,10 @@ python scripts/02_build_db.py             # rebuild; matches population to OSM n
 Matching: **961 / 961 TÜİK neighbourhoods (100%)** are joined to an OSM boundary, 957 automatically
 (Turkish-folded names, without the *Mahallesi/Mah.* suffix, spaces and punctuation) and 4 through the reviewed
 correction table [`data/raw/mahalle_eslestirme.csv`](data/raw/mahalle_eslestirme.csv). İstanbul total
-15,753,640 (TÜİK's published 2025 total: 15,754,053, −413). 15 OSM objects in `mahalleler` keep `nufus = NULL`
-because they are not neighbourhoods (muhtarlık buildings, a police station, three OSB industrial zones, a
-sub-area). `ilceler.nufus` is the sum of its neighbourhoods.
+15,753,640 (TÜİK's published 2025 total: 15,754,053, −413). With population loaded, the 15 OSM objects that
+are not neighbourhoods (muhtarlık buildings, a police station, three OSB industrial zones, a sub-area) are
+dropped, so `mahalleler` has exactly 961 rows; POIs inside them are reassigned to the enclosing neighbourhood,
+and those in an OSB keep their district but no neighbourhood. `ilceler.nufus` is the sum of its neighbourhoods.
 
 This enables questions like *"İlçelere göre 10 bin kişiye düşen eczane sayısı"* or
 *"Nüfus yoğunluğu en yüksek 10 mahalle"*.

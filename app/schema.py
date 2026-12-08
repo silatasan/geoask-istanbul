@@ -2,8 +2,7 @@
 
 TABLE_NOTES = {
     "ilceler": "İstanbul'un 39 ilçesi. nufus = mahalle nüfuslarının toplamı (TÜİK ADNKS 2025).",
-    "mahalleler": "Mahalle sınırları. ilce_id → ilceler.id. nufus TÜİK ADNKS 2025; mahalle olmayan birkaç obje "
-                  "(muhtarlık binası, OSB) ve veri yüklenmediyse NULL.",
+    "mahalleler": "Mahalle sınırları. ilce_id → ilceler.id. nufus TÜİK ADNKS 2025 (veri yüklenmediyse NULL).",
     "poi": "İlgi noktaları (OSM). Nokta veya alan geometrisi olabilir (ör. parklar, okul bahçeleri). "
            "mahalle_id → mahalleler.id, ilce_id → ilceler.id.",
     "yerler": "İlçe veya mahalle olmayan yer adları (OSM place noktaları: semt, meydan, mevki), ör. Moda, Taksim. "

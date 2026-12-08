@@ -67,8 +67,8 @@ SPARSE REFERENCE DATA
   missing X in this area and the result can be misleading.
 
 POPULATION (nufus)
-- mahalleler.nufus is TÜİK ADNKS 2025 population; ilceler.nufus is the sum of its mahalleler. A few mahalleler
-  rows are not real neighbourhoods (muhtarlık buildings, OSB industrial zones) and have nufus NULL.
+- mahalleler.nufus is TÜİK ADNKS 2025 population; ilceler.nufus is the sum of its mahalleler. Industrial zones
+  (OSB) are not neighbourhoods: POIs there have mahalle_id NULL but keep their ilçe.
 - Per-person metrics: exclude rows with NULL or 0 population (WHERE m.nufus > 0) and say in the explanation that
   areas without population data are left out.
 - Use readable units, never "kişi başına": "10 bin kişiye düşen eczane" = COUNT * 10000.0 / nufus,
