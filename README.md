@@ -1,0 +1,93 @@
+# GeoAsk İstanbul
+
+**Ask Istanbul a question in plain Turkish — get the answer on a map.**
+*İstanbul'a Türkçe soru sor, harita cevaplasın.*
+
+> "Beşiktaş'ta metro istasyonuna 500 metreden yakın okullar"
+> "İlçelere göre km² başına park sayısı"
+> "Üsküdar'da en yakın hastaneye 2 km'den uzak mahalleler"
+
+GeoAsk turns natural-language questions into **DuckDB Spatial SQL** with an LLM, validates the query,
+runs it against an OpenStreetMap-based Istanbul database and renders the result on an interactive map.
+Every answer shows the generated SQL, so the result is transparent and verifiable, not a black box.
+
+<!-- Add demo GIF here: docs/demo.gif -->
+
+## How it works
+
+```mermaid
+flowchart LR
+    Q[Turkish question] --> L[LLM<br/>schema-aware prompt<br/>forced tool call]
+    L --> G[SQL guard<br/>sqlglot AST checks]
+    G --> D[(DuckDB Spatial<br/>read-only)]
+    D -->|error| L
+    D --> M[MapLibre<br/>points / polygons / choropleth]
+```
+
+1. **Schema-aware prompt**: the live schema, POI categories and all 39 district names are injected into the
+   prompt, together with spatial rules (metric CRS for distances, output conventions) and few-shot examples.
+2. **Structured output**: the model must answer through a tool call (`sql` + `explanation`), with no free-text parsing.
+3. **Guard**: the SQL is parsed into an AST; only a single `SELECT` on whitelisted tables is allowed.
+   DDL/DML, file/network readers (`read_csv`, `st_read`, …), `ATTACH`, `PRAGMA`, `SET` are rejected.
+4. **Sandboxed execution**: read-only connection, `enable_external_access=false`, locked configuration,
+   query timeout and row cap.
+5. **Self-correction**: if the guard or DuckDB raises an error, the error is fed back to the model,
+   which fixes its query (up to 3 attempts).
+6. **Rendering**: if the result has a numeric `deger` column, the map becomes a choropleth automatically.
+
+## Data model
+
+| table | content |
+|---|---|
+| `ilceler` | 39 districts, area (km²), optional population |
+| `mahalleler` | neighbourhood boundaries, district link, area, optional population |
+| `poi` | schools, hospitals, pharmacies, metro/tram/train stations, bus stops, parks, assembly points, fire stations, libraries, mosques, cafés, restaurants, supermarkets… |
+
+Each geometry is stored twice: `geom` (EPSG:4326, output) and `geom_m` (EPSG:32635 / UTM 35N, metres, analysis),
+with R-tree indexes on `geom_m`. A `norm()` macro and `*_norm` columns make Turkish name matching
+robust (`İ/ı/ş/ğ/ç/ö/ü`).
+
+## Quick start
+
+```bash
+conda create -n geoask python=3.11 -y && conda activate geoask
+pip install -r requirements.txt
+cp .env.example .env            # add a free GEMINI_API_KEY (aistudio.google.com/apikey)
+
+python scripts/01_download_osm.py   # OSM → data/raw/*.geojson (5–15 min first run)
+python scripts/02_build_db.py       # → data/istanbul.duckdb
+uvicorn app.main:app --reload       # http://127.0.0.1:8000
+```
+
+Share a query: `http://127.0.0.1:8000/?q=Kadıköy'deki eczaneler`
+
+### Optional: population
+Put a TÜİK ADNKS neighbourhood population file at `data/raw/mahalle_nufus.csv` with columns
+`ilce,mahalle,nufus` and rebuild the database. This enables questions like
+*"nüfus başına eczane sayısı en düşük 10 mahalle"*.
+
+### Tests
+```bash
+pytest -q    # guard, self-correction loop, LLM backends and API (no API key or spatial extension needed)
+```
+
+### LLM providers
+Set `LLM_PROVIDER` in `.env`:
+- `gemini` (default): free tier via Google AI Studio, OpenAI-compatible endpoint
+- `anthropic`: Claude models
+- `openai_compat`: any OpenAI-compatible server (Ollama, Groq, vLLM…) via `LLM_BASE_URL` + `LLM_API_KEY`
+
+## Limitations
+- Distances are straight-line, not road-network travel times.
+- OSM completeness varies by category and district.
+- LLM output can still be semantically wrong even when the SQL is valid; that is why the SQL is always shown.
+
+## Roadmap
+- Network-based accessibility (walking time) with OSMnx / r5py
+- Evaluation set of question → expected-result pairs to measure accuracy across models
+- More layers: İBB open data (earthquake scenario, green areas), population, land use
+
+## Stack
+Python · DuckDB Spatial · sqlglot · FastAPI · Gemini / Claude (pluggable) · MapLibre GL JS · OSMnx · OpenStreetMap
+
+Data © OpenStreetMap contributors (ODbL).
