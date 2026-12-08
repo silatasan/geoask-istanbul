@@ -100,6 +100,24 @@ def test_baslik_with_openai_compat():
     assert out.baslik == "Kağıthane'deki eczaneler"
 
 
+def test_deger_etiketi_with_openai_compat():
+    seen = []
+    body = tool_msg("SELECT 6", "x", "c1")
+    body["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] = json.dumps(
+        {"sql": "SELECT 6", "explanation": "x", "baslik": "10 bin kişiye düşen eczane",
+         "deger_etiketi": "10 bin kişiye eczane"})
+    be = make_backend([(200, body)], seen)
+    out = SqlGenerator(be).ask("İlçelere göre 10 bin kişiye düşen eczane sayısı", lambda s: (s, {"row_count": 1}))
+    params = seen[0]["tools"][0]["function"]["parameters"]
+    assert params["properties"]["deger_etiketi"]["type"] == "string" and "deger_etiketi" not in params["required"]
+    assert out.deger_etiketi == "10 bin kişiye eczane"
+
+
+def test_deger_etiketi_missing_with_openai_compat():
+    be = make_backend([(200, tool_msg("SELECT 7", "x", "c1"))], [])
+    assert SqlGenerator(be).ask("q", lambda s: (s, {"row_count": 1})).deger_etiketi is None
+
+
 @pytest.mark.parametrize("status,needle", [(429, "kota"), (401, "anahtar"), (500, "500")])
 def test_provider_errors(status, needle):
     be = make_backend([(status, {"error": "x"})], [])

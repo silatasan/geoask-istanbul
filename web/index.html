@@ -409,7 +409,7 @@ pinPopup.on("close", () => { pinnedId = null; });
 function pin(f, lngLat) {
   tipPopup.remove();
   pinnedId = f.id;
-  pinPopup.setLngLat(lngLat).setDOMContent(tipFor(f.properties, f)).addTo(map);
+  pinPopup.setLngLat(lngLat).setDOMContent(tipFor(f, true)).addTo(map);
 }
 
 // Haritada ve listede aynı objeyi vurgular (feature-state "hover").
@@ -427,7 +427,7 @@ function hover(e) {
   map.getCanvas().style.cursor = picking ? "crosshair" : "pointer";
   setHover(f.id);
   if (f.id === pinnedId) { tipPopup.remove(); return; }  // sabit kart zaten açık
-  tipPopup.setLngLat(e.lngLat).setDOMContent(tipFor(f.properties)).addTo(map);
+  tipPopup.setLngLat(e.lngLat).setDOMContent(tipFor(f, false)).addTo(map);
 }
 function unhover() {
   if (!mapReady) return;
@@ -718,8 +718,53 @@ function placeLine(p, name) {
 
 const ICON_GO = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13V9a2.5 2.5 0 012.5-2.5H12"/><path d="M9.5 4l2.5 2.5L9.5 9"/></svg>';
 
-// f verilirse (sabit kart) "Yol tarifi" düğmesi, verilmezse (üzerine gelme) kısa bir ipucu eklenir.
-function tipFor(p, f) {
+// Kolon adları okunur başlığa: önce tam eşleme, yoksa kelime kelime düzeltme ("eczane_sayisi" → "Eczane sayısı").
+const COL_LABEL = { ad: "Ad", mesafe_m: "Kuş uçuşu", alan_km2: "Alan (km²)", nufus: "Nüfus", ilce: "İlçe",
+  mahalle: "Mahalle", kategori: "Kategori", referans_sayisi: "Referans sayısı", tur: "Tür" };
+const WORD_FIX = { sayisi: "sayısı", sayi: "sayı", nufus: "nüfus", nufusu: "nüfusu", ilce: "ilçe", ilceler: "ilçeler",
+  ilcedeki: "ilçedeki", yogunluk: "yoğunluk", yogunlugu: "yoğunluğu", kisi: "kişi", kisiye: "kişiye",
+  basina: "başına", ogrenci: "öğrenci", ogretmen: "öğretmen", uzaklik: "uzaklık", uzakligi: "uzaklığı",
+  sure: "süre", suresi: "süresi", orani: "oranı", alani: "alanı", duragi: "durağı", yakin: "yakın",
+  kutuphane: "kütüphane", metrobus: "metrobüs", ust: "üst", alt: "alt", km2: "(km²)", m: "(m)", dk: "(dk)" };
+function pretty(c) {
+  const s = String(c).split("_").filter(Boolean).map((w) => WORD_FIX[w.toLowerCase()] || w).join(" ");
+  return s.charAt(0).toLocaleUpperCase("tr") + s.slice(1);
+}
+// deger kolonunun etiketi modelden gelir (deger_etiketi); yoksa "Değer".
+function colLabel(c, st) {
+  if (c === "deger") return (st && st.data && st.data.deger_etiketi) || "Değer";
+  return COL_LABEL[c] || pretty(c);
+}
+const lowerFirst = (s) => s.charAt(0).toLocaleLowerCase("tr") + s.slice(1);
+
+// Yol tarifi yalnızca gidilebilecek yerlere: nokta geometriler ve alan POI'leri (park, okul bahçesi);
+// ilçe/mahalle poligonları ve tampon alanlar (ör. "1 km çevre") hariç.
+const isPointGeom = (g) => !!g && (g.type === "Point" || g.type === "MultiPoint");
+function canRoute(st, f) {
+  if (!f || !f.geometry) return false;
+  if (isPointGeom(f.geometry)) return true;
+  if (!st || st.geomTable === null) return filled(f.properties.kategori);  // kaynak tablo belirsiz
+  return st.geomTable === "poi";
+}
+// Sonuçtaki geom kolonu hangi tablodan geliyor? "i.geom" → alias → ilceler. Bulunamazsa null.
+function geomTable(sql) {
+  const s = String(sql || "").replace(/\s+/g, " ");
+  const KW = /^(where|on|join|left|right|inner|outer|cross|full|natural|group|order|limit|using|qualify|union|having|window)$/i;
+  const alias = new Map();
+  for (const m of s.matchAll(/\b(?:FROM|JOIN)\s+([a-z_]\w*)(?:\s+(?:AS\s+)?([a-z_]\w*))?/gi)) {
+    const t = m[1].toLowerCase();
+    alias.set(t, t);
+    if (m[2] && !KW.test(m[2])) alias.set(m[2].toLowerCase(), t);
+  }
+  const g = s.match(/\b([a-z_]\w*)\.geom\b/i);
+  if (g) return alias.get(g[1].toLowerCase()) || null;
+  const tables = [...new Set(alias.values())];
+  return tables.length === 1 ? tables[0] : null;
+}
+
+// pinned: sabit kart ("Yol tarifi" düğmesi); değilse üzerine gelme ipucu.
+function tipFor(f, pinned) {
+  const p = f.properties;
   const box = el("div", "tip");
   const h = el("div", "tip-h");
   const name = displayName(p).text;
@@ -728,7 +773,7 @@ function tipFor(p, f) {
   if (where) h.appendChild(el("div", null, where));
   if (current && current.metric && Number.isFinite(Number(p.deger))) {
     const m = el("div", "tip-m");
-    m.appendChild(el("span", null, "değer"));
+    m.appendChild(el("span", null, lowerFirst(colLabel("deger", current))));
     m.appendChild(el("strong", null, fmt(Number(p.deger))));
     h.appendChild(m);
   }
@@ -738,12 +783,13 @@ function tipFor(p, f) {
     if (skip.has(k) || k.startsWith("__") || !filled(v) || typeof v === "object") continue;
     const r = el("div", "tip-r");
     const dist = k === "mesafe_m" && Number.isFinite(Number(v));
-    r.appendChild(el("span", null, dist ? "kuş uçuşu" : k.replace(/_/g, " ")));
+    r.appendChild(el("span", null, lowerFirst(colLabel(k))));
     r.appendChild(el("span", null, dist ? fmtDist(Number(v)) : typeof v === "number" ? fmt(v)
       : k === "kategori" ? katAd(v) : String(v)));
     box.appendChild(r);
   }
-  if (f) {
+  if (!canRoute(current, f)) return box;
+  if (pinned) {
     const act = el("div", "tip-act");
     const b = el("button");
     b.type = "button";
@@ -780,7 +826,8 @@ function prepare(data) {
   const st = { fc: { type: "FeatureCollection", features: feats }, ranked: [], metric,
                vals: vals.filter(Number.isFinite), data, cats, catColor,
                multiCat: !metric && cats.length > 1,
-               polys: types.has("Polygon") || types.has("MultiPolygon") };
+               polys: types.has("Polygon") || types.has("MultiPolygon"),
+               geomTable: geomTable(data.sql) };
   orderFeatures(st);
   return st;
 }
@@ -812,7 +859,7 @@ function haversine(a, b) {
 
 // Otomatik rota hedefi: konuma en yakın isimli kayıt (isimli yoksa en yakın kayıt; konum yoksa listedeki ilk).
 function nearestNamed(st) {
-  const withGeom = st.ranked.filter((f) => f.geometry);
+  const withGeom = st.ranked.filter((f) => canRoute(st, f));
   const named = withGeom.filter((f) => displayName(f.properties).named);
   const pool = named.length ? named : withGeom;
   if (!pool.length) return null;
@@ -966,13 +1013,15 @@ function renderList(st) {
     row.appendChild(txt);
     if (st.metric && Number.isFinite(Number(p.deger))) row.appendChild(el("span", "val", fmt(Number(p.deger))));
     else if (filled(p.__dist)) row.appendChild(el("span", "val dist", fmtDist(p.__dist)));  // konuma kuş uçuşu
-    const go = el("button", "go");
-    go.type = "button";
-    go.title = "Yol tarifi";
-    go.setAttribute("aria-label", "Yol tarifi: " + name.text);
-    go.innerHTML = ICON_GO;
-    go.onclick = (e) => { e.stopPropagation(); routeTo(f); };
-    row.appendChild(go);
+    if (canRoute(st, f)) {
+      const go = el("button", "go");
+      go.type = "button";
+      go.title = "Yol tarifi";
+      go.setAttribute("aria-label", "Yol tarifi: " + name.text);
+      go.innerHTML = ICON_GO;
+      go.onclick = (e) => { e.stopPropagation(); routeTo(f); };
+      row.appendChild(go);
+    }
     row.onmouseenter = () => setHover(f.id);
     row.onmouseleave = () => { if (hoverId === f.id) setHover(null); };
     row.onclick = () => focusFeature(f);
@@ -1000,7 +1049,7 @@ function renderLegend(st) {
   const box = $("legend");
   box.textContent = "";
   if (st.metric) {
-    box.appendChild(el("div", "lg-label", "Değer"));
+    box.appendChild(el("div", "lg-label", colLabel("deger", st)));
     const bar = el("div", "lg-bar");
     st.classes.forEach((c) => { const i = el("i"); i.style.background = c.color; bar.appendChild(i); });
     box.appendChild(bar);
@@ -1175,7 +1224,8 @@ function summaryText(st, res) {
 
 /* ---- sohbetten yol tarifi (LLM'e gitmeden) ---- */
 const isRouteText = (q) => /(yol\s*tarif|\brota|nasıl\s+gid|yolu\s+göster)/i.test(q || "");
-const hasResults = (t) => !!(t && t.state && t.state.ranked.length);
+// Rota çizilebilecek sonuç var mı? (ilçe/mahalle poligonlarına rota yok)
+const hasResults = (t) => !!(t && t.state && t.state.ranked.some((f) => canRoute(t.state, f)));
 
 // Yalnızca rota isteyen kısa takip mesajı mı? ("yol tarifi al", "oraya araçla yol tarifi", "ilkine rota")
 const ROUTE_FILLER = new Set(("yol tarifi tarif tarifini al ver göster rota rotayı rotası çiz oluştur yap yürüyerek yaya " +
@@ -1248,8 +1298,10 @@ function resultTable(st, res) {
   const t = el("table", "res");
   const thead = t.createTHead().insertRow();
   const hr = el("th", "rk", "#"); thead.appendChild(hr);
-  const HEAD = { deger: "Değer", mesafe_m: "Kuş uçuşu" };
-  cols.forEach((c) => { const th = el("th", c in HEAD || isNumCol(res, c) ? "n" : "", HEAD[c] || pretty(c)); thead.appendChild(th); });
+  cols.forEach((c) => {
+    const num = c === "deger" || c === "mesafe_m" || isNumCol(res, c);
+    thead.appendChild(el("th", num ? "n" : "", colLabel(c, st)));
+  });
   const tb = t.createTBody();
 
   // Tablo satırları: haritadaki sıralamayla aynı (feature varsa), yoksa sorgu sırası
@@ -1286,7 +1338,6 @@ function resultTable(st, res) {
 }
 
 function isNumCol(res, c) { return res.rows.some((r) => typeof r[c] === "number"); }
-function pretty(c) { const s = c.replace(/_/g, " "); return s.charAt(0).toLocaleUpperCase("tr") + s.slice(1); }
 function pickColumns(cols) {
   const pri = ["ad", "mahalle", "ilce", "kategori"];
   // deger ve mesafe_m her zaman görünür (son sütunlar); toplam en fazla 3 sütun

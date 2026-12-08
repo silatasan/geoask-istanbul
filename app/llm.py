@@ -139,6 +139,12 @@ TITLE (baslik)
   "Kağıthane'deki eczaneler"; "Taksim çevresindeki duraklar"; "Konumuna en yakın eczane").
   For follow-ups ("olur", "aynısını Şişli için yap") describe the new result.
 
+VALUE LABEL (deger_etiketi)
+- When the result has a deger column, give a short Turkish label (at most 32 characters) saying what deger
+  measures, with its unit: "10 bin kişiye eczane", "km² başına park", "Nüfus yoğunluğu (kişi/km²)",
+  "En yakın hastaneye mesafe (m)". The map legend and the table header show it instead of "Değer".
+  Leave it empty when there is no deger column.
+
 SUGGESTION (oneri)
 - Optional: one short Turkish follow-up the user can click, written as the user would ask it.
 - It must build on the CURRENT question and its result: narrow, sort, extend or act on it (e.g. "En yakın 3
@@ -176,6 +182,7 @@ ORDER BY deger DESC
 EXPLANATION: Her ilçedeki eczane sayısını TÜİK 2025 nüfusuna bölüp 10 bin kişiye düşen eczane sayısını hesapladım;
 nüfus verisi olmayan alanları hesaba katmadım.
 BASLIK: 10 bin kişiye düşen eczane (ilçe)
+DEGER_ETIKETI: 10 bin kişiye eczane
 
 Q: Üsküdar'da en yakın hastaneye 2 km'den uzak mahalleler
 SQL: SELECT m.ad, m.ilce,
@@ -241,6 +248,12 @@ TOOL = {
                                "describing the result (e.g. \"Kağıthane'deki eczaneler\", \"Taksim çevresindeki "
                                "duraklar\"). Not the raw question.",
             },
+            "deger_etiketi": {
+                "type": "string",
+                "description": "Optional: short Turkish label, at most 32 characters, for what the deger column "
+                               "measures, with its unit (e.g. \"10 bin kişiye eczane\", \"km² başına park\", "
+                               "\"En yakın hastaneye mesafe (m)\"). Empty string if there is no deger column.",
+            },
             "rota": {
                 "type": "boolean",
                 "description": "True only if the user explicitly asks for directions (yol tarifi) to the place "
@@ -262,6 +275,7 @@ class AskResult:
     oneri: str | None = None
     rota: bool = False
     baslik: str | None = None
+    deger_etiketi: str | None = None
 
 
 def _truthy(value) -> bool:
@@ -273,6 +287,7 @@ def _truthy(value) -> bool:
 HISTORY_MAX_TURNS = 4
 HISTORY_LIMITS = {"soru": 300, "aciklama": 500, "sql": 1500, "oneri": 300}
 BASLIK_MAX = 40  # kart başlığı; model uzun yazarsa kırpılır
+ETIKET_MAX = 32  # lejant ve tablo başlığındaki deger etiketi
 
 
 def _clip(value, limit: int, keep_lines: bool = False) -> str:
@@ -494,13 +509,14 @@ class SqlGenerator:
             oneri = _clip(args.get("oneri"), HISTORY_LIMITS["oneri"]) or None
             rota = _truthy(args.get("rota"))
             baslik = _clip(args.get("baslik"), BASLIK_MAX) or None
+            etiket = _clip(args.get("deger_etiketi"), ETIKET_MAX) or None
 
             if not sql:  # rota için hedef yok
                 return AskResult(None, explanation, None, attempt, errors, oneri, baslik=baslik)
 
             try:
                 safe_sql, result = execute(sql)
-                return AskResult(safe_sql, explanation, result, attempt, errors, oneri, rota, baslik)
+                return AskResult(safe_sql, explanation, result, attempt, errors, oneri, rota, baslik, etiket)
             except RecoverableError as e:
                 errors.append(str(e))
                 self.backend.add_error(state, handle, e)

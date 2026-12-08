@@ -210,6 +210,7 @@ def ask(body: AskIn, request: Request):
         "oneri": out.oneri,
         "rota": out.rota,
         "baslik": out.baslik,
+        "deger_etiketi": out.deger_etiketi,
         "deneme": out.attempts,
         "sure_ms": ms,
         "sonuc": out.result,

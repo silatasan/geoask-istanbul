@@ -15,7 +15,7 @@ class FakeClient:
 
     def _create(self, **kw):
         self.calls.append(kw)
-        sql, expl, *rest = self.answers.pop(0)  # (sql, açıklama[, oneri[, rota[, baslik]]])
+        sql, expl, *rest = self.answers.pop(0)  # (sql, açıklama[, oneri[, rota[, baslik[, deger_etiketi]]]])
         inp = {"sql": sql, "explanation": expl}
         if rest and rest[0] is not None:
             inp["oneri"] = rest[0]
@@ -23,6 +23,8 @@ class FakeClient:
             inp["rota"] = rest[1]
         if len(rest) > 2:
             inp["baslik"] = rest[2]
+        if len(rest) > 3:
+            inp["deger_etiketi"] = rest[3]
         block = SimpleNamespace(type="tool_use", id=f"t{len(self.calls)}", input=inp)
         return SimpleNamespace(content=[block])
 
@@ -130,6 +132,32 @@ def test_tool_schema_requires_baslik():
     SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask("q", lambda s: (s, {"row_count": 1}))
     schema = client.calls[0]["tools"][0]["input_schema"]
     assert schema["properties"]["baslik"]["type"] == "string" and "baslik" in schema["required"]
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("10 bin kişiye eczane", "10 bin kişiye eczane"),
+    ("  km² başına   park ", "km² başına park"),
+    (None, None), ("", None),
+])
+def test_deger_etiketi_is_parsed(raw, expected):
+    client = FakeClient([("SELECT 1 AS deger", "ok", None, None, "Başlık", raw)])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask("q", lambda s: (s, {"row_count": 1}))
+    assert out.deger_etiketi == expected
+
+
+def test_long_deger_etiketi_is_clipped_to_32():
+    uzun = "İlçedeki en yakın devlet hastanesine kuş uçuşu mesafe (metre)"
+    client = FakeClient([("SELECT 1 AS deger", "ok", None, None, "Başlık", uzun)])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask("q", lambda s: (s, {"row_count": 1}))
+    assert len(out.deger_etiketi) == 32 and out.deger_etiketi.endswith("…")
+
+
+def test_tool_schema_has_optional_deger_etiketi():
+    client = FakeClient([("SELECT 1 AS x", "ok")])
+    SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask("q", lambda s: (s, {"row_count": 1}))
+    schema = client.calls[0]["tools"][0]["input_schema"]
+    assert schema["properties"]["deger_etiketi"]["type"] == "string"
+    assert "deger_etiketi" not in schema["required"]
 
 
 def test_retries_after_error_then_succeeds():

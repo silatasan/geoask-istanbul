@@ -164,6 +164,19 @@ def test_baslik_is_null_when_model_gives_none():
     assert r.status_code == 200 and r.json()["baslik"] is None
 
 
+def test_deger_etiketi_is_returned():
+    c = make_client([("SELECT ad, geom FROM poi WHERE kategori='eczane'", "ok", None, None,
+                      "10 bin kişiye düşen eczane", "10 bin kişiye eczane")])
+    r = c.post("/api/ask", json={"soru": "İlçelere göre 10 bin kişiye düşen eczane sayısı"})
+    assert r.status_code == 200 and r.json()["deger_etiketi"] == "10 bin kişiye eczane"
+
+
+def test_deger_etiketi_is_null_when_model_gives_none():
+    c = make_client([("SELECT ad, geom FROM poi", "ok")])
+    r = c.post("/api/ask", json={"soru": "test sorusu"})
+    assert r.status_code == 200 and r.json()["deger_etiketi"] is None
+
+
 def test_static_and_examples():
     c = make_client([])
     assert c.get("/api/ornekler").status_code == 200
