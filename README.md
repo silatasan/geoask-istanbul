@@ -48,6 +48,24 @@ Each geometry is stored twice: `geom` (EPSG:4326, output) and `geom_m` (EPSG:326
 with R-tree indexes on `geom_m`. A `norm()` macro and `*_norm` columns make Turkish name matching
 robust (`İ/ı/ş/ğ/ç/ö/ü`).
 
+## Location & directions
+
+- **Start point (opt-in)**: *Konumumu kullan* uses the browser's geolocation, *Haritadan seç* lets you click a
+  point on the map; the marker can be dragged and *Konumu temizle* removes it. Nothing is used until you turn it on,
+  and the point lives only in the open page.
+- **Questions about your position**: while a start point is set, `/api/ask` receives it as
+  `"konum": {"lon": …, "lat": …}` (rejected with 422 outside lon 27–31 / lat 40–42). The model gets it as context
+  and answers *"bana en yakın 3 eczane"*, *"yakınımda kafe"* with a `mesafe_m` column ordered by distance
+  (straight-line, `ST_Distance` on `geom_m`). Without a start point it asks you to turn location on.
+  Coordinates are masked (`<lon>`, `<lat>`) in the query log.
+- **Directions**: every result row and the pinned map popup (click a feature) have a *Yol tarifi* button.
+  The route is fetched from the public [FOSSGIS OSRM server](https://routing.openstreetmap.de/)
+  (`routed-foot` / `routed-car`), drawn on the map, and its distance (km) and duration (min) are shown on the card.
+  Area targets (parks, neighbourhoods) use an interior representative point.
+- **Asking for directions**: if the question explicitly asks for directions
+  (*"Moda'daki kafelerden en yakınına yürüyerek yol tarifi"*), the model returns `"rota": true` and the map routes
+  to the first result automatically.
+
 ## Quick start
 
 ```bash
@@ -79,7 +97,11 @@ Set `LLM_PROVIDER` in `.env`:
 - `openai_compat`: any OpenAI-compatible server (Ollama, Groq, vLLM…) via `LLM_BASE_URL` + `LLM_API_KEY`
 
 ## Limitations
-- Distances are straight-line, not road-network travel times.
+- Distances in query results are straight-line (`mesafe_m` included); only the directions feature uses the road
+  network, one destination at a time. Driving times ignore traffic.
+- Directions use the public FOSSGIS OSRM server (routing.openstreetmap.de), which is meant for demos and light
+  use only, has no uptime guarantee and logs requests: the start point and destination are sent to it from the
+  browser. A production deployment needs its own OSRM or Valhalla server, or an openrouteservice API key.
 - OSM completeness varies by category and district.
 - District/neighbourhood assignment follows OSM administrative boundaries; stations on a boundary (e.g. Kozyatağı, Göztepe on the E-5) may fall into the neighbouring district.
 - LLM output can still be semantically wrong even when the SQL is valid; that is why the SQL is always shown.
@@ -91,6 +113,6 @@ Set `LLM_PROVIDER` in `.env`:
 - More layers: İBB open data (earthquake scenario, green areas), population, land use
 
 ## Stack
-Python · DuckDB Spatial · sqlglot · FastAPI · Gemini / Claude (pluggable) · MapLibre GL JS · OSMnx · OpenStreetMap
+Python · DuckDB Spatial · sqlglot · FastAPI · Gemini / Claude (pluggable) · MapLibre GL JS · OSMnx · OSRM · OpenStreetMap
 
-Data © OpenStreetMap contributors (ODbL).
+Data © OpenStreetMap contributors (ODbL). Routing: OSRM on the FOSSGIS server, © OpenStreetMap contributors.
