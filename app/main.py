@@ -1,4 +1,6 @@
 import json
+import math
+import re
 import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
@@ -6,7 +8,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .config import settings
 from .db import Database
@@ -84,15 +86,55 @@ class GecmisTur(BaseModel):
         return v if len(v) <= limit else v[:limit]
 
 
+# İstanbul'u geniş tutan kaba kutu; dışındaki konumlar reddedilir.
+KONUM_LON = (27.0, 31.0)
+KONUM_LAT = (40.0, 42.0)
+
+
+class Konum(BaseModel):
+    """Kullanıcının seçtiği başlangıç noktası (EPSG:4326). Yalnızca kullanıcı konumu açtıysa gönderilir."""
+    lon: float
+    lat: float
+
+    @model_validator(mode="after")
+    def _istanbul(self):
+        ok = (math.isfinite(self.lon) and math.isfinite(self.lat)
+              and KONUM_LON[0] <= self.lon <= KONUM_LON[1] and KONUM_LAT[0] <= self.lat <= KONUM_LAT[1])
+        if not ok:
+            raise ValueError(f"Konum İstanbul çevresi dışında: boylam {KONUM_LON[0]:g}–{KONUM_LON[1]:g}, "
+                             f"enlem {KONUM_LAT[0]:g}–{KONUM_LAT[1]:g} aralığında olmalı.")
+        return self
+
+
 class AskIn(BaseModel):
     soru: str = Field(min_length=3, max_length=300)
     gecmis: list[GecmisTur] = Field(default_factory=list)
+    konum: Konum | None = None
 
     @field_validator("gecmis", mode="before")
     @classmethod
     def _son_turlar(cls, v):
         # Fazlası reddedilmez; yalnızca en yeni HISTORY_MAX_TURNS tur tutulur.
         return list(v or [])[-HISTORY_MAX_TURNS:]
+
+
+_NUM = re.compile(r"-?\d+\.\d+")
+
+
+def _konumu_gizle(sql: str | None, konum: dict | None) -> str | None:
+    """Loga yazılan SQL'deki kullanıcı koordinatlarını (±0.001° içindeki sayıları) <lon>/<lat> ile değiştirir."""
+    if not sql or not konum:
+        return sql
+
+    def repl(m):
+        v = float(m.group(0))
+        if abs(v - konum["lon"]) < 1e-3:
+            return "<lon>"
+        if abs(v - konum["lat"]) < 1e-3:
+            return "<lat>"
+        return m.group(0)
+
+    return _NUM.sub(repl, sql)
 
 
 def _log(record: dict):
@@ -121,27 +163,31 @@ def ask(body: AskIn, request: Request):
         return safe, db.run(safe)
 
     history = [t.model_dump() for t in body.gecmis]
+    konum = body.konum.model_dump() if body.konum else None
     t0 = time.perf_counter()
     try:
-        out = gen.ask(body.soru, execute, history)
+        out = gen.ask(body.soru, execute, history, konum)
     except LLMProviderError as e:
         raise HTTPException(503, str(e)) from e
     except AskFailed as e:
         ms = round((time.perf_counter() - t0) * 1000)
-        _log({"soru": body.soru, "ok": False, "sql": e.last_sql, "errors": e.errors, "ms": ms})
+        _log({"soru": body.soru, "ok": False, "sql": _konumu_gizle(e.last_sql, konum), "errors": e.errors, "ms": ms,
+              "konum": konum is not None})
         raise HTTPException(
             422, {"mesaj": str(e), "son_sql": e.last_sql, "hatalar": e.errors[-3:]}
         ) from e
 
     ms = round((time.perf_counter() - t0) * 1000)
-    _log({"soru": body.soru, "ok": True, "sql": out.sql, "attempts": out.attempts, "ms": ms,
-          "rows": out.result["row_count"] if out.result else 0, "gecmis": len(history)})
+    # Kullanıcının koordinatları loga yazılmaz: SQL'de maskelenir, yalnızca konumun açık olduğu kaydedilir.
+    _log({"soru": body.soru, "ok": True, "sql": _konumu_gizle(out.sql, konum), "attempts": out.attempts, "ms": ms,
+          "rows": out.result["row_count"] if out.result else 0, "gecmis": len(history), "konum": konum is not None})
 
     return {
         "soru": body.soru,
         "sql": out.sql,
         "aciklama": out.explanation,
         "oneri": out.oneri,
+        "rota": out.rota,
         "deneme": out.attempts,
         "sure_ms": ms,
         "sonuc": out.result,

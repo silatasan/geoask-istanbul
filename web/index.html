@@ -141,6 +141,7 @@
   .item .nm.unnamed { font-weight: 500; color: var(--ink-2); font-style: italic; }
   .item .sub { font-size: 12px; color: var(--muted); line-height: 1.3; margin-top: 1px; }
   .item .val { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; flex: none; }
+  .item .val.dist { font-weight: 500; color: var(--ink-2); font-size: 12.5px; }
   .item .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
   .item .dot.sq { border-radius: 2px; }
   .list-foot { display: flex; justify-content: space-between; align-items: center; padding: 8px 14px;
@@ -810,12 +811,15 @@ function draw(st) {
   map.setPaintProperty("res-point", "circle-color", ["case", isHover, HL, color]);
   renderCard(st);
 
-  const b = bbox(st.fc);
+  let b = bbox(st.fc);
+  const k = st.data._konum;  // "bana en yakın ..." sonuçlarında başlangıç noktası da görünsün
+  if (b && k) b = [Math.min(b[0], k.lon), Math.min(b[1], k.lat), Math.max(b[2], k.lon), Math.max(b[3], k.lat)];
   if (b) map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: mapPadding(), maxZoom: 15.5, duration: 900 });
 }
 
 function mapPadding() {
-  return isMobile() ? { top: 30, bottom: 80, left: 30, right: 30 } : { top: 50, bottom: 50, left: 300, right: 50 };
+  // sol: sonuç kartı, üst: konum düğmeleri, mobilde alt: açılır kart
+  return isMobile() ? { top: 90, bottom: 80, left: 30, right: 30 } : { top: 110, bottom: 50, left: 300, right: 50 };
 }
 
 function bbox(fc) {
@@ -885,6 +889,10 @@ function renderList(st) {
     if (sub) txt.appendChild(el("div", "sub", sub));
     row.appendChild(txt);
     if (st.metric && Number.isFinite(Number(p.deger))) row.appendChild(el("span", "val", fmt(Number(p.deger))));
+    else if (filled(p.mesafe_m) && Number.isFinite(Number(p.mesafe_m))) {
+      const m = Number(p.mesafe_m);
+      row.appendChild(el("span", "val dist", m < 1000 ? `${fmt0(m)} m` : fmtKm(m)));
+    }
     const go = el("button", "go");
     go.type = "button";
     go.title = "Yol tarifi";
@@ -1142,17 +1150,28 @@ async function ask(q) {
   busy = true;
   $("go").disabled = true;
   const gecmis = historyPayload();  // yeni tur eklenmeden önce
+  // Konum yalnızca kullanıcı açtıysa ve İstanbul çevresindeyse gönderilir.
+  const konum = inIstanbul(userLoc) ? { lon: userLoc.lon, lat: userLoc.lat } : null;
   const t = newTurn(q);
   try {
+    const body = { soru: q, gecmis };
+    if (konum) body.konum = konum;
     const r = await fetch("api/ask", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ soru: q, gecmis }),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
     let data = null;
     try { data = await r.json(); } catch (_) { /* boş gövde */ }
     if (!r.ok) { renderError(t, r.status, data); return; }
     history.replaceState(null, "", "?q=" + encodeURIComponent(q));
     data._takip = gecmis.length > 0;  // kart başlığı takip mesajını açıklamadan türetsin
+    data._konum = konum;              // harita sonucu konumla birlikte sığdırsın
     renderSuccess(t, data);
+    // Model açıkça yol tarifi istendiğini söylediyse ilk sonuca rota çiz (konum yoksa önce konum istenir).
+    if (data.rota && t.state && t.state.ranked.length) {
+      if (/\b(araç|araba|arabayla|otomobil|sürüş|taksi)/i.test(q)) setMode("car");
+      else if (/(yürü|yaya)/i.test(q)) setMode("foot");
+      routeTo(t.state.ranked[0]);
+    }
   } catch (e) {
     renderError(t, null, null);
   } finally {

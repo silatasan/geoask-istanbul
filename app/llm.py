@@ -49,6 +49,8 @@ NAME MATCHING (Turkish characters!)
 - Place names that are not an ilçe or mahalle (e.g. "Moda", "Taksim", "Nişantaşı", "Bebek") are points in table
   yerler. FIRST look them up with y.ad_norm = norm('Moda') and use y.geom_m as the reference point for distances:
   EXISTS (SELECT 1 FROM yerler y WHERE y.ad_norm = norm('Moda') AND ST_DWithin(p.geom_m, y.geom_m, 400)).
+  "Moda'daki / Moda'da / Moda civarında" without a distance means within 500 m of that point (not more: a wider
+  circle reaches the neighbouring area); state the radius in the explanation.
   Common names (Cumhuriyet, Merkez, Fatih...) exist in several districts: if the question also names an ilçe,
   add y.ilce_norm = norm('...').
 - Never locate a place with LIKE on poi.ad_norm: shop and café names contain place names ("Moda Cafe" can be anywhere).
@@ -65,8 +67,35 @@ SPARSE REFERENCE DATA
   missing X in this area and the result can be misleading.
 
 WHEN YOU CANNOT ANSWER
-- If the data cannot answer the question (e.g. prices, traffic, real-time data, road network travel time),
-  return sql = "" and explain in Turkish what is missing and what can be asked instead.
+- If the data cannot answer the question (e.g. prices, traffic, real-time data, travel-time comparisons or
+  accessibility across many places), return sql = "" and explain in Turkish what is missing and what can be
+  asked instead. Directions to ONE destination are possible: see ROUTE.
+
+USER LOCATION
+- The user message may contain a <konum> block: the start point the user chose on the map (lon, lat, EPSG:4326).
+  It is sent only while the user has location turned on, and it refers to the current message.
+- Use it for "bana en yakın", "yakınımda", "buraya", "konumuma", "bulunduğum yer", "etrafımda" and similar.
+  Reference point in meters:
+  ST_Transform(ST_Point(<lon>, <lat>), 'EPSG:4326', 'EPSG:32635', always_xy := true)
+  Return ROUND(ST_Distance(p.geom_m, <reference>)) AS mesafe_m and ORDER BY mesafe_m (LIMIT N for "en yakın N").
+  For polygons measure to the polygon (ST_Distance on geom_m). For "yakınımda" without a distance use 1000 m
+  and say so.
+- With a <konum> block, "en yakın" always means nearest to the USER, even when the question also names a place:
+  the place is only a filter. "Moda'daki kafelerden en yakını" = cafés within 500 m of Moda (yerler),
+  ordered by mesafe_m from <konum>.
+- Without a <konum> block, if the answer depends on the user's own position, return sql = "" and say in the
+  explanation that location is off: turn it on with "Konumumu kullan" or pick a start point with
+  "Haritadan seç" on the map, then ask again.
+- Do not write the coordinates in the explanation.
+
+ROUTE (rota)
+- The map can draw a walking or driving route from the user's start point to the FIRST row of the result.
+- Set rota = true only when the user explicitly asks for directions (yol tarifi, rota, nasıl giderim,
+  yolu göster). Otherwise leave it false.
+- Put the intended destination in the first row (usually LIMIT 1, ordered by mesafe_m when "en yakın").
+- If the destination does not depend on the user's position ("Kadıköy iskelesine yol tarifi"), return it with
+  rota = true even without a <konum> block: the map asks the user for a start point.
+- The map computes the route distance and duration, not the SQL: do not state road distances or times.
 
 CONVERSATION CONTEXT
 - The user message may start with a <gecmis> block: earlier turns of this conversation, oldest first
@@ -128,6 +157,21 @@ Q: Taksim Meydanı'na 1 km çevre
 SQL: SELECT y.ad || ' 1 km' AS ad,
   ST_Transform(ST_Buffer(y.geom_m, 1000), 'EPSG:32635', 'EPSG:4326', always_xy := true) AS geom
 FROM yerler y WHERE y.ad_norm = norm('Taksim Meydanı')
+
+Q: <konum>Kullanıcının konumu: lon 28.97850, lat 41.03690</konum> Bana en yakın metro istasyonuna yol tarifi
+SQL: WITH k AS (SELECT ST_Transform(ST_Point(28.97850, 41.03690), 'EPSG:4326', 'EPSG:32635', always_xy := true) AS g)
+SELECT p.ad, p.mahalle, ROUND(ST_Distance(p.geom_m, k.g)) AS mesafe_m, p.geom
+FROM poi p, k WHERE p.kategori = 'metro_istasyonu'
+ORDER BY mesafe_m LIMIT 1
+ROTA: true
+
+Q: <konum>Kullanıcının konumu: lon 28.98700, lat 41.04600</konum> Nişantaşı'ndaki restoranlardan bana en yakın 3'ü
+SQL: WITH k AS (SELECT ST_Transform(ST_Point(28.98700, 41.04600), 'EPSG:4326', 'EPSG:32635', always_xy := true) AS g)
+SELECT p.ad, p.mahalle, p.kategori, ROUND(ST_Distance(p.geom_m, k.g)) AS mesafe_m, p.geom
+FROM poi p, k
+WHERE p.kategori = 'restoran'
+  AND EXISTS (SELECT 1 FROM yerler y WHERE y.ad_norm = norm('Nişantaşı') AND ST_DWithin(p.geom_m, y.geom_m, 500))
+ORDER BY mesafe_m LIMIT 3
 """
 
 TOOL = {
@@ -149,6 +193,11 @@ TOOL = {
                 "description": "Optional: one short Turkish question the user can click to ask next "
                                "(required when sql is empty). Empty string if none.",
             },
+            "rota": {
+                "type": "boolean",
+                "description": "True only if the user explicitly asks for directions (yol tarifi) to the place "
+                               "in the first result row; the map then draws a route to it. Otherwise false.",
+            },
         },
         "required": ["sql", "explanation"],
     },
@@ -163,6 +212,12 @@ class AskResult:
     attempts: int
     errors: list[str] = field(default_factory=list)
     oneri: str | None = None
+    rota: bool = False
+
+
+def _truthy(value) -> bool:
+    """Modeller boolean alanı bazen "true" metni olarak döndürür."""
+    return value is True or (isinstance(value, str) and value.strip().lower() == "true")
 
 
 # Geçmiş: en fazla bu kadar tur ve alan başına bu kadar karakter LLM'e gider.
@@ -177,23 +232,30 @@ def _clip(value, limit: int, keep_lines: bool = False) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def build_user_message(question: str, history: list[dict] | None = None) -> str:
-    """Yeni soruyu, varsa önceki turları bağlam olarak önüne ekleyerek LLM mesajına çevirir."""
+def build_user_message(question: str, history: list[dict] | None = None, konum: dict | None = None) -> str:
+    """Yeni soruyu LLM mesajına çevirir: varsa önce önceki turlar, sonra kullanıcının konumu bağlam olarak eklenir.
+
+    konum: {"lon": float, "lat": float}; yalnızca kullanıcı konumu açtıysa gelir (aralık kontrolü API'de).
+    """
     turns = (history or [])[-HISTORY_MAX_TURNS:]
-    if not turns:
+    if not turns and not konum:
         return question
-    lines = ["<gecmis>"]
-    for i, t in enumerate(turns, 1):
-        lines.append(f"[{i}] Soru: {_clip(t.get('soru'), HISTORY_LIMITS['soru'])}")
-        if t.get("aciklama"):
-            lines.append(f"    Açıklama: {_clip(t.get('aciklama'), HISTORY_LIMITS['aciklama'])}")
-        if t.get("sql"):
-            lines.append(f"    SQL: {_clip(t.get('sql'), HISTORY_LIMITS['sql'], keep_lines=True)}")
-        if t.get("satir_sayisi") is not None:
-            lines.append(f"    Satır sayısı: {t.get('satir_sayisi')}")
-        if t.get("oneri"):
-            lines.append(f"    Öneri: {_clip(t.get('oneri'), HISTORY_LIMITS['oneri'])}")
-    lines.append("</gecmis>")
+    lines = []
+    if turns:
+        lines.append("<gecmis>")
+        for i, t in enumerate(turns, 1):
+            lines.append(f"[{i}] Soru: {_clip(t.get('soru'), HISTORY_LIMITS['soru'])}")
+            if t.get("aciklama"):
+                lines.append(f"    Açıklama: {_clip(t.get('aciklama'), HISTORY_LIMITS['aciklama'])}")
+            if t.get("sql"):
+                lines.append(f"    SQL: {_clip(t.get('sql'), HISTORY_LIMITS['sql'], keep_lines=True)}")
+            if t.get("satir_sayisi") is not None:
+                lines.append(f"    Satır sayısı: {t.get('satir_sayisi')}")
+            if t.get("oneri"):
+                lines.append(f"    Öneri: {_clip(t.get('oneri'), HISTORY_LIMITS['oneri'])}")
+        lines.append("</gecmis>")
+    if konum:
+        lines.append(f"<konum>Kullanıcının konumu: lon {float(konum['lon']):.5f}, lat {float(konum['lat']):.5f}</konum>")
     lines.append(f"<yeni_mesaj>{question}</yeni_mesaj>")
     return "\n".join(lines)
 
@@ -235,8 +297,8 @@ class AnthropicBackend:
             client = anthropic.Anthropic()
         self.client, self.system, self.model = client, system, model
 
-    def start(self, question: str, history: list[dict] | None = None) -> list:
-        return [{"role": "user", "content": build_user_message(question, history)}]
+    def start(self, question: str, history: list[dict] | None = None, konum: dict | None = None) -> list:
+        return [{"role": "user", "content": build_user_message(question, history, konum)}]
 
     def call(self, state: list):
         try:
@@ -283,9 +345,9 @@ class OpenAICompatBackend:
             "name": TOOL["name"], "description": TOOL["description"], "parameters": TOOL["input_schema"],
         }}
 
-    def start(self, question: str, history: list[dict] | None = None) -> list:
+    def start(self, question: str, history: list[dict] | None = None, konum: dict | None = None) -> list:
         return [{"role": "system", "content": self.system},
-                {"role": "user", "content": build_user_message(question, history)}]
+                {"role": "user", "content": build_user_message(question, history, konum)}]
 
     def _post(self, state: list, model: str):
         """Yanıtı döndürür; zaman aşımı/bağlantı hatasında None (→ sıradaki model)."""
@@ -365,13 +427,13 @@ class SqlGenerator:
         self.max_attempts = max_attempts
 
     def ask(self, question: str, execute: Callable[[str], tuple[str, dict]],
-            history: list[dict] | None = None) -> AskResult:
+            history: list[dict] | None = None, konum: dict | None = None) -> AskResult:
         """execute(sql) -> (validated_sql, result). RecoverableError fırlatırsa düzeltme denenir.
 
-        history: önceki turlar ({soru, aciklama, sql, satir_sayisi, oneri}); yalnızca bağlamdır,
-        üretilen SQL yine execute() içindeki guard'dan geçer.
+        history: önceki turlar ({soru, aciklama, sql, satir_sayisi, oneri}); konum: {lon, lat}.
+        İkisi de yalnızca bağlamdır; üretilen SQL yine execute() içindeki guard'dan geçer.
         """
-        state = self.backend.start(question, history)
+        state = self.backend.start(question, history, konum)
         errors: list[str] = []
         sql = None
 
@@ -380,13 +442,14 @@ class SqlGenerator:
             sql = str(args.get("sql") or "").strip()
             explanation = str(args.get("explanation") or "").strip()
             oneri = _clip(args.get("oneri"), HISTORY_LIMITS["oneri"]) or None
+            rota = _truthy(args.get("rota"))
 
             if not sql:
-                return AskResult(None, explanation, None, attempt, errors, oneri)
+                return AskResult(None, explanation, None, attempt, errors, oneri)  # rota için hedef yok
 
             try:
                 safe_sql, result = execute(sql)
-                return AskResult(safe_sql, explanation, result, attempt, errors, oneri)
+                return AskResult(safe_sql, explanation, result, attempt, errors, oneri, rota)
             except RecoverableError as e:
                 errors.append(str(e))
                 self.backend.add_error(state, handle, e)
