@@ -48,9 +48,21 @@ POI_PAIRS = (
     [("amenity", v) for v in list(AMENITY_MAP) + ["place_of_worship"]]
     + [("railway", "station"), ("railway", "halt"), ("railway", "tram_stop"),
        ("highway", "bus_stop"), ("leisure", "park"), ("emergency", "assembly_point"),
-       ("shop", "supermarket")]
+       ("shop", "supermarket"),
+       # Metrobüs durakları çoğunlukla highway=bus_stop değil, bu etiketlerle işaretlenir.
+       ("public_transport", "station"), ("public_transport", "platform"), ("amenity", "bus_station")]
 )
+METROBUS_KEYS = ("network", "name", "operator")
 ADMIN_PAIRS = [("admin_level", "4"), ("admin_level", "6"), ("admin_level", "8")]
+
+
+def is_metrobus(tags: dict) -> bool:
+    """network/name/operator etiketlerinden birinde "Metrobüs" (veya "Metrobus") geçiyor mu?"""
+    for key in METROBUS_KEYS:
+        value = (tags.get(key) or "").lower()
+        if "metrobüs" in value or "metrobus" in value:
+            return True
+    return False
 
 
 def classify(tags: dict):
@@ -60,6 +72,14 @@ def classify(tags: dict):
     if amenity in AMENITY_MAP:
         return AMENITY_MAP[amenity]
     railway = tags.get("railway")
+    # Yalnızca durak/istasyon objeleri: adında "Metrobüs" geçen bir kafe metrobüs durağı sayılmaz.
+    is_stop = (
+        tags.get("highway") == "bus_stop"
+        or amenity == "bus_station"
+        or tags.get("public_transport") in ("station", "platform")
+    )
+    if is_stop and not railway and is_metrobus(tags):
+        return "metrobus_duragi"
     if railway in ("station", "halt"):
         station = tags.get("station")
         if station in ("subway", "light_rail") or tags.get("subway") == "yes" or tags.get("light_rail") == "yes":
