@@ -86,6 +86,7 @@ Set `LLM_PROVIDER` in `.env`:
 
 ## Roadmap
 - Network-based accessibility (walking time) with OSMnx / r5py
+- Official earthquake assembly areas (AFAD / İBB) — OSM coverage of emergency=assembly_point is sparse; the model flags this via a referans_sayisi column.
 - Evaluation set of question → expected-result pairs to measure accuracy across models
 - More layers: İBB open data (earthquake scenario, green areas), population, land use
 

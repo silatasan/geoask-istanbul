@@ -21,7 +21,7 @@ EXAMPLES = [
     "Beşiktaş'ta metro istasyonuna 500 metreden yakın okullar",
     "İlçelere göre km² başına park sayısı",
     "Üsküdar'da en yakın hastaneye 2 km'den uzak mahalleler",
-    "Fatih'te toplanma alanına 300 metreden uzak okullar",
+    "Taksim'e 1 km içindeki metro ve tramvay durakları",
     "En çok kafeye sahip 10 mahalle",
     "Avrupa yakasında itfaiyeye en uzak 20 mahalle",
     "Moda civarında 400 metre içindeki kafeler",
