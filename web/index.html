@@ -4,265 +4,760 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>GeoAsk İstanbul — Haritaya Türkçe soru sor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap" rel="stylesheet" />
 <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <style>
   :root {
-    --bg: #0f1115; --panel: rgba(20, 23, 30, 0.94); --line: #2a2f3a; --text: #e8eaef;
-    --muted: #8b93a3; --accent: #4cc9f0; --accent-2: #f72585; --ok: #57cc99; --err: #ff6b6b;
+    --page: #f4f2ee; --paper: #ffffff; --ink: #14181f; --ink-2: #3a4150; --muted: #8a909a;
+    --faint: #b4b8bf; --line: #e6e3de; --line-2: #d9d5ce; --navy: #0f2d52; --hl: #d63ccf;
+    --send: #e8475f; --err: #c2410c; --err-bg: #fff4ed;
+    --sans: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --serif: "Source Serif 4", Georgia, "Times New Roman", serif;
+    --mono: "JetBrains Mono", ui-monospace, Consolas, Menlo, monospace;
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
-    font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  html, body { margin: 0; height: 100%; background: var(--page); color: var(--ink); font-family: var(--sans); }
+  button { font: inherit; color: inherit; }
+
+  /* ---- yerleşim ---- */
+  #app { display: flex; height: 100%; padding: 14px; gap: 0; }
+  #stage { position: relative; flex: 1; min-width: 0; border: 1px solid var(--line-2); border-right: 0;
+    border-radius: 10px 0 0 10px; overflow: hidden; background: #eef0f2; }
   #map { position: absolute; inset: 0; }
-  #panel { position: absolute; top: 16px; left: 16px; width: 400px; max-height: calc(100% - 32px);
-    overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
-    padding: 18px; backdrop-filter: blur(6px); z-index: 2; }
-  h1 { font-size: 20px; margin: 0; font-weight: 600; letter-spacing: -0.2px; }
-  h1 span { color: var(--accent); }
-  .sub { color: var(--muted); font-size: 13px; margin: 4px 0 14px; }
-  form { display: flex; gap: 8px; }
-  input[type=text] { flex: 1; background: #161a22; border: 1px solid var(--line); color: var(--text);
-    border-radius: 10px; padding: 11px 12px; font-size: 14px; outline: none; }
-  input[type=text]:focus { border-color: var(--accent); }
-  button { background: var(--accent); color: #0b0d12; border: 0; border-radius: 10px; padding: 0 16px;
-    font-weight: 600; font-size: 14px; cursor: pointer; }
-  button:disabled { opacity: .5; cursor: wait; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 4px; }
-  .chip { background: #1b2029; border: 1px solid var(--line); color: var(--muted); font-size: 12px;
-    padding: 5px 9px; border-radius: 999px; cursor: pointer; }
-  .chip:hover { color: var(--text); border-color: var(--accent); }
-  #status { font-size: 13px; color: var(--muted); margin-top: 12px; min-height: 18px; }
-  #status.err { color: var(--err); }
-  .card { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; display: none; }
-  .expl { font-size: 14px; line-height: 1.5; }
-  .meta { display: flex; gap: 12px; color: var(--muted); font-size: 12px; margin-top: 8px; flex-wrap: wrap; }
-  .meta b { color: var(--text); font-weight: 600; }
-  details { margin-top: 12px; }
-  summary { cursor: pointer; font-size: 13px; color: var(--accent); }
-  pre { background: #0b0d12; border: 1px solid var(--line); border-radius: 8px; padding: 10px;
-    font-size: 12px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; margin: 8px 0 0;
-    font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; color: #cfd6e4; }
-  .copy { background: transparent; color: var(--muted); border: 1px solid var(--line); font-size: 11px;
-    padding: 4px 8px; margin-top: 6px; font-weight: 500; }
-  #legend { margin-top: 10px; display: none; font-size: 12px; color: var(--muted); }
-  #legend .bar { height: 8px; border-radius: 4px; margin: 4px 0;
-    background: linear-gradient(90deg, #fde0c5, #f59e5b, #e2492f, #8e1b2e); }
-  #legend .ends { display: flex; justify-content: space-between; }
-  table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
-  th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { color: var(--muted); font-weight: 500; }
-  .foot { color: var(--muted); font-size: 11px; margin-top: 14px; line-height: 1.5; }
-  .foot a { color: var(--muted); }
-  .maplibregl-popup-content { background: #161a22; color: var(--text); border-radius: 10px;
-    font-size: 12px; padding: 10px 12px; max-width: 280px; }
-  .maplibregl-popup-tip { border-top-color: #161a22 !important; border-bottom-color: #161a22 !important; }
-  .pp div { margin: 2px 0; } .pp span { color: var(--muted); }
-  @media (max-width: 640px) { #panel { width: auto; right: 12px; left: 12px; top: 12px; max-height: 55%; } }
+  #side { width: 400px; flex: none; display: flex; flex-direction: column; background: var(--paper);
+    border: 1px solid var(--line-2); border-radius: 0 10px 10px 0; min-height: 0; }
+
+  /* ---- sağ panel başlığı ---- */
+  .head { display: flex; align-items: center; gap: 6px; padding: 12px 14px 10px 16px; }
+  .head .title { font-size: 14px; font-weight: 500; flex: 1; display: flex; align-items: center; gap: 6px; }
+  .head .title small { color: var(--muted); font-weight: 400; }
+  .icon-btn { width: 28px; height: 28px; border: 0; background: transparent; border-radius: 6px; cursor: pointer;
+    display: grid; place-items: center; color: var(--ink-2); }
+  .icon-btn:hover { background: #f1efeb; }
+  .icon-btn svg { width: 16px; height: 16px; }
+
+  /* ---- sohbet akışı ---- */
+  #thread { flex: 1; overflow-y: auto; padding: 4px 16px 16px; scroll-behavior: smooth; }
+  .turn { padding-bottom: 18px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+  .turn:last-child { border-bottom: 0; margin-bottom: 0; }
+  .turn.inactive { opacity: .62; }
+  .turn.inactive:hover { opacity: .9; }
+  .q { font-family: var(--serif); font-size: 19px; font-weight: 600; line-height: 1.3; margin: 10px 0 8px;
+    letter-spacing: -0.1px; }
+  .q.clickable { cursor: pointer; }
+  .step { color: var(--muted); font-size: 13.5px; padding: 3px 0; display: flex; align-items: center; gap: 4px;
+    background: none; border: 0; text-align: left; width: 100%; }
+  button.step { cursor: pointer; }
+  button.step:hover { color: var(--ink-2); }
+  .step .chev { transition: transform .15s; display: inline-block; font-size: 12px; }
+  .step[aria-expanded="true"] .chev { transform: rotate(90deg); }
+  .step.err { color: var(--err); }
+  .step .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--hl); animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .25; } }
+  .drawer { display: none; margin: 4px 0 8px; }
+  .drawer.open { display: block; }
+  pre { margin: 0; background: #f7f6f3; border: 1px solid var(--line); border-radius: 6px; padding: 10px 11px;
+    font: 12px/1.5 var(--mono); color: #2b3240; white-space: pre-wrap; word-break: break-word; }
+  .mini { font-size: 12px; color: var(--muted); background: none; border: 1px solid var(--line-2);
+    border-radius: 5px; padding: 3px 8px; margin-top: 6px; cursor: pointer; }
+  .mini:hover { color: var(--ink); }
+  .prose { font-family: var(--serif); font-size: 17px; line-height: 1.5; color: var(--ink); margin: 10px 0; }
+  .prose.err { color: var(--err); }
+  .errs { font-size: 12.5px; color: var(--ink-2); margin: 6px 0 0; padding-left: 18px; }
+
+  /* ---- sonuç tablosu ---- */
+  .tbl-wrap { border: 1px solid var(--line); border-radius: 8px; margin: 10px 0 4px; overflow: hidden; }
+  table.res { width: 100%; border-collapse: collapse; font-family: var(--serif); font-size: 14px; }
+  table.res th { font-family: var(--serif); font-weight: 400; color: var(--muted); font-size: 13px;
+    text-align: left; padding: 8px 8px; border-bottom: 1px solid var(--line); }
+  table.res td { padding: 8px 8px; border-bottom: 1px solid var(--line); vertical-align: top; line-height: 1.35; }
+  table.res tr:last-child td { border-bottom: 0; }
+  table.res .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  table.res .rk { color: var(--muted); width: 28px; }
+  table.res tbody tr { cursor: pointer; }
+  table.res tbody tr:hover td { background: #faf9f7; }
+  .more { font-size: 12.5px; color: var(--muted); background: none; border: 0; cursor: pointer; padding: 6px 0; }
+  .more:hover { color: var(--ink); }
+
+  /* ---- boş durum ---- */
+  .intro h2 { font-family: var(--serif); font-size: 26px; font-weight: 600; letter-spacing: -0.3px;
+    margin: 18px 0 6px; }
+  .intro p { font-family: var(--serif); font-size: 17px; line-height: 1.5; color: var(--ink-2); margin: 0 0 18px; }
+  .intro .label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px;
+    margin-bottom: 4px; }
+  .ex { display: flex; justify-content: space-between; gap: 10px; width: 100%; text-align: left; background: none;
+    border: 0; border-bottom: 1px solid var(--line); padding: 11px 0; cursor: pointer; font-family: var(--serif);
+    font-size: 16px; color: var(--ink); }
+  .ex:hover { color: var(--navy); }
+  .ex span:last-child { color: var(--faint); }
+
+  /* ---- soru kutusu ---- */
+  .composer { padding: 10px 14px 14px; }
+  .composer form { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line-2);
+    border-radius: 10px; padding: 6px 6px 6px 12px; background: var(--paper); }
+  .composer form:focus-within { border-color: #a9b4c2; box-shadow: 0 0 0 3px rgba(15, 45, 82, .06); }
+  #q { flex: 1; border: 0; outline: 0; font: 15px var(--sans); background: transparent; color: var(--ink);
+    padding: 6px 0; min-width: 0; }
+  #q::placeholder { color: var(--faint); }
+  #go { width: 30px; height: 30px; border: 0; border-radius: 7px; background: var(--send); color: #fff;
+    cursor: pointer; display: grid; place-items: center; flex: none; }
+  #go:disabled { opacity: .45; cursor: wait; }
+  #go svg { width: 15px; height: 15px; }
+  .fine { font-size: 11px; color: var(--faint); margin-top: 8px; text-align: center; }
+
+  /* ---- harita üstü kart ---- */
+  #card { position: absolute; top: 14px; left: 14px; width: 236px; max-height: calc(100% - 28px); overflow-y: auto;
+    background: var(--paper); border: 1px solid var(--line-2); border-radius: 8px; padding: 14px 14px 12px;
+    box-shadow: 0 4px 16px rgba(20, 24, 31, .08); display: none; z-index: 2; }
+  #card.show { display: block; }
+  .card-h { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .swatch-hl { width: 12px; height: 12px; border: 2px solid var(--hl); border-radius: 2px; flex: none; }
+  .card-sub { font-size: 12.5px; color: var(--muted); margin: 4px 0 8px; }
+  .rank { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; padding: 6px 0;
+    border-bottom: 1.5px solid var(--ink); cursor: pointer; }
+  .rank:hover { color: var(--navy); }
+  .rank span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rank span:last-child { font-variant-numeric: tabular-nums; flex: none; }
+  .sep { height: 1px; background: var(--line); margin: 14px -14px 12px; }
+  .legend-row { display: flex; align-items: center; gap: 10px; font-size: 13px; padding: 4px 0; }
+  .legend-row i { width: 16px; height: 16px; border-radius: 2px; flex: none; border: 1px solid rgba(0,0,0,.06); }
+  .legend-row i.dotsw { border-radius: 50%; width: 12px; height: 12px; margin: 0 2px; }
+  #hist { margin-top: 12px; }
+  #hist svg { display: block; width: 100%; height: 56px; }
+  .hist-ends { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-2); margin-top: 4px;
+    font-variant-numeric: tabular-nums; }
+
+  /* ---- hover kartı ---- */
+  .maplibregl-popup-content { padding: 0; border-radius: 6px; overflow: hidden; box-shadow: 0 6px 20px rgba(0,0,0,.18); }
+  .maplibregl-popup-tip { display: none; }
+  .tip { width: 216px; font-size: 13px; }
+  .tip-h { background: var(--navy); color: #fff; padding: 10px 12px; }
+  .tip-h b { display: block; font-size: 14px; font-weight: 600; }
+  .tip-m { display: flex; justify-content: space-between; align-items: baseline; margin-top: 4px;
+    font-size: 11px; letter-spacing: .8px; text-transform: uppercase; color: #b8c6d8; }
+  .tip-m strong { font-size: 18px; letter-spacing: 0; color: #fff; font-weight: 600; }
+  .tip-r { display: flex; justify-content: space-between; gap: 10px; padding: 7px 12px; border-top: 1px solid var(--line); }
+  .tip-r span:first-child { color: var(--ink-2); }
+  .tip-r span:last-child { font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+
+  .maplibregl-ctrl-attrib { font-size: 10px; }
+
+  @media (max-width: 760px) {
+    #app { flex-direction: column; padding: 0; }
+    #stage { flex: none; height: 52vh; border-radius: 0; border: 0; }
+    #side { width: 100%; flex: 1; border-radius: 0; border: 0; border-top: 1px solid var(--line-2); }
+    #card { width: 190px; top: 8px; left: 8px; padding: 10px; }
+    #hist { display: none; }
+  }
 </style>
 </head>
 <body>
-<div id="map"></div>
-<div id="panel">
-  <h1>GeoAsk <span>İstanbul</span></h1>
-  <div class="sub">İstanbul'a Türkçe soru sor, harita cevaplasın.</div>
-  <form id="form">
-    <input id="q" type="text" maxlength="300" autocomplete="off"
-           placeholder="Beşiktaş'ta metroya 500 m yakın okullar" />
-    <button id="go" type="submit">Sor</button>
-  </form>
-  <div class="chips" id="chips"></div>
-  <div id="status"></div>
-
-  <div class="card" id="card">
-    <div class="expl" id="expl"></div>
-    <div class="meta" id="meta"></div>
-    <div id="legend"><div id="legend-title"></div><div class="bar"></div>
-      <div class="ends"><span id="lmin"></span><span id="lmax"></span></div></div>
-    <details id="sqlbox" open>
-      <summary>Üretilen SQL</summary>
-      <pre id="sql"></pre>
-      <button class="copy" id="copy" type="button">Kopyala</button>
-    </details>
-    <details id="tblbox">
-      <summary>Tablo (ilk 50 satır)</summary>
-      <div id="tbl"></div>
-    </details>
+<div id="app">
+  <div id="stage">
+    <div id="map"></div>
+    <aside id="card" aria-live="polite">
+      <div id="top-block">
+        <div class="card-h"><span class="swatch-hl"></span><span id="top-title"></span></div>
+        <div class="card-sub" id="top-sub"></div>
+        <div id="top-list"></div>
+        <button class="more" id="top-more" type="button"></button>
+      </div>
+      <div class="sep"></div>
+      <div class="card-h" id="leg-title"></div>
+      <div class="card-sub" id="leg-sub"></div>
+      <div id="leg-rows"></div>
+      <div id="hist"></div>
+    </aside>
   </div>
 
-  <div class="foot">Veri: © OpenStreetMap katkıcıları. Mesafeler kuş uçuşudur.
-    LLM → DuckDB Spatial SQL → MapLibre.</div>
+  <section id="side">
+    <div class="head">
+      <div class="title">GeoAsk İstanbul <small>· harita asistanı</small></div>
+      <button class="icon-btn" id="new" type="button" title="Yeni sohbet" aria-label="Yeni sohbet">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 3v10M3 8h10"/></svg>
+      </button>
+      <button class="icon-btn" id="share" type="button" title="Bağlantıyı kopyala" aria-label="Bağlantıyı kopyala">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6.5 9.5l3-3M7 4.5l1.2-1.2a2.5 2.5 0 013.5 3.5L10.5 8M9 11.5l-1.2 1.2a2.5 2.5 0 01-3.5-3.5L5.5 8"/></svg>
+      </button>
+    </div>
+
+    <div id="thread">
+      <div class="intro" id="intro">
+        <h2>İstanbul'a soru sor.</h2>
+        <p>Türkçe sor; soru DuckDB Spatial SQL'e çevrilir, OpenStreetMap verisinde çalıştırılır ve sonuç haritaya çizilir. Üretilen SQL her zaman görünür.</p>
+        <div class="label">Örnek sorular</div>
+        <div id="examples"></div>
+      </div>
+    </div>
+
+    <div class="composer">
+      <form id="form">
+        <input id="q" type="text" maxlength="300" autocomplete="off" placeholder="Bir soru yaz…" aria-label="Soru" />
+        <button id="go" type="submit" aria-label="Sor">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"/></svg>
+        </button>
+      </form>
+      <div class="fine">Veri © OpenStreetMap katkıcıları · mesafeler kuş uçuşu · sonuçları SQL'den doğrula</div>
+    </div>
+  </section>
 </div>
 
 <script>
 const $ = (id) => document.getElementById(id);
 const EMPTY = { type: "FeatureCollection", features: [] };
-const RAMP = ["#fde0c5", "#f59e5b", "#e2492f", "#8e1b2e"];
+const BLUES = ["#e3edf6", "#b3cde3", "#6a9ed0", "#2f6aa8", "#0f2d52"];
+const NAVY = "#0f2d52", HL = "#d63ccf";
+const TOP_N = 5, LIST_MAX = 25;
+const LABEL_KEYS = ["ad", "mahalle", "ilce", "kategori"];
+const fmt = (n) => new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 2 }).format(n);
+const fmt0 = (n) => new Intl.NumberFormat("tr-TR", { maximumFractionDigits: Math.abs(n) >= 100 ? 0 : 1 }).format(n);
 
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = text;
+  return e;
+}
+
+/* ---------------- harita ---------------- */
 const map = new maplibregl.Map({
   container: "map",
-  style: "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json",
-  center: [29.0, 41.04], zoom: 9.6, attributionControl: { compact: true },
+  style: "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json",
+  center: [29.0, 41.04], zoom: 9.4, attributionControl: { compact: true },
 });
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
 
 const isPoly = ["match", ["geometry-type"], ["Polygon", "MultiPolygon"], true, false];
 const isLine = ["match", ["geometry-type"], ["LineString", "MultiLineString"], true, false];
 const isPoint = ["match", ["geometry-type"], ["Point", "MultiPoint"], true, false];
+const topExpr = (n) => ["<=", ["get", "__rank"], n];
+const isTop = topExpr(TOP_N);
+let mapReady = false, pending = null;
 
-map.on("load", () => {
+// Sonuç sayısı TOP_N'den azsa "ilk N" vurgusu anlamsız: kapatılır (n = 0).
+function applyTop(n) {
+  const t = topExpr(n);
+  map.setFilter("res-top", ["all", isPoly, t]);
+  map.setPaintProperty("res-point", "circle-stroke-color", ["case", t, HL, "#ffffff"]);
+  map.setPaintProperty("res-point", "circle-stroke-width",
+    ["case", ["boolean", ["feature-state", "hover"], false], 3, ["case", t, 2.4, 1]]);
+}
+
+// Katmanlar stil yüklenince eklenir; altlık karolarının hepsinin inmesini ("load") beklemeye gerek yok.
+map.once("style.load", () => {
   map.addSource("res", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "res-fill", type: "fill", source: "res", filter: isPoly,
-    paint: { "fill-color": "#4cc9f0", "fill-opacity": 0.28 } });
-  map.addLayer({ id: "res-outline", type: "line", source: "res", filter: ["any", isPoly, isLine],
-    paint: { "line-color": "#4cc9f0", "line-width": 1.2, "line-opacity": 0.9 } });
+    paint: { "fill-color": "#9cc0e2", "fill-opacity": 0.35 } });
+  map.addLayer({ id: "res-line", type: "line", source: "res", filter: ["any", isPoly, isLine],
+    paint: { "line-color": "#ffffff", "line-width": ["case", ["boolean", ["feature-state", "hover"], false], 2.2, 0.6] } });
+  map.addLayer({ id: "res-hover", type: "line", source: "res", filter: isPoly,
+    paint: { "line-color": NAVY, "line-width": 2,
+             "line-opacity": ["case", ["boolean", ["feature-state", "hover"], false], 1, 0] } });
+  map.addLayer({ id: "res-top", type: "line", source: "res", filter: ["all", isPoly, isTop],
+    paint: { "line-color": HL, "line-width": 2.6 } });
   map.addLayer({ id: "res-point", type: "circle", source: "res", filter: isPoint,
-    paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 9, 3, 14, 7],
-             "circle-color": "#4cc9f0", "circle-stroke-color": "#0b0d12", "circle-stroke-width": 1 } });
+    paint: {
+      "circle-radius": ["interpolate", ["linear"], ["zoom"], 9, 3.2, 14, 7.5],
+      "circle-color": NAVY,
+      "circle-stroke-color": ["case", isTop, HL, "#ffffff"],
+      "circle-stroke-width": ["case", ["boolean", ["feature-state", "hover"], false], 3, ["case", isTop, 2.4, 1]],
+    } });
 
   for (const id of ["res-fill", "res-point"]) {
-    map.on("click", id, (e) => popup(e));
-    map.on("mouseenter", id, () => (map.getCanvas().style.cursor = "pointer"));
-    map.on("mouseleave", id, () => (map.getCanvas().style.cursor = ""));
+    map.on("mousemove", id, (e) => hover(e));
+    map.on("mouseleave", id, () => unhover());
   }
-  const initial = new URLSearchParams(location.search).get("q");
-  if (initial) { $("q").value = initial; ask(initial); }
+  mapReady = true;
+  if (pending) { draw(pending); pending = null; }
 });
 
-function popup(e) {
-  const props = e.features[0].properties;
-  const box = document.createElement("div");
-  box.className = "pp";
-  for (const [k, v] of Object.entries(props)) {
-    if (v === null || v === "" || v === "null") continue;
-    const row = document.createElement("div");
-    const key = document.createElement("span");
-    key.textContent = k + ": ";
-    row.appendChild(key);
-    row.appendChild(document.createTextNode(String(v)));
-    box.appendChild(row);
+const tipPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 12, maxWidth: "none" });
+let hoverId = null;
+
+function hover(e) {
+  const f = e.features[0];
+  if (!f) return;
+  map.getCanvas().style.cursor = "pointer";
+  if (hoverId !== null) map.setFeatureState({ source: "res", id: hoverId }, { hover: false });
+  hoverId = f.id;
+  map.setFeatureState({ source: "res", id: hoverId }, { hover: true });
+  tipPopup.setLngLat(e.lngLat).setDOMContent(tipFor(f.properties)).addTo(map);
+}
+function unhover() {
+  map.getCanvas().style.cursor = "";
+  if (hoverId !== null) map.setFeatureState({ source: "res", id: hoverId }, { hover: false });
+  hoverId = null;
+  tipPopup.remove();
+}
+
+function labelOf(p) {
+  for (const k of LABEL_KEYS) if (p[k] !== undefined && p[k] !== null && p[k] !== "" && p[k] !== "null") return String(p[k]);
+  return "Adsız";
+}
+
+function tipFor(p) {
+  const box = el("div", "tip");
+  const h = el("div", "tip-h");
+  h.appendChild(el("b", null, labelOf(p)));
+  const name = labelOf(p);
+  const where = [p.mahalle, p.ilce].filter((v) => v && v !== "null" && v !== name).join(", ");
+  if (where) h.appendChild(el("div", null, where));
+  if (current && current.metric && Number.isFinite(Number(p.deger))) {
+    const m = el("div", "tip-m");
+    m.appendChild(el("span", null, "değer"));
+    m.appendChild(el("strong", null, fmt(Number(p.deger))));
+    h.appendChild(m);
   }
-  new maplibregl.Popup({ closeButton: false }).setLngLat(e.lngLat).setDOMContent(box).addTo(map);
+  box.appendChild(h);
+  const skip = new Set(["ad", "deger", "mahalle", "ilce", "__rank"]);
+  for (const [k, v] of Object.entries(p)) {
+    if (skip.has(k) || v === null || v === "" || v === "null" || typeof v === "object") continue;
+    const r = el("div", "tip-r");
+    r.appendChild(el("span", null, k.replace(/_/g, " ")));
+    r.appendChild(el("span", null, typeof v === "number" ? fmt(v) : String(v)));
+    box.appendChild(r);
+  }
+  return box;
+}
+
+/* ---------------- veri hazırlama ---------------- */
+function prepare(data) {
+  const res = data.sonuc;
+  const fc = res ? res.geojson : EMPTY;
+  const feats = fc.features.map((f, i) => ({ ...f, id: i, properties: { ...f.properties } }));
+  const vals = feats.map((f) => Number(f.properties.deger));
+  const metric = feats.length > 0 && vals.some(Number.isFinite);
+
+  // Sıralama: deger varsa SQL'in yönüne uy (artan sıralıysa "en düşük"), yoksa sonuç sırası
+  let order = feats.map((_, i) => i), dir = "desc";
+  if (metric) {
+    const finite = vals.filter(Number.isFinite);
+    const asc = finite.length > 1 && finite.every((v, i) => i === 0 || v >= finite[i - 1]) && finite[0] !== finite[finite.length - 1];
+    dir = asc ? "asc" : "desc";
+    order.sort((a, b) => {
+      const va = vals[a], vb = vals[b];
+      if (!Number.isFinite(va)) return 1;
+      if (!Number.isFinite(vb)) return -1;
+      return dir === "asc" ? va - vb : vb - va;
+    });
+  }
+  order.forEach((idx, r) => { feats[idx].properties.__rank = r + 1; });
+  const ranked = order.map((i) => feats[i]);
+  return { fc: { type: "FeatureCollection", features: feats }, ranked, metric, dir,
+           vals: vals.filter(Number.isFinite), data };
+}
+
+function breaks(vals) {
+  const s = [...vals].sort((a, b) => a - b);
+  const q = (p) => s[Math.min(s.length - 1, Math.floor(p * (s.length - 1)))];
+  const raw = [q(0.2), q(0.4), q(0.6), q(0.8)];
+  return [...new Set(raw)].filter((b) => b > s[0] && b < s[s.length - 1]);
+}
+
+/* ---------------- çizim ---------------- */
+let current = null;
+
+function draw(st) {
+  current = st;
+  if (!mapReady) { pending = st; return; }
+  unhover();
+  map.getSource("res").setData(st.fc);
+  // "İlk N" vurgusu yalnızca sıra anlamlıysa: değer kolonu var ya da SQL sıralıyor.
+  const ordered = st.metric || /\border\s+by\b/i.test(st.data.sql || "");
+  st.topN = ordered && st.fc.features.length > TOP_N ? TOP_N : 0;
+  applyTop(st.topN);
+
+  const geomTypes = new Set(st.fc.features.map((f) => f.geometry && f.geometry.type));
+  const polys = geomTypes.has("Polygon") || geomTypes.has("MultiPolygon");
+
+  if (st.metric) {
+    const lo = Math.min(...st.vals), hi = Math.max(...st.vals);
+    const br = breaks(st.vals);
+    st.classes = [];
+    const edges = [lo, ...br, hi];
+    const k = edges.length - 1;
+    for (let i = 0; i < k; i++) {
+      const color = k === 1 ? BLUES[3] : BLUES[Math.round(i * (BLUES.length - 1) / (k - 1))];
+      st.classes.push({ from: edges[i], to: edges[i + 1], color });
+    }
+    const expr = ["step", ["to-number", ["get", "deger"], lo], st.classes[0].color];
+    st.classes.slice(1).forEach((c) => expr.push(c.from, c.color));
+    map.setPaintProperty("res-fill", "fill-color", expr);
+    map.setPaintProperty("res-fill", "fill-opacity", 0.86);
+    map.setPaintProperty("res-point", "circle-color", expr);
+    map.setPaintProperty("res-line", "line-color", "#ffffff");
+  } else {
+    map.setPaintProperty("res-fill", "fill-color", "#9cc0e2");
+    map.setPaintProperty("res-fill", "fill-opacity", polys ? 0.38 : 0.3);
+    map.setPaintProperty("res-point", "circle-color", NAVY);
+    map.setPaintProperty("res-line", "line-color", polys ? NAVY : "#ffffff");
+  }
+  renderCard(st, polys);
+
+  const b = bbox(st.fc);
+  if (b) {
+    const wide = window.innerWidth > 760;
+    map.fitBounds([[b[0], b[1]], [b[2], b[3]]], {
+      padding: wide ? { top: 50, bottom: 50, left: 290, right: 50 } : 30, maxZoom: 15.5, duration: 900 });
+  }
 }
 
 function bbox(fc) {
   let b = [Infinity, Infinity, -Infinity, -Infinity];
   const walk = (c) => {
-    if (typeof c[0] === "number") {
-      b = [Math.min(b[0], c[0]), Math.min(b[1], c[1]), Math.max(b[2], c[0]), Math.max(b[3], c[1])];
-    } else c.forEach(walk);
+    if (typeof c[0] === "number") b = [Math.min(b[0], c[0]), Math.min(b[1], c[1]), Math.max(b[2], c[0]), Math.max(b[3], c[1])];
+    else c.forEach(walk);
   };
   fc.features.forEach((f) => f.geometry && walk(f.geometry.coordinates));
   return b[0] === Infinity ? null : b;
 }
 
-function styleFor(fc) {
-  const vals = fc.features.map((f) => Number(f.properties.deger)).filter(Number.isFinite);
-  const hasMetric = vals.length > 0;
-  let color = "#4cc9f0";
-  if (hasMetric) {
-    const min = Math.min(...vals), max = Math.max(...vals);
-    const span = max - min || 1;
-    color = ["interpolate", ["linear"], ["to-number", ["get", "deger"], min],
-      min, RAMP[0], min + span / 3, RAMP[1], min + (2 * span) / 3, RAMP[2], min + span, RAMP[3]];
-    $("legend").style.display = "block";
-    $("legend-title").textContent = "deger";
-    $("lmin").textContent = fmt(min);
-    $("lmax").textContent = fmt(max);
+function focusFeature(f) {
+  if (!f || !f.geometry) return;
+  const b = bbox({ features: [f] });
+  const c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+  if (f.geometry.type.includes("Point")) map.flyTo({ center: c, zoom: Math.max(map.getZoom(), 15), duration: 700 });
+  else map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: 60, bottom: 60, left: 300, right: 60 }, maxZoom: 15, duration: 700 });
+  tipPopup.setLngLat(c).setDOMContent(tipFor(f.properties)).addTo(map);
+}
+
+/* ---------------- sol üst kart ---------------- */
+let listOpen = false;
+
+function renderCard(st, polys) {
+  const card = $("card");
+  if (!st.fc.features.length) { card.classList.remove("show"); return; }
+  card.classList.add("show");
+  listOpen = false;
+
+  const n = st.fc.features.length;
+  document.querySelector("#top-block .swatch-hl").style.display = st.topN ? "" : "none";
+  if (st.topN) {
+    $("top-title").textContent = st.metric ? (st.dir === "asc" ? `En düşük ${TOP_N}` : `En yüksek ${TOP_N}`) : `İlk ${TOP_N} sonuç`;
   } else {
-    $("legend").style.display = "none";
+    $("top-title").textContent = st.metric ? "Sıralama" : "Sonuçlar";
   }
-  map.setPaintProperty("res-fill", "fill-color", color);
-  map.setPaintProperty("res-fill", "fill-opacity", hasMetric ? 0.72 : 0.28);
-  map.setPaintProperty("res-outline", "line-color", hasMetric ? "#0b0d12" : "#4cc9f0");
-  map.setPaintProperty("res-outline", "line-width", hasMetric ? 0.5 : 1.2);
-  map.setPaintProperty("res-point", "circle-color", color);
+  $("top-sub").textContent = st.metric ? "değer kolonuna göre"
+    : st.topN ? "sorgunun sıralamasına göre" : `ilk ${Math.min(TOP_N, n)} kayıt · sırasız`;
+  renderRanks(st);
+
+  $("leg-title").textContent = shortTitle(st.data.soru);
+  const rc = st.data.sonuc ? st.data.sonuc.row_count : n;
+  const rows = $("leg-rows");
+  rows.textContent = "";
+  if (st.metric) {
+    $("leg-sub").textContent = `değer, ${fmt0(Math.min(...st.vals))} – ${fmt0(Math.max(...st.vals))}`;
+    st.classes.forEach((c) => {
+      const r = el("div", "legend-row");
+      const sw = el("i"); sw.style.background = c.color; r.appendChild(sw);
+      r.appendChild(el("span", null, `${fmt0(c.from)} – ${fmt0(c.to)}`));
+      rows.appendChild(r);
+    });
+    renderHist(st);
+  } else {
+    $("leg-sub").textContent = `${fmt(rc)} ${polys ? "alan" : "nokta"}${st.data.sonuc && st.data.sonuc.truncated ? " (kırpıldı)" : ""}`;
+    const r = el("div", "legend-row");
+    const sw = el("i", polys ? "" : "dotsw"); sw.style.background = polys ? "#9cc0e2" : NAVY;
+    if (polys) sw.style.border = `1.5px solid ${NAVY}`;
+    r.appendChild(sw);
+    r.appendChild(el("span", null, "Sonuç"));
+    rows.appendChild(r);
+    if (st.topN) {
+      const r2 = el("div", "legend-row");
+      const sw2 = el("i", polys ? "" : "dotsw"); sw2.style.background = polys ? "transparent" : NAVY;
+      sw2.style.border = `2.4px solid ${HL}`;
+      r2.appendChild(sw2);
+      r2.appendChild(el("span", null, `İlk ${TOP_N}`));
+      rows.appendChild(r2);
+    }
+    $("hist").textContent = "";
+  }
 }
 
-const fmt = (n) => new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 2 }).format(n);
-
-function renderTable(res) {
-  const wrap = $("tbl");
-  wrap.textContent = "";
-  if (!res || !res.rows.length) return;
-  const t = document.createElement("table");
-  const head = t.insertRow();
-  res.columns.forEach((c) => { const th = document.createElement("th"); th.textContent = c; head.appendChild(th); });
-  res.rows.slice(0, 50).forEach((r) => {
-    const tr = t.insertRow();
-    res.columns.forEach((c) => { tr.insertCell().textContent = r[c] ?? ""; });
+function renderRanks(st) {
+  const list = $("top-list");
+  list.textContent = "";
+  const shown = st.ranked.slice(0, listOpen ? LIST_MAX : TOP_N);
+  shown.forEach((f) => {
+    const row = el("div", "rank");
+    row.appendChild(el("span", null, rankLabel(f.properties)));
+    row.appendChild(el("span", null, st.metric && Number.isFinite(Number(f.properties.deger)) ? fmt(Number(f.properties.deger)) : ""));
+    row.onclick = () => focusFeature(f);
+    list.appendChild(row);
   });
-  wrap.appendChild(t);
+  const extra = Math.min(st.ranked.length, LIST_MAX) - TOP_N;
+  const more = $("top-more");
+  more.style.display = extra > 0 ? "block" : "none";
+  more.textContent = listOpen ? "Daha az göster ⌃" : `${extra} tane daha göster ⌄`;
+}
+$("top-more").onclick = () => { listOpen = !listOpen; if (current) renderRanks(current); };
+
+function rankLabel(p) {
+  const name = labelOf(p);
+  const ctx = p.ilce && p.ilce !== name ? p.ilce : (p.mahalle && p.mahalle !== name ? p.mahalle : "");
+  return ctx ? `${name}, ${ctx}` : name;
 }
 
-function setStatus(msg, err = false) {
-  $("status").textContent = msg;
-  $("status").className = err ? "err" : "";
+function shortTitle(q) { return q.length > 60 ? q.slice(0, 58) + "…" : q; }
+
+function renderHist(st) {
+  const box = $("hist");
+  box.textContent = "";
+  const lo = Math.min(...st.vals), hi = Math.max(...st.vals);
+  if (st.vals.length < 3 || lo === hi) return;
+  const bins = Math.min(30, Math.max(8, Math.round(Math.sqrt(st.vals.length) * 2)));
+  const counts = new Array(bins).fill(0);
+  st.vals.forEach((v) => { counts[Math.min(bins - 1, Math.floor((v - lo) / (hi - lo) * bins))]++; });
+  const maxC = Math.max(...counts);
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${bins * 10} 56`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  counts.forEach((c, i) => {
+    const h = c ? Math.max(2, (c / maxC) * 54) : 0;
+    const r = document.createElementNS(ns, "rect");
+    r.setAttribute("x", i * 10 + 1); r.setAttribute("width", 8);
+    r.setAttribute("y", 56 - h); r.setAttribute("height", h);
+    r.setAttribute("fill", "#6b7280");
+    svg.appendChild(r);
+  });
+  const base = document.createElementNS(ns, "line");
+  base.setAttribute("x1", 0); base.setAttribute("x2", bins * 10); base.setAttribute("y1", 55.5); base.setAttribute("y2", 55.5);
+  base.setAttribute("stroke", "#9ca3af"); base.setAttribute("stroke-width", "1");
+  svg.appendChild(base);
+  box.appendChild(el("div", "card-sub", "Dağılım"));
+  box.appendChild(svg);
+  const ends = el("div", "hist-ends");
+  ends.appendChild(el("span", null, fmt0(lo)));
+  ends.appendChild(el("span", null, fmt0(hi)));
+  box.appendChild(ends);
 }
+
+/* ---------------- sohbet akışı ---------------- */
+const turns = [];
+
+function stepButton(text, drawer) {
+  const b = el("button", "step");
+  b.type = "button";
+  b.setAttribute("aria-expanded", "false");
+  b.appendChild(el("span", null, text));
+  b.appendChild(el("span", "chev", "›"));
+  b.onclick = () => {
+    const open = drawer.classList.toggle("open");
+    b.setAttribute("aria-expanded", String(open));
+  };
+  return b;
+}
+
+function sqlDrawer(sql) {
+  const d = el("div", "drawer");
+  d.appendChild(el("pre", null, sql));
+  const c = el("button", "mini", "Kopyala");
+  c.type = "button";
+  c.onclick = () => { navigator.clipboard.writeText(sql); c.textContent = "Kopyalandı"; setTimeout(() => (c.textContent = "Kopyala"), 1200); };
+  d.appendChild(c);
+  return d;
+}
+
+function newTurn(q) {
+  $("intro").style.display = "none";
+  turns.forEach((t) => t.node.classList.add("inactive"));
+  const node = el("div", "turn");
+  const qn = el("div", "q", q);
+  node.appendChild(qn);
+  const wait = el("div", "step");
+  wait.appendChild(el("span", "dot"));
+  wait.appendChild(el("span", null, "SQL üretiliyor ve çalıştırılıyor…"));
+  node.appendChild(wait);
+  $("thread").appendChild(node);
+  node.scrollIntoView({ block: "end" });
+  const t = { q, node, qn, wait, state: null };
+  turns.push(t);
+  return t;
+}
+
+function activate(t) {
+  if (!t.state) return;
+  turns.forEach((x) => x.node.classList.toggle("inactive", x !== t));
+  draw(t.state);
+  history.replaceState(null, "", "?q=" + encodeURIComponent(t.q));
+}
+
+function renderSuccess(t, data) {
+  t.wait.remove();
+  const node = t.node, res = data.sonuc;
+  const sec = fmt(data.sure_ms / 1000);
+
+  if (data.sql) {
+    const d = sqlDrawer(data.sql);
+    node.appendChild(stepButton(`SQL üretildi · ${data.deneme} deneme`, d));
+    node.appendChild(d);
+  }
+  if (res) {
+    node.appendChild(el("div", "step", `Sorgu çalıştı · ${fmt(res.row_count)}${res.truncated ? "+" : ""} satır · ${sec} sn`));
+  } else {
+    node.appendChild(el("div", "step", `Mevcut veriyle cevaplanamıyor · ${sec} sn`));
+  }
+  if (data.aciklama) node.appendChild(el("p", "prose", data.aciklama));
+
+  if (res && res.row_count === 0) {
+    node.appendChild(el("p", "prose", "Sorgu çalıştı ama hiçbir sonuç dönmedi."));
+  }
+  if (res && res.rows.length) {
+    const st = prepare(data);
+    t.state = st;
+    node.appendChild(resultTable(st, res));
+    t.qn.classList.add("clickable");
+    t.qn.title = "Bu sonucu haritada göster";
+    t.qn.onclick = () => activate(t);
+    draw(st);
+  } else {
+    t.state = prepare(data);
+    t.qn.classList.add("clickable");
+    t.qn.onclick = () => activate(t);
+    draw(t.state);
+  }
+  node.scrollIntoView({ block: "end" });
+}
+
+function resultTable(st, res) {
+  const wrap = el("div");
+  const box = el("div", "tbl-wrap");
+  const cols = pickColumns(res.columns);
+  const t = el("table", "res");
+  const thead = t.createTHead().insertRow();
+  const hr = el("th", "rk", "#"); thead.appendChild(hr);
+  cols.forEach((c) => { const th = el("th", c === "deger" || isNumCol(res, c) ? "n" : "", c === "deger" ? "Değer" : pretty(c)); thead.appendChild(th); });
+  const tb = t.createTBody();
+
+  // Tablo satırları: haritadaki sıralamayla aynı (feature varsa), yoksa sorgu sırası
+  const rows = st.ranked.length ? st.ranked.map((f) => ({ props: f.properties, f })) : res.rows.map((r) => ({ props: r, f: null }));
+  let open = false;
+  const fill = () => {
+    tb.textContent = "";
+    rows.slice(0, open ? 50 : 5).forEach((r, i) => {
+      const tr = tb.insertRow();
+      tr.appendChild(el("td", "rk", String(i + 1)));
+      cols.forEach((c) => {
+        const v = r.props[c];
+        const num = typeof v === "number";
+        tr.appendChild(el("td", num ? "n" : "", v === null || v === undefined ? "—" : num ? fmt(v) : String(v)));
+      });
+      if (r.f) tr.onclick = () => { if (current !== st) activate(turns.find((x) => x.state === st)); focusFeature(r.f); };
+    });
+  };
+  fill();
+  box.appendChild(t);
+  wrap.appendChild(box);
+  if (rows.length > 5) {
+    const more = el("button", "more", `Tümünü göster (${Math.min(rows.length, 50)}${res.row_count > 50 ? ` / ${fmt(res.row_count)}` : ""})`);
+    more.type = "button";
+    more.onclick = () => { open = !open; fill(); more.textContent = open ? "Daha az göster" : `Tümünü göster (${Math.min(rows.length, 50)}${res.row_count > 50 ? ` / ${fmt(res.row_count)}` : ""})`; };
+    wrap.appendChild(more);
+  }
+  return wrap;
+}
+
+function isNumCol(res, c) { return res.rows.some((r) => typeof r[c] === "number"); }
+function pretty(c) { const s = c.replace(/_/g, " "); return s.charAt(0).toLocaleUpperCase("tr") + s.slice(1); }
+function pickColumns(cols) {
+  const pri = ["ad", "mahalle", "ilce", "kategori"];
+  const out = pri.filter((c) => cols.includes(c)).slice(0, 2);
+  cols.forEach((c) => { if (!out.includes(c) && c !== "deger" && out.length < 3) out.push(c); });
+  if (cols.includes("deger")) { if (out.length >= 3) out.pop(); out.push("deger"); }
+  return out.length ? out : cols.slice(0, 3);
+}
+
+function renderError(t, status, data) {
+  t.wait.remove();
+  const d = (data && data.detail) || {};
+  const msg = typeof d === "string" ? d : (d.mesaj || (status ? `Bir hata oluştu (${status}).` : "Sunucuya ulaşılamadı."));
+  const node = t.node;
+  if (d.son_sql) {
+    const dr = el("div", "drawer");
+    dr.appendChild(el("pre", null, d.son_sql));
+    if (d.hatalar && d.hatalar.length) {
+      const ul = el("ul", "errs");
+      d.hatalar.forEach((h) => ul.appendChild(el("li", null, h)));
+      dr.appendChild(ul);
+    }
+    const b = stepButton("Son denenen SQL ve hatalar", dr);
+    b.classList.add("err");
+    node.appendChild(b);
+    node.appendChild(dr);
+  }
+  node.appendChild(el("p", "prose err", msg));
+  node.scrollIntoView({ block: "end" });
+}
+
+/* ---------------- soru gönderme ---------------- */
+let busy = false;
 
 async function ask(q) {
+  if (busy) return;
+  busy = true;
   $("go").disabled = true;
-  setStatus("Düşünüyorum… SQL üretiliyor ve çalıştırılıyor.");
+  const t = newTurn(q);
   try {
     const r = await fetch("api/ask", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ soru: q }),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ soru: q }),
     });
-    const data = await r.json();
-    if (!r.ok) {
-      const d = data.detail || {};
-      setStatus(typeof d === "string" ? d : (d.mesaj || "Bir hata oluştu."), true);
-      if (d.son_sql) { $("card").style.display = "block"; $("expl").textContent = "Son denenen sorgu:"; $("sql").textContent = d.son_sql; }
-      return;
-    }
+    let data = null;
+    try { data = await r.json(); } catch (_) { /* boş gövde */ }
+    if (!r.ok) { renderError(t, r.status, data); return; }
     history.replaceState(null, "", "?q=" + encodeURIComponent(q));
-    $("card").style.display = "block";
-    $("expl").textContent = data.aciklama || "";
-    $("sql").textContent = data.sql || "— (bu soru mevcut veriyle cevaplanamıyor)";
-
-    const res = data.sonuc;
-    const fc = res ? res.geojson : EMPTY;
-    map.getSource("res").setData(fc);
-    styleFor(fc);
-    renderTable(res);
-
-    const meta = $("meta");
-    meta.textContent = "";
-    const items = res
-      ? [["sonuç", fmt(res.row_count) + (res.truncated ? "+" : "")], ["süre", fmt(data.sure_ms / 1000) + " sn"], ["deneme", data.deneme]]
-      : [["süre", fmt(data.sure_ms / 1000) + " sn"]];
-    items.forEach(([k, v]) => { const s = document.createElement("span"); s.append(k + " "); const b = document.createElement("b"); b.textContent = v; s.appendChild(b); meta.appendChild(s); });
-
-    const b = bbox(fc);
-    if (b) map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: 60, bottom: 60, left: 440, right: 60 }, maxZoom: 15, duration: 900 });
-    setStatus(res && res.row_count === 0 ? "Sorgu çalıştı ama sonuç boş." : "");
+    renderSuccess(t, data);
   } catch (e) {
-    setStatus("Sunucuya ulaşılamadı.", true);
+    renderError(t, null, null);
   } finally {
+    busy = false;
     $("go").disabled = false;
+    $("q").focus();
   }
 }
 
 $("form").addEventListener("submit", (e) => {
   e.preventDefault();
   const q = $("q").value.trim();
-  if (q.length >= 3) ask(q); else setStatus("En az 3 karakterlik bir soru yaz.", true);
+  if (q.length < 3) { $("q").placeholder = "En az 3 karakterlik bir soru yaz…"; return; }
+  $("q").value = "";
+  ask(q);
 });
-$("copy").addEventListener("click", () => {
-  navigator.clipboard.writeText($("sql").textContent);
-  $("copy").textContent = "Kopyalandı";
-  setTimeout(() => ($("copy").textContent = "Kopyala"), 1200);
-});
+
+$("new").onclick = () => {
+  turns.splice(0).forEach((t) => t.node.remove());
+  $("intro").style.display = "";
+  current = null;
+  unhover();
+  if (mapReady) map.getSource("res").setData(EMPTY);
+  $("card").classList.remove("show");
+  history.replaceState(null, "", location.pathname);
+  map.flyTo({ center: [29.0, 41.04], zoom: 9.4, duration: 700 });
+};
+
+$("share").onclick = () => {
+  navigator.clipboard.writeText(location.href);
+  $("share").title = "Kopyalandı";
+  setTimeout(() => ($("share").title = "Bağlantıyı kopyala"), 1200);
+};
 
 fetch("api/ornekler").then((r) => r.json()).then((list) => {
   list.forEach((q) => {
-    const c = document.createElement("span");
-    c.className = "chip";
-    c.textContent = q;
-    c.onclick = () => { $("q").value = q; ask(q); };
-    $("chips").appendChild(c);
+    const b = el("button", "ex");
+    b.type = "button";
+    b.appendChild(el("span", null, q));
+    b.appendChild(el("span", null, "›"));
+    b.onclick = () => ask(q);
+    $("examples").appendChild(b);
   });
 }).catch(() => {});
+
+// Paylaşılan bağlantı (?q=...): soru harita yüklenmeyi beklemeden gönderilir; çizim harita hazır olunca yapılır.
+const initialQ = new URLSearchParams(location.search).get("q");
+if (initialQ) ask(initialQ);
 </script>
 </body>
 </html>
