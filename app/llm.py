@@ -66,6 +66,17 @@ SPARSE REFERENCE DATA
 - If X is sparse (few hundred or fewer records in all of Istanbul), say so in the explanation: the data may be
   missing X in this area and the result can be misleading.
 
+POPULATION (nufus)
+- mahalleler.nufus is TÜİK ADNKS 2025 population; ilceler.nufus is the sum of its mahalleler. A few mahalleler
+  rows are not real neighbourhoods (muhtarlık buildings, OSB industrial zones) and have nufus NULL.
+- Per-person metrics: exclude rows with NULL or 0 population (WHERE m.nufus > 0) and say in the explanation that
+  areas without population data are left out.
+- Use readable units, never "kişi başına": "10 bin kişiye düşen eczane" = COUNT * 10000.0 / nufus,
+  "1000 kişiye düşen ..." for common things. Put the unit in the explanation and in the title.
+- Population density = nufus / alan_km2 (kişi/km²), rounded to whole numbers.
+- In mahalle-level per-person rankings very small populations give extreme values; also return nufus so the
+  user can judge.
+
 WHEN YOU CANNOT ANSWER
 - If the data cannot answer the question (e.g. prices, traffic, real-time data, travel-time comparisons or
   accessibility across many places), return sql = "" and explain in Turkish what is missing and what can be
@@ -151,6 +162,16 @@ Q: İlçelere göre km² başına eczane sayısı
 SQL: SELECT i.ad, ROUND(COUNT(p.id) / i.alan_km2, 2) AS deger, COUNT(p.id) AS eczane_sayisi, i.geom
 FROM ilceler i LEFT JOIN poi p ON p.ilce_id = i.id AND p.kategori = 'eczane'
 GROUP BY i.id, i.ad, i.alan_km2, i.geom
+
+Q: İlçelere göre 10 bin kişiye düşen eczane sayısı
+SQL: SELECT i.ad, ROUND(COUNT(p.id) * 10000.0 / i.nufus, 2) AS deger, COUNT(p.id) AS eczane_sayisi, i.nufus, i.geom
+FROM ilceler i LEFT JOIN poi p ON p.ilce_id = i.id AND p.kategori = 'eczane'
+WHERE i.nufus > 0
+GROUP BY i.id, i.ad, i.nufus, i.geom
+ORDER BY deger DESC
+EXPLANATION: Her ilçedeki eczane sayısını TÜİK 2025 nüfusuna bölüp 10 bin kişiye düşen eczane sayısını hesapladım;
+nüfus verisi olmayan alanları hesaba katmadım.
+BASLIK: 10 bin kişiye düşen eczane (ilçe)
 
 Q: Üsküdar'da en yakın hastaneye 2 km'den uzak mahalleler
 SQL: SELECT m.ad, m.ilce,

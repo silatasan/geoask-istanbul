@@ -1,8 +1,9 @@
 """LLM'e verilecek şema açıklamasını canlı veritabanından üretir."""
 
 TABLE_NOTES = {
-    "ilceler": "İstanbul'un 39 ilçesi.",
-    "mahalleler": "Mahalle sınırları. ilce_id → ilceler.id. nufus TÜİK verisi yüklenmediyse NULL olabilir.",
+    "ilceler": "İstanbul'un 39 ilçesi. nufus = mahalle nüfuslarının toplamı (TÜİK ADNKS 2025).",
+    "mahalleler": "Mahalle sınırları. ilce_id → ilceler.id. nufus TÜİK ADNKS 2025; mahalle olmayan birkaç obje "
+                  "(muhtarlık binası, OSB) ve veri yüklenmediyse NULL.",
     "poi": "İlgi noktaları (OSM). Nokta veya alan geometrisi olabilir (ör. parklar, okul bahçeleri). "
            "mahalle_id → mahalleler.id, ilce_id → ilceler.id.",
     "yerler": "İlçe veya mahalle olmayan yer adları (OSM place noktaları: semt, meydan, mevki), ör. Moda, Taksim. "
@@ -30,6 +31,9 @@ def build_schema_text(con) -> str:
     ilceler = [r[0] for r in con.execute("SELECT ad FROM ilceler ORDER BY ad").fetchall()]
     lines.append("İlçe names: " + ", ".join(ilceler))
 
-    has_pop = con.execute("SELECT count(nufus) FROM mahalleler").fetchone()[0] > 0
-    lines.append(f"Population data loaded: {'yes' if has_pop else 'no (nufus is NULL)'}")
+    with_pop, total = con.execute("SELECT count(nufus), count(*) FROM mahalleler").fetchone()
+    if with_pop:
+        lines.append(f"Population data loaded: yes (TÜİK ADNKS 2025, {with_pop}/{total} mahalleler rows have nufus)")
+    else:
+        lines.append("Population data loaded: no (nufus is NULL; per-person questions cannot be answered)")
     return "\n\n".join(lines)
