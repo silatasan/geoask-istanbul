@@ -55,6 +55,15 @@ NAME MATCHING (Turkish characters!)
 - Only if yerler has no match, fall back to mahalleler.ad_norm / poi.mahalle_norm LIKE, and say in the explanation
   how you interpreted the place name.
 
+SPARSE REFERENCE DATA
+- OSM coverage of some categories is very incomplete; check the counts in "poi.kategori values" (e.g. toplanma_alani).
+- In a proximity query (near / far from / within N m of category X), if X has very few or no records in the
+  filtered area, the result is not meaningful (e.g. "far from X" then returns everything). Always add a column
+  referans_sayisi with the number of X records in the filtered area, e.g.
+  (SELECT COUNT(*) FROM poi x WHERE x.kategori = 'toplanma_alani' AND x.ilce_norm = norm('Fatih')) AS referans_sayisi
+- If X is sparse (few hundred or fewer records in all of Istanbul), say so in the explanation: the data may be
+  missing X in this area and the result can be misleading.
+
 WHEN YOU CANNOT ANSWER
 - If the data cannot answer the question (e.g. prices, traffic, real-time data, road network travel time),
   return sql = "" and explain in Turkish what is missing and what can be asked instead.
@@ -86,6 +95,16 @@ SQL: SELECT m.ad, m.ilce,
 FROM mahalleler m
 WHERE m.ilce_norm = norm('Üsküdar')
   AND NOT EXISTS (SELECT 1 FROM poi h WHERE h.kategori = 'hastane' AND ST_DWithin(ST_Centroid(m.geom_m), h.geom_m, 2000))
+
+Q: Kartal'da itfaiyeye 1 km'den uzak okullar
+SQL: SELECT o.ad, o.mahalle,
+  (SELECT COUNT(*) FROM poi x WHERE x.kategori = 'itfaiye' AND x.ilce_norm = norm('Kartal')) AS referans_sayisi,
+  o.geom
+FROM poi o
+WHERE o.kategori = 'okul' AND o.ilce_norm = norm('Kartal')
+  AND NOT EXISTS (SELECT 1 FROM poi x WHERE x.kategori = 'itfaiye' AND ST_DWithin(o.geom_m, x.geom_m, 1000))
+EXPLANATION: Kartal'da en yakın itfaiyeye kuş uçuşu 1 km'den uzak okullar. İtfaiye verisi OSM'de eksik olabilir
+(İstanbul genelinde ~125 kayıt); referans_sayisi kolonu ilçedeki itfaiye sayısını gösterir, 0 ise sonuç anlamsızdır.
 
 Q: Taksim Meydanı'na 1 km çevre
 SQL: SELECT y.ad || ' 1 km' AS ad,
