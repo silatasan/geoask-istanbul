@@ -141,6 +141,7 @@ def ask(body: AskIn, request: Request):
         "soru": body.soru,
         "sql": out.sql,
         "aciklama": out.explanation,
+        "oneri": out.oneri,
         "deneme": out.attempts,
         "sure_ms": ms,
         "sonuc": out.result,

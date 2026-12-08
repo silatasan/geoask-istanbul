@@ -83,6 +83,12 @@ CONVERSATION CONTEXT
 EXPLANATION
 - 1–2 short Turkish sentences: what the query shows and any assumption (e.g. "kuş uçuşu 500 m").
 
+SUGGESTION (oneri)
+- Optionally give one short Turkish question the user can click to ask next, written as the user would
+  ask it (e.g. "Kadıköy'deki kafeleri listele"). Put suggestions there, not only in the explanation.
+- If you return sql = "", always give an oneri that this data CAN answer.
+- Otherwise give one only if there is a clearly useful follow-up; else leave it empty.
+
 EXAMPLES
 Q: Kadıköy'deki eczaneler
 SQL: SELECT p.ad, p.mahalle, p.geom FROM poi p WHERE p.kategori = 'eczane' AND p.ilce_norm = norm('Kadıköy')
@@ -138,6 +144,11 @@ TOOL = {
                 "type": "string",
                 "description": "1–2 Turkish sentences explaining the result and assumptions.",
             },
+            "oneri": {
+                "type": "string",
+                "description": "Optional: one short Turkish question the user can click to ask next "
+                               "(required when sql is empty). Empty string if none.",
+            },
         },
         "required": ["sql", "explanation"],
     },
@@ -151,6 +162,7 @@ class AskResult:
     result: dict | None
     attempts: int
     errors: list[str] = field(default_factory=list)
+    oneri: str | None = None
 
 
 # Geçmiş: en fazla bu kadar tur ve alan başına bu kadar karakter LLM'e gider.
@@ -367,13 +379,14 @@ class SqlGenerator:
             args, handle = self.backend.call(state)
             sql = str(args.get("sql") or "").strip()
             explanation = str(args.get("explanation") or "").strip()
+            oneri = _clip(args.get("oneri"), HISTORY_LIMITS["oneri"]) or None
 
             if not sql:
-                return AskResult(None, explanation, None, attempt, errors)
+                return AskResult(None, explanation, None, attempt, errors, oneri)
 
             try:
                 safe_sql, result = execute(sql)
-                return AskResult(safe_sql, explanation, result, attempt, errors)
+                return AskResult(safe_sql, explanation, result, attempt, errors, oneri)
             except RecoverableError as e:
                 errors.append(str(e))
                 self.backend.add_error(state, handle, e)
