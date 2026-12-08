@@ -1,0 +1,30 @@
+"""LLM'e verilecek şema açıklamasını canlı veritabanından üretir."""
+
+TABLE_NOTES = {
+    "ilceler": "İstanbul'un 39 ilçesi.",
+    "mahalleler": "Mahalle sınırları. ilce_id → ilceler.id. nufus TÜİK verisi yüklenmediyse NULL olabilir.",
+    "poi": "İlgi noktaları (OSM). Nokta veya alan geometrisi olabilir (ör. parklar, okul bahçeleri). "
+           "mahalle_id → mahalleler.id, ilce_id → ilceler.id.",
+}
+
+
+def build_schema_text(con) -> str:
+    lines = []
+    for table, note in TABLE_NOTES.items():
+        cols = con.execute(f"DESCRIBE {table}").fetchall()
+        col_txt = ", ".join(f"{c[0]} {c[1]}" for c in cols)
+        lines.append(f"TABLE {table} -- {note}\n  columns: {col_txt}")
+
+    cats = con.execute(
+        "SELECT kategori, count(*) FROM poi GROUP BY 1 ORDER BY 2 DESC"
+    ).fetchall()
+    lines.append(
+        "poi.kategori values (count): " + ", ".join(f"{k} ({n})" for k, n in cats)
+    )
+
+    ilceler = [r[0] for r in con.execute("SELECT ad FROM ilceler ORDER BY ad").fetchall()]
+    lines.append("İlçe names: " + ", ".join(ilceler))
+
+    has_pop = con.execute("SELECT count(nufus) FROM mahalleler").fetchone()[0] > 0
+    lines.append(f"Population data loaded: {'yes' if has_pop else 'no (nufus is NULL)'}")
+    return "\n\n".join(lines)

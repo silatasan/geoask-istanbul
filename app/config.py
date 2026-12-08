@@ -1,0 +1,32 @@
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(ROOT / ".env")
+
+_PROVIDER = os.getenv("LLM_PROVIDER", "gemini").strip().lower()
+_DEFAULT_MODEL = {"gemini": "gemini-flash-latest", "anthropic": "claude-sonnet-5-5"}.get(_PROVIDER, "")
+
+
+@dataclass(frozen=True)
+class Settings:
+    db_path: str = os.getenv("DB_PATH", str(ROOT / "data" / "istanbul.duckdb"))
+
+    # LLM: "gemini" (ücretsiz katman), "anthropic" veya "openai_compat" (Ollama, Groq vb.)
+    llm_provider: str = _PROVIDER
+    llm_model: str = os.getenv("LLM_MODEL") or _DEFAULT_MODEL
+    llm_api_key: str = os.getenv("LLM_API_KEY") or os.getenv("GEMINI_API_KEY", "")
+    llm_base_url: str = os.getenv("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/")
+    llm_reasoning_effort: str = os.getenv("LLM_REASONING_EFFORT", "low")
+
+    max_rows: int = int(os.getenv("MAX_ROWS", "5000"))
+    query_timeout_s: float = float(os.getenv("QUERY_TIMEOUT_S", "15"))
+    max_attempts: int = int(os.getenv("MAX_ATTEMPTS", "3"))
+    rate_limit_per_hour: int = int(os.getenv("RATE_LIMIT_PER_HOUR", "30"))
+    log_path: str = os.getenv("LOG_PATH", str(ROOT / "data" / "query_log.jsonl"))
+
+
+settings = Settings()
