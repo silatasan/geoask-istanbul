@@ -198,6 +198,37 @@
     box-shadow: 0 0 0 7px rgba(26, 115, 232, .22), 0 1px 4px rgba(0, 0, 0, .35); }
   .me:active { cursor: grabbing; }
 
+  /* ---- yol tarifi ---- */
+  #route { padding: 10px 14px 11px; border-top: 1px solid var(--line); background: #f5f8fe; }
+  #route[hidden] { display: none; }
+  #route.err { background: var(--err-bg); }
+  .rt-top { display: flex; align-items: flex-start; gap: 8px; }
+  .rt-txt { flex: 1; min-width: 0; }
+  #rt-main { display: block; font-size: 15px; font-weight: 600; color: #1a56c4; font-variant-numeric: tabular-nums; }
+  #rt-main:empty { display: none; }
+  #rt-sub { display: block; font-size: 12.5px; color: var(--ink-2); line-height: 1.4; margin-top: 1px; }
+  #route.err #rt-sub { color: var(--err); }
+  #route.loading #rt-sub { color: var(--muted); }
+  #rt-close { flex: none; width: 22px; height: 22px; border: 0; border-radius: 5px; background: none; cursor: pointer;
+    color: var(--muted); font-size: 16px; line-height: 1; }
+  #rt-close:hover { background: rgba(0, 0, 0, .06); color: var(--ink); }
+  .item .go { flex: none; width: 26px; height: 26px; border: 0; border-radius: 6px; background: none; cursor: pointer;
+    color: var(--faint); display: grid; place-items: center; padding: 0; }
+  .item:hover .go, .item.on .go { color: var(--ink-2); }
+  .item .go:hover { background: #e8f0fe; color: #1a56c4; }
+  .item .go svg { width: 15px; height: 15px; }
+  .tip-act { padding: 8px 12px 10px; border-top: 1px solid var(--line); }
+  .tip-act button { width: 100%; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 0;
+    border: 1px solid #c6d6f5; border-radius: 6px; background: #f5f8fe; color: #1a56c4; font-size: 12.5px;
+    font-weight: 500; cursor: pointer; }
+  .tip-act button:hover { background: #e8f0fe; }
+  .tip-act svg { width: 14px; height: 14px; }
+  .tip-hint { padding: 6px 12px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--muted); }
+  .pin .tip-h { padding-right: 30px; }
+  .pin .maplibregl-popup-close-button { color: #fff; font-size: 18px; padding: 2px 8px; }
+  .pin .maplibregl-popup-close-button:hover { background: rgba(255, 255, 255, .12); }
+  .fine a { color: inherit; }
+
   @media (max-width: 760px) {
     #app { flex-direction: column; padding: 0; }
     #stage { flex: none; height: 52vh; border-radius: 0; border: 0; }
@@ -226,6 +257,12 @@
         </span>
         <span class="chev" aria-hidden="true">⌃</span>
       </button>
+      <div id="route" hidden>
+        <div class="rt-top">
+          <div class="rt-txt"><span id="rt-main"></span><span id="rt-sub"></span></div>
+          <button type="button" id="rt-close" title="Rotayı kaldır" aria-label="Rotayı kaldır">×</button>
+        </div>
+      </div>
       <div class="card-body">
         <div id="res-list"></div>
         <div class="list-foot" id="list-foot"><button type="button" id="list-more"></button><span id="list-note"></span></div>
@@ -246,6 +283,10 @@
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 4l8 8M12 4l-8 8"/></svg>
           <span>Konumu temizle</span>
         </button>
+      </div>
+      <div class="loc-bar" role="group" aria-label="Yol tarifi türü">
+        <button type="button" id="mode-foot" class="on" aria-pressed="true" title="Yol tarifi: yürüyerek">Yaya</button>
+        <button type="button" id="mode-car" aria-pressed="false" title="Yol tarifi: araçla (trafik hariç)">Araç</button>
       </div>
       <div class="loc-note" id="loc-note" role="status"></div>
     </div>
@@ -278,7 +319,8 @@
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"/></svg>
         </button>
       </form>
-      <div class="fine">Veri © OpenStreetMap katkıcıları · mesafeler kuş uçuşu · sonuçları SQL'den doğrula</div>
+      <div class="fine">Veri © OpenStreetMap katkıcıları · sorgu mesafeleri kuş uçuşu · sonuçları SQL'den doğrula<br />
+        Yol tarifi: <a href="https://routing.openstreetmap.de/" target="_blank" rel="noopener">OSRM / FOSSGIS sunucusu</a>, © OpenStreetMap katkıcıları</div>
     </div>
   </section>
 </div>
@@ -312,9 +354,10 @@ const isPoint = ["match", ["geometry-type"], ["Point", "MultiPoint"], true, fals
 const isHover = ["boolean", ["feature-state", "hover"], false];
 const POINT_RADIUS = ["interpolate", ["linear"], ["zoom"], 9, ["case", isHover, 7, 3.2], 14, ["case", isHover, 12, 7.5]];
 const CAT_COLORS = ["#2563eb", "#e8475f", "#0f9d76", "#f59e0b", "#7c3aed", "#0891b2", "#db2777", "#65a30d"];
-const OTHER = "#8a909a";
+const OTHER = "#8a909a", ROUTE = "#1a73e8";
 const isMobile = () => window.matchMedia("(max-width: 760px)").matches;
-let mapReady = false, pending = null;
+let mapReady = false, pending = null, resolveMapReady;
+const mapReadyP = new Promise((r) => { resolveMapReady = r; });
 
 // Katmanlar stil yüklenince eklenir; altlık karolarının hepsinin inmesini ("load") beklemeye gerek yok.
 map.once("style.load", () => {
@@ -325,20 +368,39 @@ map.once("style.load", () => {
     paint: { "line-color": "#ffffff", "line-width": 0.6 } });
   map.addLayer({ id: "res-hover", type: "line", source: "res", filter: isPoly,
     paint: { "line-color": HL, "line-width": 3, "line-opacity": ["case", isHover, 1, 0] } });
+  // Rota: sonuç poligonlarının üstünde, sonuç noktalarının altında; hedef noktası en üstte.
+  map.addSource("route", { type: "geojson", data: EMPTY });
+  map.addLayer({ id: "route-casing", type: "line", source: "route", filter: isLine,
+    layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#ffffff", "line-width": 9 } });
+  map.addLayer({ id: "route-line", type: "line", source: "route", filter: isLine,
+    layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": ROUTE, "line-width": 5 } });
   map.addLayer({ id: "res-point", type: "circle", source: "res", filter: isPoint,
     paint: { "circle-radius": POINT_RADIUS, "circle-color": NAVY,
              "circle-stroke-color": "#ffffff", "circle-stroke-width": ["case", isHover, 2.5, 1] } });
+  map.addLayer({ id: "route-end", type: "circle", source: "route", filter: isPoint,
+    paint: { "circle-radius": 6, "circle-color": "#ffffff", "circle-stroke-color": ROUTE, "circle-stroke-width": 3.5 } });
 
   for (const id of ["res-fill", "res-point"]) {
     map.on("mousemove", id, (e) => hover(e));
     map.on("mouseleave", id, () => unhover());
   }
   mapReady = true;
+  resolveMapReady();
   if (pending) { draw(pending); pending = null; }
 });
 
+// Üzerine gelince açılan geçici kart ve tıklayınca sabitlenen kart ("Yol tarifi" düğmesi bunda).
 const tipPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 12, maxWidth: "none" });
-let hoverId = null;
+const pinPopup = new maplibregl.Popup({ closeButton: true, closeOnClick: false, offset: 12, maxWidth: "none",
+                                         className: "pin" });
+let hoverId = null, pinnedId = null;
+pinPopup.on("close", () => { pinnedId = null; });
+
+function pin(f, lngLat) {
+  tipPopup.remove();
+  pinnedId = f.id;
+  pinPopup.setLngLat(lngLat).setDOMContent(tipFor(f.properties, f)).addTo(map);
+}
 
 // Haritada ve listede aynı objeyi vurgular (feature-state "hover").
 function setHover(id) {
@@ -354,6 +416,7 @@ function hover(e) {
   if (!f) return;
   map.getCanvas().style.cursor = picking ? "crosshair" : "pointer";
   setHover(f.id);
+  if (f.id === pinnedId) { tipPopup.remove(); return; }  // sabit kart zaten açık
   tipPopup.setLngLat(e.lngLat).setDOMContent(tipFor(f.properties)).addTo(map);
 }
 function unhover() {
@@ -386,9 +449,13 @@ function setLocation(lon, lat) {
   }
   $("loc-clear").hidden = false;
   locNote(inIstanbul(userLoc) ? "" : "Bu nokta İstanbul dışında; sorularda kullanılmayacak.", !inIstanbul(userLoc));
+  // Konum beklenen bir yol tarifi varsa şimdi çiz; konum taşındıysa mevcut rotayı yenile.
+  if (pendingRoute) routeTo(pendingRoute);
+  else if (route) routeTo(route.f);
 }
 
 function clearLocation() {
+  clearRoute();
   userLoc = null;
   if (meMarker) { meMarker.remove(); meMarker = null; }
   $("loc-clear").hidden = true;
@@ -432,10 +499,168 @@ $("loc-pick").onclick = () => setPicking(!picking);
 $("loc-clear").onclick = () => clearLocation();
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && picking) setPicking(false); });
 map.on("click", (e) => {
-  if (!picking) return;
-  setLocation(e.lngLat.lng, e.lngLat.lat);
-  setPicking(false);
+  if (picking) {
+    setLocation(e.lngLat.lng, e.lngLat.lat);
+    setPicking(false);
+    return;
+  }
+  if (!mapReady || !current) return;
+  const hit = map.queryRenderedFeatures(e.point, { layers: ["res-point", "res-fill"] })[0];
+  if (!hit) { pinPopup.remove(); return; }
+  const f = current.fc.features[hit.id];  // kırpılmamış özgün geometri
+  pin(f, f.geometry.type === "Point" ? f.geometry.coordinates : e.lngLat);
 });
+
+/* ---------------- yol tarifi ---------------- */
+// Rota FOSSGIS'in herkese açık OSRM sunucusundan alınır (demo/hafif kullanım içindir, bkz. README).
+const OSRM = "https://routing.openstreetmap.de";
+const MODE_AD = { foot: "Yaya", car: "Araç" };
+let travelMode = "foot";
+let route = null;          // { f, mode } — çizili rota
+let pendingRoute = null;   // konum seçilince çizilecek hedef
+let routeSeq = 0;          // eski isteklerin geç gelen cevabını yok saymak için
+
+const fmtKm = (m) => new Intl.NumberFormat("tr-TR", { minimumFractionDigits: m < 10000 ? 1 : 0,
+  maximumFractionDigits: m < 1000 ? 2 : 1 }).format(m / 1000) + " km";
+function fmtMin(s) {
+  const m = Math.max(1, Math.round(s / 60));
+  return m < 60 ? `${m} dk` : `${Math.floor(m / 60)} sa${m % 60 ? ` ${m % 60} dk` : ""}`;
+}
+
+function showRoute({ main = "", sub = "", err = false, loading = false }) {
+  const box = $("route");
+  box.hidden = false;
+  box.classList.toggle("err", err);
+  box.classList.toggle("loading", loading);
+  $("rt-main").textContent = main;
+  $("rt-sub").textContent = sub;
+}
+
+function clearRoute() {
+  routeSeq++;
+  route = null;
+  pendingRoute = null;
+  $("route").hidden = true;
+  if (mapReady) map.getSource("route").setData(EMPTY);
+}
+$("rt-close").onclick = () => clearRoute();
+
+function setMode(mode) {
+  travelMode = mode;
+  for (const [id, m] of [["mode-foot", "foot"], ["mode-car", "car"]]) {
+    $(id).classList.toggle("on", m === mode);
+    $(id).setAttribute("aria-pressed", String(m === mode));
+  }
+}
+$("mode-foot").onclick = () => { setMode("foot"); if (route) routeTo(route.f); };
+$("mode-car").onclick = () => { setMode("car"); if (route) routeTo(route.f); };
+
+// Hedef noktası: nokta ise kendisi; poligonda (park gibi) içeride kalması garanti temsilci nokta.
+function repPoint(g) {
+  const c = g.coordinates;
+  if (g.type === "Point") return c;
+  if (g.type === "MultiPoint") return c[0];
+  if (g.type === "LineString") return c[Math.floor(c.length / 2)];
+  if (g.type === "MultiLineString") return c[0][Math.floor(c[0].length / 2)];
+  const polys = g.type === "Polygon" ? [c] : c;
+  const biggest = polys.reduce((a, b) => (Math.abs(ringArea(b[0])) > Math.abs(ringArea(a[0])) ? b : a));
+  return pointOnSurface(biggest);
+}
+function ringArea(r) {
+  let a = 0;
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) a += (r[j][0] + r[i][0]) * (r[j][1] - r[i][1]);
+  return a / 2;
+}
+function inPolygon(pt, poly) {
+  let inside = false;
+  for (const ring of poly) {
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i], [xj, yj] = ring[j];
+      if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+  }
+  return inside;
+}
+function pointOnSurface(poly) {
+  const ring = poly[0];
+  let a = 0, cx = 0, cy = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const k = ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1];
+    a += k; cx += (ring[j][0] + ring[i][0]) * k; cy += (ring[j][1] + ring[i][1]) * k;
+  }
+  if (a !== 0) {
+    const c = [cx / (3 * a), cy / (3 * a)];
+    if (inPolygon(c, poly)) return c;  // ağırlık merkezi içerideyse onu kullan
+  }
+  // Değilse (L/U biçimli alanlar): yatay bir tarama çizgisinde en geniş iç parçanın ortası.
+  const ys = ring.map((p) => p[1]);
+  const lo = Math.min(...ys), hi = Math.max(...ys);
+  for (const t of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+    const y = lo + (hi - lo) * t;
+    const xs = [];
+    for (const r of poly) {
+      for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+        const [xi, yi] = r[i], [xj, yj] = r[j];
+        if ((yi > y) !== (yj > y)) xs.push(xi + ((y - yi) * (xj - xi)) / (yj - yi));
+      }
+    }
+    xs.sort((p, q) => p - q);
+    let best = null, width = 0;
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      if (xs[k + 1] - xs[k] > width) { width = xs[k + 1] - xs[k]; best = [(xs[k] + xs[k + 1]) / 2, y]; }
+    }
+    if (best) return best;
+  }
+  return ring[0];
+}
+
+async function routeTo(f) {
+  if (!f || !f.geometry) return;
+  pinPopup.remove();
+  const name = displayName(f.properties).text;
+  if (!userLoc) {
+    pendingRoute = f;
+    showRoute({ sub: `“${name}” için yol tarifi: önce başlangıç konumunu seç (“Konumumu kullan” ya da “Haritadan seç”).` });
+    flashLoc();
+    return;
+  }
+  pendingRoute = null;
+  const seq = ++routeSeq;
+  const mode = travelMode;
+  const target = repPoint(f.geometry);
+  const from = [userLoc.lon, userLoc.lat];
+  route = { f, mode };
+  if (mapReady) map.getSource("route").setData(EMPTY);  // yeni rota eskisini siler
+  showRoute({ sub: `${MODE_AD[mode]} rota hesaplanıyor…`, loading: true });
+
+  const url = `${OSRM}/routed-${mode}/route/v1/driving/${from.join(",")};${target.join(",")}?overview=full&geometries=geojson`;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 15000);
+  let msg = "Yol tarifi servisi şu an yanıt vermiyor. Biraz sonra tekrar dene.";
+  try {
+    const r = await fetch(url, { signal: ctl.signal });
+    const j = await r.json().catch(() => null);
+    if (j && (j.code === "NoRoute" || j.code === "NoSegment")) msg = "Bu iki nokta arasında rota bulunamadı.";
+    if (!r.ok || !j || j.code !== "Ok" || !j.routes || !j.routes.length) throw new Error(msg);
+    await mapReadyP;
+    if (seq !== routeSeq) return;
+    const rt = j.routes[0];
+    map.getSource("route").setData({ type: "FeatureCollection", features: [
+      { type: "Feature", geometry: rt.geometry, properties: {} },
+      { type: "Feature", geometry: { type: "Point", coordinates: target }, properties: {} },
+    ] });
+    showRoute({ main: `${fmtKm(rt.distance)} · ${fmtMin(rt.duration)}`,
+                sub: `${MODE_AD[mode]} · ${name}${mode === "car" ? " · trafik hariç" : ""}` });
+    const b = bbox({ features: [{ geometry: rt.geometry }, { geometry: { type: "Point", coordinates: from } }] });
+    map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: mapPadding(), maxZoom: 16.5, duration: 900 });
+  } catch (e) {
+    if (seq !== routeSeq) return;
+    route = null;
+    showRoute({ sub: `Rota hesaplanamadı: ${msg}`, err: true });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /* ---- adlar ---- */
 const KAT_AD = {
@@ -458,7 +683,10 @@ function placeLine(p, name) {
   return [p.mahalle, p.ilce].filter((v) => filled(v) && v !== name).join(", ");
 }
 
-function tipFor(p) {
+const ICON_GO = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13V9a2.5 2.5 0 012.5-2.5H12"/><path d="M9.5 4l2.5 2.5L9.5 9"/></svg>';
+
+// f verilirse (sabit kart) "Yol tarifi" düğmesi, verilmezse (üzerine gelme) kısa bir ipucu eklenir.
+function tipFor(p, f) {
   const box = el("div", "tip");
   const h = el("div", "tip-h");
   const name = displayName(p).text;
@@ -479,6 +707,18 @@ function tipFor(p) {
     r.appendChild(el("span", null, k.replace(/_/g, " ")));
     r.appendChild(el("span", null, typeof v === "number" ? fmt(v) : k === "kategori" ? katAd(v) : String(v)));
     box.appendChild(r);
+  }
+  if (f) {
+    const act = el("div", "tip-act");
+    const b = el("button");
+    b.type = "button";
+    b.innerHTML = ICON_GO;
+    b.appendChild(el("span", null, "Yol tarifi"));
+    b.onclick = () => { pinPopup.remove(); routeTo(f); };
+    act.appendChild(b);
+    box.appendChild(act);
+  } else {
+    box.appendChild(el("div", "tip-hint", "Yol tarifi için tıkla"));
   }
   return box;
 }
@@ -557,6 +797,8 @@ function draw(st) {
   current = st;
   if (!mapReady) { pending = st; return; }
   unhover();
+  pinPopup.remove();
+  clearRoute();  // rota eski sonucun objesine aitti
   map.getSource("res").setData(st.fc);
 
   const color = colorExpr(st);
@@ -598,7 +840,7 @@ function focusFeature(f) {
     map.flyTo({ ...cam, duration: 800 });
   }
   setHover(f.id);
-  tipPopup.setLngLat(c).setDOMContent(tipFor(f.properties)).addTo(map);
+  pin(f, f.geometry.type === "Point" ? f.geometry.coordinates : c);
 }
 
 /* ---------------- sol üst kart ---------------- */
@@ -643,6 +885,13 @@ function renderList(st) {
     if (sub) txt.appendChild(el("div", "sub", sub));
     row.appendChild(txt);
     if (st.metric && Number.isFinite(Number(p.deger))) row.appendChild(el("span", "val", fmt(Number(p.deger))));
+    const go = el("button", "go");
+    go.type = "button";
+    go.title = "Yol tarifi";
+    go.setAttribute("aria-label", "Yol tarifi: " + name.text);
+    go.innerHTML = ICON_GO;
+    go.onclick = (e) => { e.stopPropagation(); routeTo(f); };
+    row.appendChild(go);
     row.onmouseenter = () => setHover(f.id);
     row.onmouseleave = () => { if (hoverId === f.id) setHover(null); };
     row.onclick = () => focusFeature(f);
@@ -926,6 +1175,8 @@ $("new").onclick = () => {
   $("intro").style.display = "";
   current = null;
   unhover();
+  pinPopup.remove();
+  clearRoute();
   if (mapReady) map.getSource("res").setData(EMPTY);
   $("card").classList.remove("show");
   history.replaceState(null, "", location.pathname);
