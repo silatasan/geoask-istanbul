@@ -88,6 +88,24 @@
   .more { font-size: 12.5px; color: var(--muted); background: none; border: 0; cursor: pointer; padding: 6px 0; }
   .more:hover { color: var(--ink); }
 
+  /* ---- indir menüsü ---- */
+  .dl { margin: 8px 0 0; font-size: 12.5px; }
+  .dl summary { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; color: var(--navy);
+    list-style: none; user-select: none; }
+  .dl summary::-webkit-details-marker { display: none; }
+  .dl summary:hover { text-decoration: underline; }
+  .dl summary svg { width: 13px; height: 13px; }
+  .dl-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 7px; }
+  .dl-opts button { border: 1px solid var(--line-2); background: #fbfaf8; border-radius: 5px; padding: 3px 8px;
+    cursor: pointer; font-size: 12px; color: var(--ink-2); }
+  .dl-opts button:hover:not(:disabled) { border-color: var(--navy); color: var(--navy); }
+  .dl-opts button:disabled { opacity: .45; cursor: default; }
+  .dl-note { color: var(--muted); font-size: 11.5px; }
+  .dl-note.err { color: var(--err); }
+  #card-dl { padding: 8px 14px 10px; border-top: 1px solid var(--line); }
+  #card-dl:empty { display: none; }
+  #card-dl .dl { margin: 0; }
+
   /* ---- boş durum ---- */
   .intro h2 { font-family: var(--serif); font-size: 26px; font-weight: 600; letter-spacing: -0.3px;
     margin: 18px 0 6px; }
@@ -277,6 +295,7 @@
         <div id="res-list"></div>
         <div class="list-foot" id="list-foot"><button type="button" id="list-more"></button><span id="list-note"></span></div>
         <div id="legend"></div>
+        <div id="card-dl"></div>
       </div>
     </aside>
     <div id="loc">
@@ -335,6 +354,7 @@
   </section>
 </div>
 
+<script src="export.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const EMPTY = { type: "FeatureCollection", features: [] };
@@ -988,6 +1008,78 @@ function renderCard(st) {
   $("card-count").textContent = `${fmt(total)}${res && res.truncated ? "+" : ""} sonuç`;
   renderList(st);
   renderLegend(st);
+  $("card-dl").textContent = "";
+  $("card-dl").appendChild(exportMenu(st.data));
+}
+
+/* ---------------- dışa aktarma ---------------- */
+const ICON_DL = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.5 7L8 10.5 11.5 7M3 13.5h10"/></svg>';
+
+function saveBlob(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+// Shapefile / GeoPackage sunucuda üretilir: SQL orada yeniden doğrulanır ve çalıştırılır.
+async function exportServer(data, format, btn, note) {
+  const stem = GeoExport.fileStem(data);
+  btn.disabled = true;
+  note.className = "dl-note";
+  note.textContent = "hazırlanıyor…";
+  try {
+    const r = await fetch("/api/export", { method: "POST", headers: { "Content-Type": "application/json" },
+                                           body: JSON.stringify({ sql: data.sql, format, ad: stem }) });
+    if (!r.ok) {
+      let msg = `Dışa aktarılamadı (${r.status}).`;
+      try { const j = await r.json(); msg = (j.detail && (j.detail.mesaj || j.detail)) || msg; } catch (e) { /* düz metin */ }
+      throw new Error(typeof msg === "string" ? msg : `Dışa aktarılamadı (${r.status}).`);
+    }
+    saveBlob(await r.blob(), `${stem}.${format === "shp" ? "zip" : "gpkg"}`);
+    note.textContent = "";
+  } catch (e) {
+    note.className = "dl-note err";
+    note.textContent = e.message || "Sunucuya ulaşılamadı.";
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function exportMenu(data) {
+  const res = data.sonuc;
+  const geo = !!(res && res.geojson && res.geojson.features.length);
+  const box = el("details", "dl");
+  const sum = el("summary");
+  sum.innerHTML = ICON_DL;
+  sum.appendChild(el("span", null, "İndir"));
+  box.appendChild(sum);
+  const opts = el("div", "dl-opts");
+  const note = el("span", "dl-note");
+  const add = (label, title, enabled, fn) => {
+    const b = el("button", null, label);
+    b.type = "button";
+    b.title = enabled ? title : "Bu sonuçta geometri yok";
+    b.disabled = !enabled;
+    b.onclick = (e) => fn(e.currentTarget);
+    opts.appendChild(b);
+  };
+  add("GeoJSON", "Haritadaki sonuç, olduğu gibi (EPSG:4326)", geo, () =>
+    saveBlob(new Blob([GeoExport.toGeoJSON(res.geojson)], { type: "application/geo+json" }),
+             `${GeoExport.fileStem(data)}.geojson`));
+  const hasRows = !!(res && res.row_count);
+  add("CSV", "Excel için: noktalı virgül ayraç, ondalık virgül; nokta için lon/lat, alan için WKT", hasRows, () =>
+    saveBlob(new Blob([GeoExport.toCSV(res)], { type: "text/csv;charset=utf-8" }), `${GeoExport.fileStem(data)}.csv`));
+  add("Shapefile", "ArcGIS Pro / QGIS için .zip (her geometri tipi ayrı katman)", geo && !!data.sql,
+      (b) => exportServer(data, "shp", b, note));
+  add("GeoPackage", "ArcGIS Pro / QGIS için tek dosya (.gpkg)", geo && !!data.sql,
+      (b) => exportServer(data, "gpkg", b, note));
+  opts.appendChild(note);
+  box.appendChild(opts);
+  return box;
 }
 
 function renderList(st) {
@@ -1177,6 +1269,7 @@ function renderSuccess(t, data) {
   }
   if (res && res.rows.length) {
     node.appendChild(resultTable(st, res));
+    node.appendChild(exportMenu(data));
     t.qn.title = "Bu sonucu haritada göster";
   }
   t.qn.classList.add("clickable");

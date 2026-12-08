@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head><meta charset="utf-8" /><title>export.js testleri</title></head>
+<body>
+<pre id="out">çalışmadı</pre>
+<script src="../../web/export.js"></script>
+<script>
+/* tests/test_export_js.py bu sayfayı headless tarayıcıda açar ve #out içindeki JSON'u okur. */
+const results = [];
+function test(name, fn) {
+  try { fn(); results.push({ name, ok: true }); }
+  catch (e) { results.push({ name, ok: false, error: String(e && e.message || e) }); }
+}
+function eq(actual, expected) {
+  const a = JSON.stringify(actual), b = JSON.stringify(expected);
+  if (a !== b) throw new Error(`beklenen ${b}, gelen ${a}`);
+}
+const G = window.GeoExport;
+
+const PT = { type: "Point", coordinates: [29.0251, 40.9903] };
+const POLY = { type: "Polygon", coordinates: [[[29, 41], [29.1, 41], [29.1, 41.1], [29, 41]]] };
+const RES_POINTS = {
+  columns: ["ad", "mahalle", "deger"],
+  rows: [{ ad: "Moda Eczanesi", mahalle: "Caferağa", deger: 1.5 }],
+  row_count: 2,
+  geojson: { type: "FeatureCollection", features: [
+    { type: "Feature", geometry: PT, properties: { ad: "Moda Eczanesi", mahalle: "Caferağa", deger: 1.5 } },
+    { type: "Feature", geometry: { type: "Point", coordinates: [29.03, 40.99] },
+      properties: { ad: 'Şifa; "Merkez"', mahalle: null, deger: -2 } },
+  ] },
+};
+
+test("slugify: Türkçe harfler ve kesme eki", () => {
+  eq(G.slugify("Kadıköy'deki eczaneler"), "kadikoy-eczaneler");
+  eq(G.slugify("İstanbul ŞİŞLİ Çağlayan Göztepe Üsküdar Ağaçlı"), "istanbul-sisli-caglayan-goztepe-uskudar-agacli");
+  eq(G.slugify("10 bin kişiye düşen eczane (ilçe)"), "10-bin-kisiye-dusen-eczane-ilce");
+  eq(G.slugify("km² başına park / 1000 m"), "km2-basina-park-1000-m");
+  eq(G.slugify("../../etc/passwd"), "etc-passwd");
+  eq(G.slugify("   "), "");
+});
+
+test("slugify: uzun metin kelime sınırında kesilir", () => {
+  const s = G.slugify("çok uzun bir başlık ".repeat(10));
+  if (s.length > 60 || s.endsWith("-")) throw new Error(s);
+});
+
+test("fileStem: deger_etiketi > baslik > soru, yerel tarih", () => {
+  const d = new Date(2026, 11, 9, 23, 30);
+  eq(G.fileStem({ deger_etiketi: "10 bin kişiye eczane", baslik: "x" }, d), "10-bin-kisiye-eczane-2026-12-09");
+  eq(G.fileStem({ baslik: "Kadıköy'deki eczaneler" }, d), "kadikoy-eczaneler-2026-12-09");
+  eq(G.fileStem({ soru: "Moda'daki kafeler" }, d), "moda-kafeler-2026-12-09");
+  eq(G.fileStem({}, d), "geoask-sonuc-2026-12-09");
+});
+
+test("toGeoJSON: FeatureCollection olduğu gibi", () => {
+  const fc = RES_POINTS.geojson;
+  eq(JSON.parse(G.toGeoJSON(fc)), fc);
+  eq(JSON.parse(G.toGeoJSON(null)), { type: "FeatureCollection", features: [] });
+});
+
+test("toWKT: geometri tipleri", () => {
+  eq(G.toWKT(PT), "POINT (29.0251 40.9903)");
+  eq(G.toWKT(POLY), "POLYGON ((29 41, 29.1 41, 29.1 41.1, 29 41))");
+  eq(G.toWKT({ type: "MultiPolygon", coordinates: [POLY.coordinates] }),
+     "MULTIPOLYGON (((29 41, 29.1 41, 29.1 41.1, 29 41)))");
+  eq(G.toWKT({ type: "LineString", coordinates: [[1, 2], [3, 4]] }), "LINESTRING (1 2, 3 4)");
+  eq(G.toWKT({ type: "MultiPoint", coordinates: [[1, 2], [3, 4]] }), "MULTIPOINT ((1 2), (3 4))");
+});
+
+test("toCSV: BOM, ';' ayraç, ondalık virgül, nokta için lon/lat", () => {
+  const csv = G.toCSV(RES_POINTS);
+  if (!csv.startsWith("﻿")) throw new Error("BOM yok");
+  const lines = csv.slice(1).split("\r\n");
+  eq(lines[0], "ad;mahalle;deger;lon;lat");
+  eq(lines[1], "Moda Eczanesi;Caferağa;1,5;29,0251;40,9903");
+  eq(lines[2], '"Şifa; ""Merkez""";;-2;29,03;40,99');
+  eq(lines.length, 4);  // başlık + 2 satır + sondaki boş satır
+  eq(lines[3], "");
+});
+
+test("toCSV: satırlar geojson'dan gelir (rows 200 ile sınırlı olsa da)", () => {
+  const feats = Array.from({ length: 250 }, (_, i) => ({ type: "Feature", geometry: PT, properties: { ad: `E${i}` } }));
+  const res = { columns: ["ad"], rows: feats.slice(0, 200).map((f) => f.properties), row_count: 250,
+                geojson: { type: "FeatureCollection", features: feats } };
+  eq(G.toCSV(res).split("\r\n").length - 2, 250);
+});
+
+test("toCSV: poligonlarda wkt, karışıkta ikisi de", () => {
+  const res = { columns: ["ad", "nufus"], rows: [], row_count: 2, geojson: { type: "FeatureCollection", features: [
+    { type: "Feature", geometry: POLY, properties: { ad: "Kadıköy", nufus: 458573 } },
+    { type: "Feature", geometry: PT, properties: { ad: "Moda", nufus: null } } ] } };
+  const lines = G.toCSV(res).slice(1).split("\r\n");
+  eq(lines[0], "ad;nufus;lon;lat;wkt");
+  eq(lines[1], "Kadıköy;458573;;;POLYGON ((29 41, 29.1 41, 29.1 41.1, 29 41))");
+  eq(lines[2], "Moda;;29,0251;40,9903;");
+  const onlyPoly = { ...res, geojson: { type: "FeatureCollection", features: [res.geojson.features[0]] } };
+  eq(G.toCSV(onlyPoly).slice(1).split("\r\n")[0], "ad;nufus;wkt");
+});
+
+test("toCSV: geometrisiz sonuç rows'tan, formül enjeksiyonu etkisiz", () => {
+  const res = { columns: ["ad", "sayi"], rows: [{ ad: "=HYPERLINK(\"x\")", sayi: 3 }, { ad: "-1+2", sayi: 0.25 }],
+                row_count: 2, geojson: { type: "FeatureCollection", features: [] } };
+  const lines = G.toCSV(res).slice(1).split("\r\n");
+  eq(lines[0], "ad;sayi");
+  eq(lines[1], `"'=HYPERLINK(""x"")";3`);
+  eq(lines[2], "'-1+2;0,25");
+});
+
+document.getElementById("out").textContent = JSON.stringify(results);
+</script>
+</body>
+</html>
