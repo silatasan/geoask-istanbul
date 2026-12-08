@@ -849,6 +849,8 @@ function colorExpr(st) {
       const color = k === 1 ? BLUES[3] : BLUES[Math.round(i * (BLUES.length - 1) / (k - 1))];
       st.classes.push({ from: edges[i], to: edges[i + 1], color });
     }
+    // Tüm değerler eşitse tek sınıf kalır; "step" en az bir eşik ister, düz renk yeter.
+    if (st.classes.length === 1) return st.classes[0].color;
     const expr = ["step", ["to-number", ["get", "deger"], lo], st.classes[0].color];
     st.classes.slice(1).forEach((c) => expr.push(c.from, c.color));
     return expr;
@@ -1003,8 +1005,9 @@ function renderLegend(st) {
     st.classes.forEach((c) => { const i = el("i"); i.style.background = c.color; bar.appendChild(i); });
     box.appendChild(bar);
     const ends = el("div", "lg-ends");
-    ends.appendChild(el("span", null, fmt0(Math.min(...st.vals))));
-    ends.appendChild(el("span", null, fmt0(Math.max(...st.vals))));
+    const lo = Math.min(...st.vals), hi = Math.max(...st.vals);
+    ends.appendChild(el("span", null, fmt0(lo)));
+    if (hi !== lo) ends.appendChild(el("span", null, fmt0(hi)));
     box.appendChild(ends);
   } else if (st.multiCat) {
     st.cats.forEach(([k, count]) => {
@@ -1155,6 +1158,7 @@ function summaryText(st, res) {
     let hi = withV[0], lo = withV[0];
     withV.forEach((p) => { if (+p.deger > +hi.deger) hi = p; if (+p.deger < +lo.deger) lo = p; });
     if (withV.length === 1) return `${nm(hi)}: ${fmt(+hi.deger)}`;
+    if (+hi.deger === +lo.deger) return `${total} sonucun hepsinde değer ${fmt(+hi.deger)}`;
     return `En yüksek: ${nm(hi)} (${fmt(+hi.deger)}) · en düşük: ${nm(lo)} (${fmt(+lo.deger)})`;
   }
   // Mesafe: konum açıksa listedekiyle aynı (haversine), değilse SQL'in mesafe_m'si. En yakın: önce isimliler.
