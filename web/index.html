@@ -229,6 +229,13 @@
   .pin .maplibregl-popup-close-button { color: #fff; font-size: 18px; padding: 2px 8px; }
   .pin .maplibregl-popup-close-button:hover { background: rgba(255, 255, 255, .12); }
   .fine a { color: inherit; }
+  .summary { font-size: 14.5px; font-weight: 600; color: var(--ink); margin: 10px 0 -4px; line-height: 1.4; }
+  .route-note { display: flex; align-items: flex-start; gap: 7px; margin: 0 0 14px; padding: 8px 11px;
+    border: 1px solid #c6d6f5; border-radius: 8px; background: #f5f8fe; color: #1a56c4; font-size: 13.5px;
+    font-weight: 500; line-height: 1.4; }
+  .route-note svg { width: 15px; height: 15px; flex: none; margin-top: 2px; }
+  .route-note.loading { color: var(--ink-2); }
+  .route-note.err { color: var(--err); border-color: #f3c9b3; background: var(--err-bg); }
 
   @media (max-width: 760px) {
     #app { flex-direction: column; padding: 0; }
@@ -451,8 +458,8 @@ function setLocation(lon, lat) {
   $("loc-clear").hidden = false;
   locNote(inIstanbul(userLoc) ? "" : "Bu nokta İstanbul dışında; sorularda kullanılmayacak.", !inIstanbul(userLoc));
   // Konum beklenen bir yol tarifi varsa şimdi çiz; konum taşındıysa mevcut rotayı yenile.
-  if (pendingRoute) routeTo(pendingRoute);
-  else if (route) routeTo(route.f);
+  if (pendingRoute) routeTo(pendingRoute.f, pendingRoute.cb);
+  else if (route) routeTo(route.f, route.cb);
 }
 
 function clearLocation() {
@@ -517,8 +524,8 @@ map.on("click", (e) => {
 const OSRM = "https://routing.openstreetmap.de";
 const MODE_AD = { foot: "Yaya", car: "Araç" };
 let travelMode = "foot";
-let route = null;          // { f, mode } — çizili rota
-let pendingRoute = null;   // konum seçilince çizilecek hedef
+let route = null;          // { f, mode, cb, done } — çizili (veya hesaplanan) rota
+let pendingRoute = null;   // { f, cb } — konum seçilince çizilecek hedef
 let routeSeq = 0;          // eski isteklerin geç gelen cevabını yok saymak için
 
 const fmtKm = (m) => new Intl.NumberFormat("tr-TR", { minimumFractionDigits: m < 10000 ? 1 : 0,
@@ -527,6 +534,9 @@ function fmtMin(s) {
   const m = Math.max(1, Math.round(s / 60));
   return m < 60 ? `${m} dk` : `${Math.floor(m / 60)} sa${m % 60 ? ` ${m % 60} dk` : ""}`;
 }
+// Kuş uçuşu mesafe: "273 m", 1000 m ve üstü "1,2 km"
+const fmtDist = (m) => (m < 1000 ? `${Math.round(m)} m`
+  : new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 1 }).format(m / 1000) + " km");
 
 function showRoute({ main = "", sub = "", err = false, loading = false }) {
   const box = $("route");
@@ -539,6 +549,7 @@ function showRoute({ main = "", sub = "", err = false, loading = false }) {
 
 function clearRoute() {
   routeSeq++;
+  if (route && !route.done && route.cb) route.cb({ cancelled: true });
   route = null;
   pendingRoute = null;
   $("route").hidden = true;
@@ -553,8 +564,10 @@ function setMode(mode) {
     $(id).setAttribute("aria-pressed", String(m === mode));
   }
 }
-$("mode-foot").onclick = () => { setMode("foot"); if (route) routeTo(route.f); };
-$("mode-car").onclick = () => { setMode("car"); if (route) routeTo(route.f); };
+$("mode-foot").onclick = () => { setMode("foot"); if (route) routeTo(route.f, route.cb); };
+$("mode-car").onclick = () => { setMode("car"); if (route) routeTo(route.f, route.cb); };
+const modeFromText = (q) => (/\b(araç|araba|arabayla|otomobil|sürüş|taksi)/i.test(q) ? "car"
+  : /(yürü|yaya)/i.test(q) ? "foot" : null);
 
 // Hedef noktası: nokta ise kendisi; poligonda (park gibi) içeride kalması garanti temsilci nokta.
 function repPoint(g) {
@@ -615,14 +628,17 @@ function pointOnSurface(poly) {
   return ring[0];
 }
 
-async function routeTo(f) {
+// cb (isteğe bağlı): sonuç {ok, distance, duration, mode} | {ok:false, msg} | {pending} | {cancelled} ile çağrılır.
+async function routeTo(f, cb) {
   if (!f || !f.geometry) return;
   pinPopup.remove();
   const name = displayName(f.properties).text;
+  if (route && !route.done && route.cb && route.cb !== cb) route.cb({ cancelled: true });
   if (!userLoc) {
-    pendingRoute = f;
+    pendingRoute = { f, cb };
     showRoute({ sub: `“${name}” için yol tarifi: önce başlangıç konumunu seç (“Konumumu kullan” ya da “Haritadan seç”).` });
     flashLoc();
+    if (cb) cb({ pending: true });
     return;
   }
   pendingRoute = null;
@@ -630,7 +646,7 @@ async function routeTo(f) {
   const mode = travelMode;
   const target = repPoint(f.geometry);
   const from = [userLoc.lon, userLoc.lat];
-  route = { f, mode };
+  route = { f, mode, cb, done: false };
   if (mapReady) map.getSource("route").setData(EMPTY);  // yeni rota eskisini siler
   showRoute({ sub: `${MODE_AD[mode]} rota hesaplanıyor…`, loading: true });
 
@@ -654,10 +670,13 @@ async function routeTo(f) {
                 sub: `${MODE_AD[mode]} · ${name}${mode === "car" ? " · trafik hariç" : ""}` });
     const b = bbox({ features: [{ geometry: rt.geometry }, { geometry: { type: "Point", coordinates: from } }] });
     map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: mapPadding(), maxZoom: 16.5, duration: 900 });
+    route.done = true;
+    if (cb) cb({ ok: true, distance: rt.distance, duration: rt.duration, mode });
   } catch (e) {
     if (seq !== routeSeq) return;
     route = null;
     showRoute({ sub: `Rota hesaplanamadı: ${msg}`, err: true });
+    if (cb) cb({ ok: false, msg });
   } finally {
     clearTimeout(timer);
   }
@@ -705,8 +724,10 @@ function tipFor(p, f) {
   for (const [k, v] of Object.entries(p)) {
     if (skip.has(k) || !filled(v) || typeof v === "object") continue;
     const r = el("div", "tip-r");
-    r.appendChild(el("span", null, k.replace(/_/g, " ")));
-    r.appendChild(el("span", null, typeof v === "number" ? fmt(v) : k === "kategori" ? katAd(v) : String(v)));
+    const dist = k === "mesafe_m" && Number.isFinite(Number(v));
+    r.appendChild(el("span", null, dist ? "kuş uçuşu" : k.replace(/_/g, " ")));
+    r.appendChild(el("span", null, dist ? fmtDist(Number(v)) : typeof v === "number" ? fmt(v)
+      : k === "kategori" ? katAd(v) : String(v)));
     box.appendChild(r);
   }
   if (f) {
@@ -891,7 +912,7 @@ function renderList(st) {
     if (st.metric && Number.isFinite(Number(p.deger))) row.appendChild(el("span", "val", fmt(Number(p.deger))));
     else if (filled(p.mesafe_m) && Number.isFinite(Number(p.mesafe_m))) {
       const m = Number(p.mesafe_m);
-      row.appendChild(el("span", "val dist", m < 1000 ? `${fmt0(m)} m` : fmtKm(m)));
+      row.appendChild(el("span", "val dist", fmtDist(m)));
     }
     const go = el("button", "go");
     go.type = "button";
@@ -1041,6 +1062,10 @@ function renderSuccess(t, data) {
   } else {
     node.appendChild(el("div", "step", `Mevcut veriyle cevaplanamıyor · ${sec} sn`));
   }
+  if (res && res.rows.length) {
+    const sum = summaryText(prepare(data), res);
+    if (sum) node.appendChild(el("p", "summary", sum));
+  }
   if (data.aciklama) node.appendChild(el("p", "prose", data.aciklama));
 
   if (res && res.row_count === 0) {
@@ -1066,10 +1091,101 @@ function renderSuccess(t, data) {
     chip.title = "Bu soruyu sor";
     chip.appendChild(el("span", "ar", "↳"));
     chip.appendChild(el("span", null, data.oneri));
-    chip.onclick = () => ask(data.oneri);
+    // Yol tarifi önerisi: sonuç zaten elimizde, LLM'e sormadan ilk sonuca rota çizilir.
+    chip.onclick = () => (isRouteText(data.oneri) && hasResults(t) ? routeWithNote(t, data.oneri) : ask(data.oneri));
     node.appendChild(chip);
   }
   node.scrollIntoView({ block: "end" });
+}
+
+// Cevabın üstündeki özet satırı: yalnızca sonuçtan türetilir (LLM yok).
+function summaryText(st, res) {
+  if (!res || !res.row_count) return "";
+  const rows = st.ranked.length ? st.ranked.map((f) => f.properties) : res.rows;
+  const total = `${fmt(res.row_count)}${res.truncated ? "+" : ""}`;
+  const num = (v) => filled(v) && Number.isFinite(Number(v));
+  const nm = (p) => displayName(p).text;
+  const withV = rows.filter((p) => num(p.deger));
+  if (withV.length) {
+    let hi = withV[0], lo = withV[0];
+    withV.forEach((p) => { if (+p.deger > +hi.deger) hi = p; if (+p.deger < +lo.deger) lo = p; });
+    if (withV.length === 1) return `${nm(hi)}: ${fmt(+hi.deger)}`;
+    return `En yüksek: ${nm(hi)} (${fmt(+hi.deger)}) · en düşük: ${nm(lo)} (${fmt(+lo.deger)})`;
+  }
+  const withD = rows.filter((p) => num(p.mesafe_m));
+  if (withD.length) {
+    const near = withD.reduce((a, b) => (+b.mesafe_m < +a.mesafe_m ? b : a));
+    if (res.row_count === 1) return `En yakın: ${nm(near)} · kuş uçuşu ${fmtDist(+near.mesafe_m)}`;
+    return `${total} sonuç · en yakını ${nm(near)} (${fmtDist(+near.mesafe_m)})`;
+  }
+  return res.row_count === 1 ? `1 sonuç: ${nm(rows[0])}` : `${total} sonuç`;
+}
+
+/* ---- sohbetten yol tarifi (LLM'e gitmeden) ---- */
+const isRouteText = (q) => /(yol\s*tarif|\brota|nasıl\s+gid|yolu\s+göster)/i.test(q || "");
+const hasResults = (t) => !!(t && t.state && t.state.ranked.length);
+
+// Yalnızca rota isteyen kısa takip mesajı mı? ("yol tarifi al", "oraya araçla yol tarifi", "ilkine rota")
+const ROUTE_FILLER = new Set(("yol tarifi tarif tarifini al ver göster rota rotayı rotası çiz oluştur yap yürüyerek yaya " +
+  "araçla arabayla araç araba ile ona oraya buna şuna ilkine ilk birinciye sonuca en yakın yakına yakınına için bana " +
+  "lütfen nasıl giderim gidilir gidebilirim bunun onun şimdi tekrar yeniden bir de da istiyorum").split(" "));
+function isPureRouteFollowUp(q) {
+  if (!isRouteText(q)) return false;
+  const words = q.toLocaleLowerCase("tr").replace(/[^\p{L}\s]/gu, " ").split(/\s+/).filter(Boolean);
+  return words.every((w) => ROUTE_FILLER.has(w));
+}
+
+// Türkçe yönelme eki: "Damla Eczanesi'ne", "La Paz'a", "Moda'ya", "Leylak Parkı'na".
+function dative(name) {
+  const s = String(name).trim();
+  const low = s.toLocaleLowerCase("tr");
+  const V = "aeıioöuü";
+  const lastV = [...low].reverse().find((c) => V.includes(c));
+  const end = low[low.length - 1];
+  if (!lastV || !/\p{L}/u.test(end)) return null;
+  const a = "aıou".includes(lastV) ? "a" : "e";
+  if (!V.includes(end)) return `${s}'${a}`;
+  const words = s.split(/\s+/);
+  const lastWord = words[words.length - 1];
+  const abbr = lastWord.length <= 4 && lastWord === lastWord.toLocaleUpperCase("tr");
+  const possessive = words.length > 1 && "ıiuü".includes(end) && !abbr;  // "... Eczanesi", "... Parkı"
+  return `${s}'${possessive ? "n" : "y"}${a}`;
+}
+function routeLabel(f) {
+  const n = displayName(f.properties);
+  const d = n.named ? dative(n.text) : null;
+  return d ? `${d} yol tarifi` : `${n.text} için yol tarifi`;
+}
+
+// Önceki sonucun ilk satırına (veya verilen objeye) rota çizer ve sohbete tek satır ekler.
+function routeWithNote(t, text, f = t.state.ranked[0]) {
+  turns.forEach((x) => x.node.classList.toggle("inactive", x !== t));
+  if (current !== t.state) { draw(t.state); history.replaceState(null, "", "?q=" + encodeURIComponent(t.q)); }
+  const mode = modeFromText(text);
+  if (mode) setMode(mode);
+  const label = routeLabel(f);
+  const note = el("div", "route-note loading");
+  note.innerHTML = ICON_GO;
+  const span = el("span", null, `${label} hesaplanıyor…`);
+  note.appendChild(span);
+  $("thread").appendChild(note);
+  note.scrollIntoView({ block: "end" });
+  routeTo(f, (r) => {
+    note.classList.toggle("loading", false);
+    note.classList.toggle("err", !!(r.msg || r.cancelled));
+    if (r.ok) span.textContent = `${label}: ${fmtKm(r.distance)} · ${fmtMin(r.duration)} (${r.mode === "car" ? "araç" : "yaya"})`;
+    else if (r.pending) { span.textContent = `${label}: önce başlangıç konumunu seç.`; note.classList.add("loading"); }
+    else if (r.cancelled) span.textContent = `${label} iptal edildi.`;
+    else span.textContent = `${label} alınamadı: ${r.msg}`;
+  });
+}
+
+// Model rota istedi ve ilk sonuç önceki turda zaten listelenmişse o objeyi döndürür.
+function sameFeature(st, g) {
+  if (!st || !g || !g.geometry) return null;
+  const key = JSON.stringify(g.geometry.coordinates);
+  return st.fc.features.find((f) => f.geometry && String(f.properties.ad) === String(g.properties.ad)
+    && JSON.stringify(f.geometry.coordinates) === key) || null;
 }
 
 function resultTable(st, res) {
@@ -1079,7 +1195,8 @@ function resultTable(st, res) {
   const t = el("table", "res");
   const thead = t.createTHead().insertRow();
   const hr = el("th", "rk", "#"); thead.appendChild(hr);
-  cols.forEach((c) => { const th = el("th", c === "deger" || isNumCol(res, c) ? "n" : "", c === "deger" ? "Değer" : pretty(c)); thead.appendChild(th); });
+  const HEAD = { deger: "Değer", mesafe_m: "Kuş uçuşu" };
+  cols.forEach((c) => { const th = el("th", c in HEAD || isNumCol(res, c) ? "n" : "", HEAD[c] || pretty(c)); thead.appendChild(th); });
   const tb = t.createTBody();
 
   // Tablo satırları: haritadaki sıralamayla aynı (feature varsa), yoksa sorgu sırası
@@ -1093,7 +1210,8 @@ function resultTable(st, res) {
       cols.forEach((c) => {
         const v = r.props[c];
         const num = typeof v === "number";
-        tr.appendChild(el("td", num ? "n" : "", v === null || v === undefined ? "—" : num ? fmt(v) : String(v)));
+        const txt = v === null || v === undefined ? "—" : c === "mesafe_m" && num ? fmtDist(v) : num ? fmt(v) : String(v);
+        tr.appendChild(el("td", num ? "n" : "", txt));
       });
       if (r.f) tr.onclick = () => { if (current !== st) activate(turns.find((x) => x.state === st)); focusFeature(r.f); };
     });
@@ -1114,9 +1232,11 @@ function isNumCol(res, c) { return res.rows.some((r) => typeof r[c] === "number"
 function pretty(c) { const s = c.replace(/_/g, " "); return s.charAt(0).toLocaleUpperCase("tr") + s.slice(1); }
 function pickColumns(cols) {
   const pri = ["ad", "mahalle", "ilce", "kategori"];
-  const out = pri.filter((c) => cols.includes(c)).slice(0, 2);
-  cols.forEach((c) => { if (!out.includes(c) && c !== "deger" && out.length < 3) out.push(c); });
-  if (cols.includes("deger")) { if (out.length >= 3) out.pop(); out.push("deger"); }
+  // deger ve mesafe_m her zaman görünür (son sütunlar); toplam en fazla 3 sütun
+  const tail = ["mesafe_m", "deger"].filter((c) => cols.includes(c));
+  const out = pri.filter((c) => cols.includes(c)).slice(0, tail.length > 1 ? 1 : 2);
+  cols.forEach((c) => { if (!out.includes(c) && !tail.includes(c) && out.length < 3 - tail.length) out.push(c); });
+  tail.forEach((c) => out.push(c));
   return out.length ? out : cols.slice(0, 3);
 }
 
@@ -1152,6 +1272,7 @@ async function ask(q) {
   const gecmis = historyPayload();  // yeni tur eklenmeden önce
   // Konum yalnızca kullanıcı açtıysa ve İstanbul çevresindeyse gönderilir.
   const konum = inIstanbul(userLoc) ? { lon: userLoc.lon, lat: userLoc.lat } : null;
+  const prev = turns.find((x) => x.state && x.state === current);  // haritada gösterilen tur
   const t = newTurn(q);
   try {
     const body = { soru: q, gecmis };
@@ -1162,16 +1283,21 @@ async function ask(q) {
     let data = null;
     try { data = await r.json(); } catch (_) { /* boş gövde */ }
     if (!r.ok) { renderError(t, r.status, data); return; }
+    // Rota istendi ve hedef önceki sonuçta zaten listeli: tabloyu tekrarlama, yalnızca rota satırı ekle.
+    const first = data.rota && data.sonuc && data.sonuc.geojson && data.sonuc.geojson.features[0];
+    const dup = first && hasResults(prev) ? sameFeature(prev.state, first) : null;
+    if (dup) {
+      t.node.remove();
+      turns.splice(turns.indexOf(t), 1);
+      routeWithNote(prev, q, dup);
+      return;
+    }
     history.replaceState(null, "", "?q=" + encodeURIComponent(q));
     data._takip = gecmis.length > 0;  // kart başlığı takip mesajını açıklamadan türetsin
     data._konum = konum;              // harita sonucu konumla birlikte sığdırsın
     renderSuccess(t, data);
     // Model açıkça yol tarifi istendiğini söylediyse ilk sonuca rota çiz (konum yoksa önce konum istenir).
-    if (data.rota && t.state && t.state.ranked.length) {
-      if (/\b(araç|araba|arabayla|otomobil|sürüş|taksi)/i.test(q)) setMode("car");
-      else if (/(yürü|yaya)/i.test(q)) setMode("foot");
-      routeTo(t.state.ranked[0]);
-    }
+    if (data.rota && hasResults(t)) routeWithNote(t, q);
   } catch (e) {
     renderError(t, null, null);
   } finally {
@@ -1186,6 +1312,9 @@ $("form").addEventListener("submit", (e) => {
   const q = $("q").value.trim();
   if (q.length < 3) { $("q").placeholder = "En az 3 karakterlik bir soru yaz…"; return; }
   $("q").value = "";
+  // "yol tarifi al", "oraya araçla" gibi yalnızca rota isteyen mesajlar: haritadaki sonuçla yerelde çözülür.
+  const shown = turns.find((x) => x.state && x.state === current);
+  if (!busy && isPureRouteFollowUp(q) && hasResults(shown)) { routeWithNote(shown, q); return; }
   ask(q);
 });
 
