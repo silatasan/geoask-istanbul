@@ -6,7 +6,14 @@ import geopandas as gpd
 from shapely.geometry import Point
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from osm_common import classify, dedupe_stations, station_key  # noqa: E402
+from osm_common import classify, dedupe_stations, place_type, station_key  # noqa: E402
+
+
+def test_place_type():
+    assert place_type({"place": "quarter", "name": "Moda"}) == "quarter"
+    assert place_type({"place": "square", "name:tr": "Taksim Meydanı"}) == "square"
+    assert place_type({"place": "suburb"}) is None            # adsız yer alınmaz
+    assert place_type({"place": "city", "name": "İstanbul"}) is None
 
 
 def test_metrobus_classification():

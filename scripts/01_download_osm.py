@@ -5,6 +5,7 @@
   data/raw/ilceler.geojson
   data/raw/mahalleler.geojson
   data/raw/poi.geojson
+  data/raw/yerler.geojson   (Moda, Taksim gibi ilçe/mahalle olmayan yer adları)
 
 Çalıştırma:  python scripts/01_download_osm.py
 Not: İlk çalıştırma Overpass API yüküne göre 5-15 dk sürebilir. Sunucu meşgulse script yedek
@@ -20,7 +21,7 @@ import geopandas as gpd
 import osmnx as ox
 import pandas as pd
 
-from osm_common import POI_TAGS, classify, dedupe_report, dedupe_stations
+from osm_common import PLACE_TAGS, POI_TAGS, classify, dedupe_report, dedupe_stations, place_type, places_to_points
 
 PLACE = "İstanbul, Türkiye"
 OUT = Path(__file__).resolve().parents[1] / "data" / "raw"
@@ -138,6 +139,17 @@ def download_poi(il_geom):
     print(p["kategori"].value_counts().to_string())
 
 
+def download_places(il_geom):
+    print("→ Yer adları (place) indiriliyor...")
+    y = _flatten(fetch(PLACE_TAGS))
+    y["tur"] = y.apply(lambda row: place_type({k: v for k, v in row.items() if isinstance(v, str)}), axis=1)
+    y = y[y["tur"].notna()].copy()
+    y["ad"] = _name(y)
+    y = places_to_points(_inside(y, il_geom))
+    y.to_file(OUT / "yerler.geojson", driver="GeoJSON")
+    print(f"  yer: {len(y)}")
+
+
 def main():
     global BBOX
     OUT.mkdir(parents=True, exist_ok=True)
@@ -149,6 +161,7 @@ def main():
     else:
         download_boundaries(il_geom)
     download_poi(il_geom)
+    download_places(il_geom)
     print("✓ Bitti:", OUT)
 
 

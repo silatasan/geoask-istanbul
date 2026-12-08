@@ -5,6 +5,8 @@ TABLE_NOTES = {
     "mahalleler": "Mahalle sınırları. ilce_id → ilceler.id. nufus TÜİK verisi yüklenmediyse NULL olabilir.",
     "poi": "İlgi noktaları (OSM). Nokta veya alan geometrisi olabilir (ör. parklar, okul bahçeleri). "
            "mahalle_id → mahalleler.id, ilce_id → ilceler.id.",
+    "yerler": "İlçe veya mahalle olmayan yer adları (OSM place noktaları: semt, meydan, mevki), ör. Moda, Taksim. "
+              "Tek nokta geometrisi; ilce/mahalle mekânsal olarak atanmıştır.",
 }
 
 
@@ -21,6 +23,9 @@ def build_schema_text(con) -> str:
     lines.append(
         "poi.kategori values (count): " + ", ".join(f"{k} ({n})" for k, n in cats)
     )
+
+    turler = con.execute("SELECT tur, count(*) FROM yerler GROUP BY 1 ORDER BY 2 DESC").fetchall()
+    lines.append("yerler.tur values (count): " + ", ".join(f"{k} ({n})" for k, n in turler))
 
     ilceler = [r[0] for r in con.execute("SELECT ad FROM ilceler ORDER BY ad").fetchall()]
     lines.append("İlçe names: " + ", ".join(ilceler))

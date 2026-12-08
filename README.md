@@ -41,6 +41,7 @@ flowchart LR
 |---|---|
 | `ilceler` | 39 districts, area (km²), optional population |
 | `mahalleler` | neighbourhood boundaries, district link, area, optional population |
+| `yerler` | named places that are not districts/neighbourhoods (OSM `place=neighbourhood/quarter/suburb/square/locality`), e.g. Moda, Taksim, Nişantaşı |
 | `poi` | schools, hospitals, pharmacies, metro/tram/train stations, Metrobüs stops, bus stops, parks, assembly points, fire stations, libraries, mosques, cafés, restaurants, supermarkets… |
 
 Each geometry is stored twice: `geom` (EPSG:4326, output) and `geom_m` (EPSG:32635 / UTM 35N, metres, analysis),

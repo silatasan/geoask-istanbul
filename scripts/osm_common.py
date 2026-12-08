@@ -43,6 +43,11 @@ POI_TAGS = {
 }
 POI_PAIRS = [(key, value) for key, values in POI_TAGS.items() for value in values]
 
+# İlçe/mahalle olmayan yer adları (Moda, Taksim, Bağdat Caddesi çevresi...) → yerler tablosu
+PLACE_TYPES = ("neighbourhood", "quarter", "suburb", "square", "locality")
+PLACE_TAGS = {"place": list(PLACE_TYPES)}
+PLACE_PAIRS = [("place", t) for t in PLACE_TYPES]
+
 METROBUS_KEYS = ("network", "name", "operator")
 
 STATION_CATEGORIES = ("metro_istasyonu", "metrobus_duragi", "tren_istasyonu", "tramvay_duragi", "funikuler")
@@ -98,6 +103,14 @@ def classify(tags: dict):
         return "toplanma_alani"
     if tags.get("shop") == "supermarket":
         return "market"
+    return None
+
+
+def place_type(tags: dict):
+    """Adı olan place=neighbourhood/quarter/suburb/square/locality objeleri için türü döndürür; değilse None."""
+    t = tags.get("place")
+    if t in PLACE_TYPES and (tags.get("name") or tags.get("name:tr")):
+        return t
     return None
 
 
@@ -166,6 +179,15 @@ def dedupe_stations(gdf: gpd.GeoDataFrame, max_dist_m: float = STATION_MERGE_M) 
     merged = gpd.GeoDataFrame(out, geometry="geometry", crs=gdf.crs)
     return gpd.GeoDataFrame(pd.concat([rest[cols], merged[cols]], ignore_index=True),
                             geometry="geometry", crs=gdf.crs)
+
+
+def places_to_points(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """Yer objelerini (alan olarak çizilmiş meydanlar dahil) tek noktaya indirger: kolonlar ad, tur, geometry."""
+    if gdf.empty:
+        return gpd.GeoDataFrame(columns=["osm_id", "ad", "tur", "geometry"], geometry="geometry", crs=4326)
+    pts = gdf.copy()
+    pts["geometry"] = pts.geometry.representative_point()
+    return pts[["osm_id", "ad", "tur", "geometry"]].drop_duplicates("osm_id")
 
 
 def dedupe_report(before: gpd.GeoDataFrame, after: gpd.GeoDataFrame) -> str:

@@ -3,7 +3,8 @@ Ham GeoJSON'ları DuckDB (spatial) veritabanına yükler.
 
 - geom   : EPSG:4326 (harita çıktısı için)
 - geom_m : EPSG:32635 / UTM 35N (metre cinsinden mesafe ve alan hesapları için)
-- Her POI ve mahalle, mekânsal birleştirme ile ilçe/mahalleye atanır
+- Her POI, yer adı ve mahalle, mekânsal birleştirme ile ilçe/mahalleye atanır
+- yerler: ilçe/mahalle olmayan yer adları (Moda, Taksim...), OSM place etiketli noktalar
 - Türkçe karakterlerden bağımsız eşleşme için norm() makrosu ve *_norm kolonları
 - (Opsiyonel) data/raw/mahalle_nufus.csv varsa TÜİK nüfusu eklenir
 
@@ -22,7 +23,7 @@ MAH_SUFFIX = r"'\s+(mahallesi|mah\.?)$'"
 
 
 def main():
-    for f in ("ilceler.geojson", "mahalleler.geojson", "poi.geojson"):
+    for f in ("ilceler.geojson", "mahalleler.geojson", "poi.geojson", "yerler.geojson"):
         if not (RAW / f).exists():
             raise SystemExit(f"Eksik dosya: {RAW / f} — önce scripts/01_download_osm.py çalıştır.")
 
@@ -103,6 +104,27 @@ def main():
         """
     )
 
+    print("→ yerler")
+    con.execute(
+        f"""
+        CREATE TABLE yerler AS
+        WITH src AS (
+            SELECT osm_id, ad, tur, geom, ST_Transform(geom, {TO_M}) AS geom_m
+            FROM ST_Read('{RAW / "yerler.geojson"}')
+            WHERE geom IS NOT NULL AND ad IS NOT NULL
+        ),
+        joined AS (
+            SELECT s.*, m.ad AS mahalle, m.ilce, m.ilce_norm
+            FROM src s
+            LEFT JOIN mahalleler m ON ST_Within(s.geom_m, m.geom_m)
+            QUALIFY row_number() OVER (PARTITION BY s.osm_id ORDER BY m.id) = 1
+        )
+        SELECT CAST(row_number() OVER (ORDER BY ilce, ad) AS INTEGER) AS id,
+               ad, norm(ad) AS ad_norm, tur, ilce, ilce_norm, mahalle, geom, geom_m
+        FROM joined
+        """
+    )
+
     nufus_csv = RAW / "mahalle_nufus.csv"
     if nufus_csv.exists():
         print("→ nüfus (TÜİK) ekleniyor")
@@ -131,11 +153,11 @@ def main():
         print(f"  nüfus eşleşmesi: {matched}/{total} mahalle")
 
     print("→ R-tree indeksleri")
-    for t in ("ilceler", "mahalleler", "poi"):
+    for t in ("ilceler", "mahalleler", "poi", "yerler"):
         con.execute(f"CREATE INDEX {t}_geom_m_idx ON {t} USING RTREE (geom_m)")
 
     print("\nÖzet")
-    for t in ("ilceler", "mahalleler", "poi"):
+    for t in ("ilceler", "mahalleler", "poi", "yerler"):
         print(f"  {t:<11}", con.execute(f"SELECT count(*) FROM {t}").fetchone()[0])
     unassigned = con.execute("SELECT count(*) FROM poi WHERE mahalle_id IS NULL").fetchone()[0]
     print(f"  mahalleye atanamayan POI: {unassigned}")

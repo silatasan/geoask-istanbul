@@ -33,7 +33,7 @@ GEOMETRY RULES
 - Never output geom_m. Output at most one geometry column and name it geom.
 
 OUTPUT RULES
-- Exactly one read-only SELECT (CTEs allowed). Only tables: ilceler, mahalleler, poi.
+- Exactly one read-only SELECT (CTEs allowed). Only tables: ilceler, mahalleler, poi, yerler.
 - Include a label column named ad when possible, plus useful context columns (ilce, mahalle, kategori).
 - If the answer is a metric per area (counts, density, distance, ratio), return the area geometry and put the
   numeric metric in a column named deger so the map can color it. Round deger sensibly.
@@ -46,8 +46,14 @@ NAME MATCHING (Turkish characters!)
 - Always compare names via normalized columns: ilce_norm = norm('Kadıköy'), ad_norm = norm('...').
 - mahalleler.ad_norm and poi.mahalle_norm have the "mahallesi" suffix removed; match them with
   = norm('Caferağa') or LIKE '%' || norm('cafer') || '%'.
-- Place names that are not ilçe or mahalle (e.g. "Moda", "Taksim", "Boğaz") may not exist as polygons:
-  try mahalle_norm LIKE, and say in the explanation how you interpreted it.
+- Place names that are not an ilçe or mahalle (e.g. "Moda", "Taksim", "Nişantaşı", "Bebek") are points in table
+  yerler. FIRST look them up with y.ad_norm = norm('Moda') and use y.geom_m as the reference point for distances:
+  EXISTS (SELECT 1 FROM yerler y WHERE y.ad_norm = norm('Moda') AND ST_DWithin(p.geom_m, y.geom_m, 400)).
+  Common names (Cumhuriyet, Merkez, Fatih...) exist in several districts: if the question also names an ilçe,
+  add y.ilce_norm = norm('...').
+- Never locate a place with LIKE on poi.ad_norm: shop and café names contain place names ("Moda Cafe" can be anywhere).
+- Only if yerler has no match, fall back to mahalleler.ad_norm / poi.mahalle_norm LIKE, and say in the explanation
+  how you interpreted the place name.
 
 WHEN YOU CANNOT ANSWER
 - If the data cannot answer the question (e.g. prices, traffic, real-time data, road network travel time),
@@ -82,9 +88,9 @@ WHERE m.ilce_norm = norm('Üsküdar')
   AND NOT EXISTS (SELECT 1 FROM poi h WHERE h.kategori = 'hastane' AND ST_DWithin(ST_Centroid(m.geom_m), h.geom_m, 2000))
 
 Q: Taksim Meydanı'na 1 km çevre
-SQL: SELECT 'Taksim 1 km' AS ad,
-  ST_Transform(ST_Buffer(ST_Transform(ST_Point(28.9869, 41.0369), 'EPSG:4326', 'EPSG:32635', always_xy := true), 1000),
-               'EPSG:32635', 'EPSG:4326', always_xy := true) AS geom
+SQL: SELECT y.ad || ' 1 km' AS ad,
+  ST_Transform(ST_Buffer(y.geom_m, 1000), 'EPSG:32635', 'EPSG:4326', always_xy := true) AS geom
+FROM yerler y WHERE y.ad_norm = norm('Taksim Meydanı')
 """
 
 TOOL = {

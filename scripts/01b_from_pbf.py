@@ -7,7 +7,7 @@ B PLANI: Overpass sunucuları çalışmıyorsa OSM verisini hazır bir .pbf dosy
 2) Çalıştır:  python scripts/01b_from_pbf.py
 
 Çıktılar 01_download_osm.py ile birebir aynıdır (kategori ve tekilleştirme kuralları osm_common.py'de):
-  data/raw/ilceler.geojson, data/raw/mahalleler.geojson, data/raw/poi.geojson
+  data/raw/ilceler.geojson, data/raw/mahalleler.geojson, data/raw/poi.geojson, data/raw/yerler.geojson
 İşlem bilgisayar hızına göre 5-15 dk sürebilir ve 2-3 GB RAM kullanabilir.
 """
 import sys
@@ -19,7 +19,8 @@ import osmium
 import shapely.wkb
 from shapely.geometry import Point, box
 
-from osm_common import POI_PAIRS, classify, dedupe_report, dedupe_stations
+from osm_common import (PLACE_PAIRS, POI_PAIRS, classify, dedupe_report, dedupe_stations, place_type,
+                        places_to_points)
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "data" / "raw"
@@ -47,9 +48,9 @@ def main():
             "https://download.geofabrik.de/europe/turkey-latest.osm.pbf adresinden indirip data/raw/ içine koy."
         )
 
-    tag_filter = osmium.filter.TagFilter(*(POI_PAIRS + ADMIN_PAIRS))
+    tag_filter = osmium.filter.TagFilter(*(POI_PAIRS + ADMIN_PAIRS + PLACE_PAIRS))
     fab = osmium.geom.WKBFactory()
-    admin, pois, il_geom = [], [], None
+    admin, pois, places, il_geom = [], [], [], None
     t0, n = time.time(), 0
 
     print(f"→ {PBF.name} okunuyor (iki geçiş yapılır, birkaç dakika sürebilir)...")
@@ -88,6 +89,10 @@ def main():
                 admin.append({"osm_id": osm_id(obj), "ad": name, "admin_level": level, "geometry": geom})
             continue
 
+        tur = place_type(tags)
+        if tur:
+            places.append({"osm_id": osm_id(obj), "ad": name, "tur": tur, "geometry": geom})
+
         kategori = classify(tags)
         if kategori:
             pois.append({"osm_id": osm_id(obj), "ad": name, "kategori": kategori, "geometry": geom})
@@ -121,8 +126,11 @@ def main():
     ilceler.to_file(OUT / "ilceler.geojson", driver="GeoJSON")
     mahalleler.to_file(OUT / "mahalleler.geojson", driver="GeoJSON")
     p.to_file(OUT / "poi.geojson", driver="GeoJSON")
+    yerler = places_to_points(inside(places))
+    yerler.to_file(OUT / "yerler.geojson", driver="GeoJSON")
 
-    print(f"\n  ilçe: {len(ilceler)}  mahalle: {len(mahalleler)}  poi: {len(p)}")
+    print(f"\n  ilçe: {len(ilceler)}  mahalle: {len(mahalleler)}  poi: {len(p)}  yer: {len(yerler)}")
+    print("  yer türleri:", yerler["tur"].value_counts().to_dict())
     if len(ilceler) != 39:
         print(f"  ! Uyarı: 39 ilçe bekleniyordu, {len(ilceler)} bulundu.")
     print(p["kategori"].value_counts().to_string())

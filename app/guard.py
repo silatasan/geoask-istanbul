@@ -10,7 +10,7 @@ from sqlglot import exp
 
 from .errors import UnsafeSQL
 
-ALLOWED_TABLES = {"ilceler", "mahalleler", "poi"}
+ALLOWED_TABLES = {"ilceler", "mahalleler", "poi", "yerler"}
 ALLOWED_TABLE_FUNCS = {"range", "generate_series", "unnest"}
 
 FORBIDDEN_FUNCS = {
