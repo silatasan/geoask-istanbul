@@ -39,8 +39,8 @@ flowchart LR
 
 | table | content |
 |---|---|
-| `ilceler` | 39 districts, area (km²), optional population |
-| `mahalleler` | neighbourhood boundaries, district link, area, optional population |
+| `ilceler` | 39 districts, area (km²), optional population (sum of neighbourhoods) |
+| `mahalleler` | neighbourhood boundaries, district link, area, optional population (TÜİK ADNKS 2025) |
 | `yerler` | named places that are not districts/neighbourhoods (OSM `place=neighbourhood/quarter/suburb/square/locality`), e.g. Moda, Taksim, Nişantaşı |
 | `poi` | schools, hospitals, pharmacies, metro/tram/train stations, Metrobüs stops, bus stops, parks, assembly points, fire stations, libraries, mosques, cafés, restaurants, supermarkets… |
 
@@ -80,10 +80,26 @@ uvicorn app.main:app --reload       # http://127.0.0.1:8000
 
 Share a query: `http://127.0.0.1:8000/?q=Kadıköy'deki eczaneler`
 
-### Optional: population
-Put a TÜİK ADNKS neighbourhood population file at `data/raw/mahalle_nufus.csv` with columns
-`ilce,mahalle,nufus` and rebuild the database. This enables questions like
-*"nüfus başına eczane sayısı en düşük 10 mahalle"*.
+### Optional: population (TÜİK ADNKS 2025)
+Neighbourhood population comes from TÜİK's Address-Based Population Registration System (ADNKS) 2025 results,
+exported from the [MEDAS](https://biruni.tuik.gov.tr/medas/) database (İstanbul, mahalle level). The raw file is
+not redistributed in this repo; download it yourself:
+
+```bash
+# save the MEDAS export as data/raw/mahalle_nufus_tuik.xls, then
+python scripts/03_prepare_population.py   # → data/raw/mahalle_nufus.csv (ilce,mahalle,nufus)
+python scripts/02_build_db.py             # rebuild; matches population to OSM neighbourhoods
+```
+
+Matching: **961 / 961 TÜİK neighbourhoods (100%)** are joined to an OSM boundary, 957 automatically
+(Turkish-folded names, without the *Mahallesi/Mah.* suffix, spaces and punctuation) and 4 through the reviewed
+correction table [`data/raw/mahalle_eslestirme.csv`](data/raw/mahalle_eslestirme.csv). İstanbul total
+15,753,640 (TÜİK's published 2025 total: 15,754,053, −413). 15 OSM objects in `mahalleler` keep `nufus = NULL`
+because they are not neighbourhoods (muhtarlık buildings, a police station, three OSB industrial zones, a
+sub-area). `ilceler.nufus` is the sum of its neighbourhoods.
+
+This enables questions like *"İlçelere göre 10 bin kişiye düşen eczane sayısı"* or
+*"Nüfus yoğunluğu en yüksek 10 mahalle"*.
 
 ### Tests
 ```bash
@@ -110,9 +126,9 @@ Set `LLM_PROVIDER` in `.env`:
 - Network-based accessibility (walking time) with OSMnx / r5py
 - Official earthquake assembly areas (AFAD / İBB) — OSM coverage of emergency=assembly_point is sparse; the model flags this via a referans_sayisi column.
 - Evaluation set of question → expected-result pairs to measure accuracy across models
-- More layers: İBB open data (earthquake scenario, green areas), population, land use
+- More layers: İBB open data (earthquake scenario, green areas), land use
 
 ## Stack
 Python · DuckDB Spatial · sqlglot · FastAPI · Gemini / Claude (pluggable) · MapLibre GL JS · OSMnx · OSRM · OpenStreetMap
 
-Data © OpenStreetMap contributors (ODbL). Routing: OSRM on the FOSSGIS server, © OpenStreetMap contributors.
+Data © OpenStreetMap contributors (ODbL). Population: TÜİK, ADNKS 2025 (via MEDAS). Routing: OSRM on the FOSSGIS server, © OpenStreetMap contributors.
