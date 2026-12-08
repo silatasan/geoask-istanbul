@@ -6,12 +6,13 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from .config import settings
 from .db import Database
 from .guard import validate
-from .llm import AskFailed, LLMProviderError, SqlGenerator, build_system_prompt, create_backend
+from .llm import (HISTORY_LIMITS, HISTORY_MAX_TURNS, AskFailed, LLMProviderError, SqlGenerator,
+                  build_system_prompt, create_backend)
 from .schema import build_schema_text
 
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
@@ -65,8 +66,33 @@ class RateLimiter:
 limiter = RateLimiter(settings.rate_limit_per_hour)
 
 
+class GecmisTur(BaseModel):
+    """Sohbetteki önceki bir tur. Yalnızca LLM'e bağlam olarak gider; alanlar uzunsa kırpılır."""
+    soru: str = ""
+    aciklama: str | None = None
+    sql: str | None = None
+    satir_sayisi: int | None = Field(default=None, ge=0)
+    oneri: str | None = None
+
+    @field_validator("soru", "aciklama", "sql", "oneri", mode="before")
+    @classmethod
+    def _kirp(cls, v, info):
+        if v is None:
+            return v
+        limit = HISTORY_LIMITS[info.field_name]
+        v = str(v)
+        return v if len(v) <= limit else v[:limit]
+
+
 class AskIn(BaseModel):
     soru: str = Field(min_length=3, max_length=300)
+    gecmis: list[GecmisTur] = Field(default_factory=list)
+
+    @field_validator("gecmis", mode="before")
+    @classmethod
+    def _son_turlar(cls, v):
+        # Fazlası reddedilmez; yalnızca en yeni HISTORY_MAX_TURNS tur tutulur.
+        return list(v or [])[-HISTORY_MAX_TURNS:]
 
 
 def _log(record: dict):
@@ -94,9 +120,10 @@ def ask(body: AskIn, request: Request):
         safe = validate(sql)
         return safe, db.run(safe)
 
+    history = [t.model_dump() for t in body.gecmis]
     t0 = time.perf_counter()
     try:
-        out = gen.ask(body.soru, execute)
+        out = gen.ask(body.soru, execute, history)
     except LLMProviderError as e:
         raise HTTPException(503, str(e)) from e
     except AskFailed as e:
@@ -108,7 +135,7 @@ def ask(body: AskIn, request: Request):
 
     ms = round((time.perf_counter() - t0) * 1000)
     _log({"soru": body.soru, "ok": True, "sql": out.sql, "attempts": out.attempts, "ms": ms,
-          "rows": out.result["row_count"] if out.result else 0})
+          "rows": out.result["row_count"] if out.result else 0, "gecmis": len(history)})
 
     return {
         "soru": body.soru,

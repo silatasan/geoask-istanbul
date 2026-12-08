@@ -586,7 +586,19 @@ function activate(t) {
   history.replaceState(null, "", "?q=" + encodeURIComponent(t.q));
 }
 
+// Sohbetin son 4 tamamlanmış turu: backend bunu LLM'e yalnızca bağlam olarak verir ("olur", "aynısını X için yap").
+function historyPayload() {
+  return turns.filter((t) => t.data).slice(-4).map((t) => ({
+    soru: t.q.slice(0, 300),
+    aciklama: (t.data.aciklama || "").slice(0, 500),
+    sql: (t.data.sql || "").slice(0, 1500),
+    satir_sayisi: t.data.sonuc ? t.data.sonuc.row_count : null,
+    oneri: (t.data.oneri || "").slice(0, 300) || null,
+  }));
+}
+
 function renderSuccess(t, data) {
+  t.data = data;
   t.wait.remove();
   const node = t.node, res = data.sonuc;
   const sec = fmt(data.sure_ms / 1000);
@@ -700,10 +712,11 @@ async function ask(q) {
   if (busy) return;
   busy = true;
   $("go").disabled = true;
+  const gecmis = historyPayload();  // yeni tur eklenmeden önce
   const t = newTurn(q);
   try {
     const r = await fetch("api/ask", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ soru: q }),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ soru: q, gecmis }),
     });
     let data = null;
     try { data = await r.json(); } catch (_) { /* boş gövde */ }
