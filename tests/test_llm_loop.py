@@ -15,10 +15,12 @@ class FakeClient:
 
     def _create(self, **kw):
         self.calls.append(kw)
-        sql, expl, *rest = self.answers.pop(0)  # (sql, açıklama[, oneri])
+        sql, expl, *rest = self.answers.pop(0)  # (sql, açıklama[, oneri[, rota]])
         inp = {"sql": sql, "explanation": expl}
-        if rest:
+        if rest and rest[0] is not None:
             inp["oneri"] = rest[0]
+        if len(rest) > 1:
+            inp["rota"] = rest[1]
         block = SimpleNamespace(type="tool_use", id=f"t{len(self.calls)}", input=inp)
         return SimpleNamespace(content=[block])
 
@@ -58,6 +60,43 @@ def test_history_is_limited_to_last_4_turns_and_clipped():
     assert "soru 0" not in msg and "soru 1" not in msg and "soru 5" in msg
     assert msg.count("] Soru:") == 4
     assert all(len(line) <= len("    SQL: ") + 1500 for line in msg.splitlines())
+
+
+KONUM = {"lon": 29.024, "lat": 40.9915}
+
+
+def test_konum_is_added_to_prompt_after_history():
+    client = FakeClient([("SELECT 1 AS x", "ok")])
+    SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask(
+        "bana en yakın 3 eczane", lambda s: (s, {"row_count": 1}), KAFE_GECMIS, KONUM)
+    msg = client.calls[0]["messages"][0]["content"]
+    assert "<konum>Kullanıcının konumu: lon 29.02400, lat 40.99150</konum>" in msg
+    assert msg.index("</gecmis>") < msg.index("<konum>") < msg.index("<yeni_mesaj>")
+    assert msg.endswith("<yeni_mesaj>bana en yakın 3 eczane</yeni_mesaj>")
+
+
+def test_konum_without_history():
+    client = FakeClient([("SELECT 1 AS x", "ok")])
+    SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask(
+        "yakınımdaki kafeler", lambda s: (s, {"row_count": 1}), None, KONUM)
+    msg = client.calls[0]["messages"][0]["content"]
+    assert msg.startswith("<konum>") and "<gecmis>" not in msg
+    assert msg.endswith("<yeni_mesaj>yakınımdaki kafeler</yeni_mesaj>")
+
+
+@pytest.mark.parametrize("raw,expected", [(True, True), ("true", True), (False, False), ("false", False),
+                                          (None, False), ("evet", False)])
+def test_rota_flag_is_parsed(raw, expected):
+    client = FakeClient([("SELECT 1 AS x", "ok", None, raw)])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask("q", lambda s: (s, {"row_count": 1}))
+    assert out.rota is expected
+
+
+def test_rota_is_false_without_sql():
+    client = FakeClient([("", "Konum kapalı; Konumumu kullan ile aç.", None, True)])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask("bana en yakın eczaneye yol tarifi",
+                                                                       lambda s: (s, {}))
+    assert out.sql is None and out.rota is False
 
 
 def test_retries_after_error_then_succeeds():

@@ -1,4 +1,8 @@
 """API katmanını sahte DB + sahte LLM ile uçtan uca test eder (spatial eklenti gerektirmez)."""
+import json
+from pathlib import Path
+
+import pytest
 from fastapi.testclient import TestClient
 
 from app import main
@@ -69,6 +73,55 @@ def test_oneri_is_null_when_model_gives_none():
     c = make_client([("SELECT ad, geom FROM poi", "ok")])
     r = c.post("/api/ask", json={"soru": "test sorusu"})
     assert r.status_code == 200 and r.json()["oneri"] is None
+
+
+KADIKOY = {"lon": 29.024, "lat": 40.9915}
+YAKIN_SQL = ("WITH k AS (SELECT ST_Transform(ST_Point(29.02399, 40.99151), 'EPSG:4326', 'EPSG:32635', "
+             "always_xy := true) AS g) SELECT p.ad, ROUND(ST_Distance(p.geom_m, k.g)) AS mesafe_m, p.geom "
+             "FROM poi p, k WHERE p.kategori = 'eczane' ORDER BY mesafe_m LIMIT 1")
+
+
+def test_konum_reaches_llm_and_rota_is_returned():
+    c = make_client([(YAKIN_SQL, "Konumuna en yakın eczane.", None, True)])
+    r = c.post("/api/ask", json={"soru": "en yakın eczaneye yol tarifi", "konum": KADIKOY})
+    assert r.status_code == 200, r.text
+    assert r.json()["rota"] is True
+    msg = c.fake_llm.calls[0]["messages"][0]["content"]
+    assert "<konum>Kullanıcının konumu: lon 29.02400, lat 40.99150</konum>" in msg
+
+
+def test_without_konum_no_context_and_rota_false():
+    c = make_client([("SELECT ad, geom FROM poi", "ok")])
+    r = c.post("/api/ask", json={"soru": "Kadıköy'deki eczaneler"})
+    assert r.status_code == 200 and r.json()["rota"] is False
+    assert "<konum>" not in c.fake_llm.calls[0]["messages"][0]["content"]
+
+
+@pytest.mark.parametrize("konum", [
+    {"lon": 26.99, "lat": 41.0}, {"lon": 31.01, "lat": 41.0},     # boylam 27–31 dışı
+    {"lon": 29.0, "lat": 39.99}, {"lon": 29.0, "lat": 42.01},     # enlem 40–42 dışı
+    {"lon": 41.0, "lat": 29.0},                                   # ters sıra
+    {"lon": "abc", "lat": 41.0}, {"lat": 41.0},                   # sayı değil / eksik
+])
+def test_out_of_range_konum_is_rejected(konum):
+    c = make_client([("SELECT ad, geom FROM poi", "ok")])
+    r = c.post("/api/ask", json={"soru": "bana en yakın eczane", "konum": konum})
+    assert r.status_code == 422
+    assert c.fake_llm.calls == []  # LLM'e hiç gitmedi
+
+
+def test_konum_boundary_values_are_accepted():
+    c = make_client([("SELECT ad, geom FROM poi", "ok")] * 2)
+    for k in ({"lon": 27.0, "lat": 40.0}, {"lon": 31.0, "lat": 42.0}):
+        assert c.post("/api/ask", json={"soru": "bana en yakın eczane", "konum": k}).status_code == 200
+
+
+def test_log_does_not_store_coordinates():
+    c = make_client([(YAKIN_SQL, "ok")])
+    assert c.post("/api/ask", json={"soru": "bana en yakın eczane", "konum": KADIKOY}).status_code == 200
+    rec = json.loads(Path(main.settings.log_path).read_text(encoding="utf-8").splitlines()[-1])
+    assert rec["konum"] is True
+    assert "ST_Point(<lon>, <lat>)" in rec["sql"] and "29.02" not in rec["sql"] and "40.99" not in rec["sql"]
 
 
 def test_static_and_examples():

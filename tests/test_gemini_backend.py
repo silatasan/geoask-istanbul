@@ -73,6 +73,21 @@ def test_history_reaches_openai_compat_and_oneri_is_parsed():
     assert out.oneri == "Beşiktaş ile karşılaştır"
 
 
+def test_konum_and_rota_with_openai_compat():
+    seen = []
+    body = tool_msg("SELECT 4", "En yakın eczane.", "c1")
+    body["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] = json.dumps(
+        {"sql": "SELECT 4", "explanation": "En yakın eczane.", "rota": True})
+    be = make_backend([(200, body)], seen)
+    out = SqlGenerator(be).ask("en yakın eczaneye yol tarifi", lambda s: (s, {"row_count": 1}),
+                               konum={"lon": 29.0, "lat": 41.0})
+    user = seen[0]["messages"][1]["content"]
+    assert "<konum>Kullanıcının konumu: lon 29.00000, lat 41.00000</konum>" in user
+    props = seen[0]["tools"][0]["function"]["parameters"]["properties"]
+    assert props["rota"]["type"] == "boolean"
+    assert out.rota is True
+
+
 @pytest.mark.parametrize("status,needle", [(429, "kota"), (401, "anahtar"), (500, "500")])
 def test_provider_errors(status, needle):
     be = make_backend([(status, {"error": "x"})], [])
