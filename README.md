@@ -66,6 +66,21 @@ robust (`İ/ı/ş/ğ/ç/ö/ü`).
   (*"Moda'daki kafelerden en yakınına yürüyerek yol tarifi"*), the model returns `"rota": true` and the map routes
   to the first result automatically.
 
+## Export
+
+Every answer and the result card have an **İndir** menu. Results open directly in ArcGIS Pro, QGIS or Excel:
+
+| format | made in | notes |
+|---|---|---|
+| GeoJSON | browser | the FeatureCollection on the map, as is (EPSG:4326) |
+| CSV | browser | all result columns + `lon`/`lat` for points, `wkt` for other geometries; UTF-8 with BOM, `;` separator and decimal comma so Turkish Excel opens it correctly |
+| Shapefile (.zip) | server | `.shp/.shx/.dbf/.prj/.cpg` (UTF-8); field names shortened to 10 characters without collisions, mapping in `alanlar.txt`; mixed results get one shapefile per geometry type |
+| GeoPackage (.gpkg) | server | single file, EPSG:4326, full column names; one layer per geometry type if mixed |
+
+File names come from the value label or title (`kadikoy-eczaneler-2026-12-09.geojson`).
+`POST /api/export {sql, format: "shp" | "gpkg"}` treats the SQL as untrusted: it goes through the same guard,
+row limit, timeout and rate limit as `/api/ask`, and the SQL is not written to the log.
+
 ## Quick start
 
 ```bash
@@ -104,7 +119,8 @@ This enables questions like *"İlçelere göre 10 bin kişiye düşen eczane say
 
 ### Tests
 ```bash
-pytest -q    # guard, self-correction loop, LLM backends and API (no API key or spatial extension needed)
+pytest -q    # guard, self-correction loop, LLM backends, API and export (no API key or spatial extension needed)
+             # web/export.js tests run in headless Edge/Chrome (CHROME_PATH), skipped if none is found
 ```
 
 ### LLM providers
