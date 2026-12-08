@@ -6,17 +6,36 @@ Ham GeoJSON'ları DuckDB (spatial) veritabanına yükler.
 - Her POI, yer adı ve mahalle, mekânsal birleştirme ile ilçe/mahalleye atanır
 - yerler: ilçe/mahalle olmayan yer adları (Moda, Taksim...), OSM place etiketli noktalar
 - Türkçe karakterlerden bağımsız eşleşme için norm() makrosu ve *_norm kolonları
-- (Opsiyonel) data/raw/mahalle_nufus.csv varsa TÜİK nüfusu eklenir
+- (Opsiyonel) data/raw/mahalle_nufus.csv varsa TÜİK nüfusu eklenir (bkz. scripts/03_prepare_population.py);
+  yazım farkları için data/raw/mahalle_eslestirme.csv elle düzeltme tablosu kullanılır
 
 Çalıştırma:  python scripts/02_build_db.py
+             (DB_PATH ortam değişkeni verilirse veritabanı oraya yazılır; uygulama aynı değişkeni okur)
 """
+import csv
+import os
 from pathlib import Path
 
 import duckdb
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW = ROOT / "data" / "raw"
-DB = ROOT / "data" / "istanbul.duckdb"
+DB = Path(os.getenv("DB_PATH", str(ROOT / "data" / "istanbul.duckdb")))
+
+NUFUS_CSV = RAW / "mahalle_nufus.csv"
+ESLESTIRME_CSV = RAW / "mahalle_eslestirme.csv"
+TUIK_IL_TOPLAMI = 15_754_053  # ADNKS 2025 İstanbul nüfusu (TÜİK bülteni); yalnızca kontrol için
+
+# Nüfus eşleştirme anahtarı: norm(), ardından "Mahallesi / Mahalesi / Mahalle / Mah." eki atılır ve harf/rakam
+# dışındaki her şey (boşluk, nokta, kesme, tire, parantez) silinir:
+#   "Nene hatun Mahallesi" = "Nenehatun", "5. Levent Mahallesi" = "5.Levent", "Yeni Mahalle" = "Yeni".
+# Ek iki kez soyulur: "Yeni Mahalle Mahallesi" → "yeni mahalle" → "yeni" = "Yenimahalle" → "yeni".
+# Yalnızca nüfus eşleştirmesinde kullanılır; LLM'in kullandığı ad_norm kolonları değişmez.
+KEY_MACRO = r"""
+CREATE OR REPLACE TEMP MACRO ek_sil(s) AS regexp_replace(s, '\s*(mahallesi|mahalesi|mahalle|mah\.?)$', '');
+CREATE OR REPLACE TEMP MACRO eslesme_anahtari(s) AS
+    regexp_replace(ek_sil(ek_sil(norm(s))), '[^a-z0-9]', '', 'g');
+"""
 
 TO_M = "'EPSG:4326', 'EPSG:32635', always_xy := true"
 MAH_SUFFIX = r"'\s+(mahallesi|mah\.?)$'"
@@ -125,32 +144,8 @@ def main():
         """
     )
 
-    nufus_csv = RAW / "mahalle_nufus.csv"
-    if nufus_csv.exists():
-        print("→ nüfus (TÜİK) ekleniyor")
-        con.execute(
-            f"""
-            UPDATE mahalleler SET nufus = n.nufus
-            FROM (
-                SELECT norm(ilce) AS ilce_norm,
-                       regexp_replace(norm(mahalle), {MAH_SUFFIX}, '') AS ad_norm,
-                       CAST(nufus AS BIGINT) AS nufus
-                FROM read_csv_auto('{nufus_csv}')
-            ) n
-            WHERE mahalleler.ilce_norm = n.ilce_norm AND mahalleler.ad_norm = n.ad_norm
-            """
-        )
-        con.execute(
-            """
-            UPDATE ilceler SET nufus = s.toplam
-            FROM (SELECT ilce_id, SUM(nufus) AS toplam FROM mahalleler GROUP BY ilce_id) s
-            WHERE ilceler.id = s.ilce_id
-            """
-        )
-        matched, total = con.execute(
-            "SELECT count(nufus), count(*) FROM mahalleler"
-        ).fetchone()
-        print(f"  nüfus eşleşmesi: {matched}/{total} mahalle")
+    if NUFUS_CSV.exists():
+        add_population(con)
 
     print("→ R-tree indeksleri")
     for t in ("ilceler", "mahalleler", "poi", "yerler"):
@@ -163,6 +158,109 @@ def main():
     print(f"  mahalleye atanamayan POI: {unassigned}")
     con.close()
     print("✓ Veritabanı hazır:", DB)
+
+
+def _fmt(n) -> str:
+    return f"{int(n or 0):,}".replace(",", ".")
+
+
+def add_population(con):
+    """TÜİK mahalle nüfusunu OSM mahallelerine bağlar; uydurma eşleşme yapmaz, eşleşmeyenleri raporlar."""
+    print("→ nüfus (TÜİK) ekleniyor")
+    con.execute(KEY_MACRO)
+    con.execute(
+        f"""
+        CREATE TEMP TABLE tuik AS
+        SELECT ilce, mahalle, nufus, norm(ilce) AS ilce_norm, eslesme_anahtari(mahalle) AS k
+        FROM read_csv('{NUFUS_CSV.as_posix()}', header = true,
+                      columns = {{'ilce': 'VARCHAR', 'mahalle': 'VARCHAR', 'nufus': 'BIGINT'}})
+        """
+    )
+    con.execute("CREATE TEMP TABLE osm AS SELECT id, ilce, ad, ilce_norm, eslesme_anahtari(ad) AS k FROM mahalleler")
+
+    # 1) Otomatik: aynı ilçe + aynı anahtar. Anahtar bir ilçede birden fazla kayda düşüyorsa (iki tarafta da)
+    #    o anahtar için eşleşme yapılmaz; çift sayım riskine girmektense eşleşmemiş bırakılır.
+    con.execute(
+        """
+        CREATE TEMP TABLE eslesme AS
+        WITH tek_o AS (SELECT ilce_norm, k FROM osm GROUP BY ALL HAVING count(*) = 1),
+             tek_t AS (SELECT ilce_norm, k FROM tuik GROUP BY ALL HAVING count(*) = 1)
+        SELECT o.id AS mahalle_id, t.ilce AS t_ilce, t.mahalle AS t_mahalle, t.nufus, 'otomatik' AS yol
+        FROM osm o
+        JOIN tuik t USING (ilce_norm, k)
+        SEMI JOIN tek_o USING (ilce_norm, k)
+        SEMI JOIN tek_t USING (ilce_norm, k)
+        """
+    )
+    for side, tbl in (("OSM", "osm"), ("TÜİK", "tuik")):
+        for ilce, k, n in con.execute(f"SELECT ilce, k, count(*) FROM {tbl} GROUP BY ALL HAVING count(*) > 1").fetchall():
+            print(f"  ! {side}: {ilce} ilçesinde '{k}' anahtarı {n} kayıtta, otomatik eşleştirilmedi")
+
+    # 2) Elle düzeltme tablosu: her satır iki tarafta da tam olarak bir kayda karşılık gelmeli
+    if ESLESTIRME_CSV.exists():
+        with open(ESLESTIRME_CSV, encoding="utf-8", newline="") as f:
+            for row in csv.DictReader(f):
+                o = con.execute("SELECT id FROM osm WHERE ilce_norm = norm(?) AND ad = ?",
+                                [row["ilce"], row["osm_ad"]]).fetchall()
+                t = con.execute("SELECT ilce, mahalle, nufus FROM tuik WHERE ilce_norm = norm(?) AND mahalle = ?",
+                                [row["ilce"], row["tuik_ad"]]).fetchall()
+                if len(o) != 1 or len(t) != 1:
+                    print(f"  ! elle eşleme uygulanamadı ({len(o)} OSM, {len(t)} TÜİK kaydı): {row}")
+                    continue
+                taken = con.execute("SELECT count(*) FROM eslesme WHERE mahalle_id = ? OR (t_ilce = ? AND t_mahalle = ?)",
+                                    [o[0][0], t[0][0], t[0][1]]).fetchone()[0]
+                if taken:
+                    print(f"  ! elle eşleme zaten eşleşmiş bir kayda dokunuyor, atlandı: {row}")
+                    continue
+                con.execute("INSERT INTO eslesme VALUES (?, ?, ?, ?, 'elle')", [o[0][0], *t[0]])
+
+    con.execute("UPDATE mahalleler SET nufus = e.nufus FROM eslesme e WHERE mahalleler.id = e.mahalle_id")
+    con.execute(
+        """
+        UPDATE ilceler SET nufus = s.toplam
+        FROM (SELECT ilce_id, SUM(nufus) AS toplam FROM mahalleler WHERE nufus IS NOT NULL GROUP BY ilce_id) s
+        WHERE ilceler.id = s.ilce_id
+        """
+    )
+
+    # Rapor
+    n_t, pop_t = con.execute("SELECT count(*), sum(nufus) FROM tuik").fetchone()
+    n_e, pop_e, n_auto = con.execute(
+        "SELECT count(*), sum(nufus), count(*) FILTER (WHERE yol = 'otomatik') FROM eslesme").fetchone()
+    n_osm = con.execute("SELECT count(*) FROM mahalleler").fetchone()[0]
+    print(f"  TÜİK mahalleleri: {n_e}/{n_t} eşleşti (%{100 * n_e / n_t:.1f}; otomatik {n_auto}, elle {n_e - n_auto}), "
+          f"nüfusun %{100 * pop_e / pop_t:.2f}'si")
+    print(f"  OSM mahalleleri : {n_e}/{n_osm} nüfus aldı")
+    il_toplam = con.execute("SELECT sum(nufus) FROM ilceler").fetchone()[0]
+    print(f"  İstanbul toplamı (ilceler.nufus): {_fmt(il_toplam)} | TÜİK dosyası: {_fmt(pop_t)} | "
+          f"TÜİK 2025 bülteni: {_fmt(TUIK_IL_TOPLAMI)} → fark {_fmt(il_toplam - TUIK_IL_TOPLAMI)} "
+          f"(%{100 * (il_toplam - TUIK_IL_TOPLAMI) / TUIK_IL_TOPLAMI:.3f})")
+
+    eksik_t = con.execute(
+        """SELECT ilce, mahalle, nufus FROM tuik t
+           WHERE NOT EXISTS (SELECT 1 FROM eslesme e WHERE e.t_ilce = t.ilce AND e.t_mahalle = t.mahalle)
+           ORDER BY ilce, mahalle""").fetchall()
+    print(f"  Eşleşmeyen TÜİK mahalleleri ({len(eksik_t)}, nüfus {_fmt(sum(r[2] for r in eksik_t))}):")
+    for ilce, ad, n in eksik_t:
+        print(f"    {ilce:<14} {ad:<32} {_fmt(n):>8}  OSM'de bulunamadı")
+
+    # Eşleşmeyen OSM objelerinin nedeni geometriden sınıflandırılır
+    eksik_o = con.execute(
+        """
+        SELECT m.ilce, m.ad,
+          CASE
+            WHEN m.alan_km2 < 0.01 THEN 'mahalle değil: bina/nokta (muhtarlık, karakol vb.)'
+            WHEN regexp_matches(norm(m.ad), '\\b(osb|organize sanayi)\\b') THEN 'organize sanayi bölgesi: TÜİK listesinde yok'
+            WHEN EXISTS (SELECT 1 FROM mahalleler o WHERE o.id <> m.id AND ST_Intersects(o.geom_m, m.geom_m)
+                         AND ST_Area(ST_Intersection(o.geom_m, m.geom_m)) >= 0.95 * ST_Area(m.geom_m))
+              THEN 'başka bir mahallenin içindeki alt alan'
+            ELSE 'TÜİK listesinde karşılığı yok'
+          END AS neden
+        FROM mahalleler m WHERE m.nufus IS NULL ORDER BY neden, m.ilce, m.ad
+        """).fetchall()
+    print(f"  Nüfus almayan OSM objeleri ({len(eksik_o)}):")
+    for ilce, ad, neden in eksik_o:
+        print(f"    {ilce:<14} {ad:<40} {neden}")
 
 
 if __name__ == "__main__":
