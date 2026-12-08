@@ -51,6 +51,28 @@ def test_json_in_content_fallback():
     assert out.sql == "SELECT 2"
 
 
+def tool_msg_oneri(sql, expl, oneri, call_id):
+    body = tool_msg(sql, expl, call_id)
+    body["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] = json.dumps(
+        {"sql": sql, "explanation": expl, "oneri": oneri})
+    return body
+
+
+def test_history_reaches_openai_compat_and_oneri_is_parsed():
+    seen = []
+    be = make_backend([(200, tool_msg_oneri("SELECT 3", "Şişli'deki eczaneler.", "Beşiktaş ile karşılaştır", "c1"))], seen)
+    history = [{"soru": "Beşiktaş'taki eczaneler", "aciklama": "Beşiktaş'taki eczaneler listelendi.",
+                "sql": "SELECT p.ad FROM poi p WHERE p.kategori = 'eczane' AND p.ilce_norm = norm('Beşiktaş')",
+                "satir_sayisi": 120}]
+    out = SqlGenerator(be).ask("aynısını Şişli için yap", lambda s: (s, {"row_count": 1}), history)
+    user = seen[0]["messages"][1]
+    assert user["role"] == "user" and "<gecmis>" in user["content"]
+    assert "norm('Beşiktaş')" in user["content"] and "Satır sayısı: 120" in user["content"]
+    assert user["content"].endswith("<yeni_mesaj>aynısını Şişli için yap</yeni_mesaj>")
+    assert "oneri" in seen[0]["tools"][0]["function"]["parameters"]["properties"]
+    assert out.oneri == "Beşiktaş ile karşılaştır"
+
+
 @pytest.mark.parametrize("status,needle", [(429, "kota"), (401, "anahtar"), (500, "500")])
 def test_provider_errors(status, needle):
     be = make_backend([(status, {"error": "x"})], [])

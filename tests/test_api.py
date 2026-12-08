@@ -20,10 +20,13 @@ class FakeDB:
 
 
 def make_client(answers):
+    fake = FakeClient(answers)
     main.state["db"] = FakeDB()
-    main.state["gen"] = SqlGenerator(AnthropicBackend("sys", "m", client=FakeClient(answers)), max_attempts=3)
+    main.state["gen"] = SqlGenerator(AnthropicBackend("sys", "m", client=fake), max_attempts=3)
     main.limiter.hits.clear()
-    return TestClient(main.app)
+    c = TestClient(main.app)
+    c.fake_llm = fake
+    return c
 
 
 def test_ask_happy_path_with_self_correction():
@@ -43,6 +46,29 @@ def test_unsafe_sql_is_never_executed():
     r = c.post("/api/ask", json={"soru": "her şeyi sil"})
     assert r.status_code == 422
     assert "SELECT" in r.json()["detail"]["hatalar"][0]
+
+
+def test_gecmis_reaches_llm_and_oneri_is_returned():
+    c = make_client([("SELECT ad, geom FROM poi WHERE kategori='kafe'", "Kadıköy'deki kafeler.",
+                      "Moda'daki kafeleri göster")])
+    gecmis = [{"soru": f"eski soru {i}", "aciklama": "a" * 2000, "sql": "SELECT " + "x" * 5000,
+               "satir_sayisi": i} for i in range(5)]
+    gecmis[-1].update(soru="bana kadıköydeki en popüler kafeleri göster", oneri="Kadıköy'deki kafeleri listele")
+    r = c.post("/api/ask", json={"soru": "olur", "gecmis": gecmis})
+    assert r.status_code == 200, r.text
+    assert r.json()["oneri"] == "Moda'daki kafeleri göster"
+
+    msg = c.fake_llm.calls[0]["messages"][0]["content"]
+    assert "eski soru 0" not in msg and "eski soru 1" in msg      # yalnızca son 4 tur
+    assert "Öneri: Kadıköy'deki kafeleri listele" in msg
+    assert "x" * 1500 not in msg and "a" * 501 not in msg            # alanlar kırpıldı
+    assert msg.endswith("<yeni_mesaj>olur</yeni_mesaj>")
+
+
+def test_oneri_is_null_when_model_gives_none():
+    c = make_client([("SELECT ad, geom FROM poi", "ok")])
+    r = c.post("/api/ask", json={"soru": "test sorusu"})
+    assert r.status_code == 200 and r.json()["oneri"] is None
 
 
 def test_static_and_examples():
