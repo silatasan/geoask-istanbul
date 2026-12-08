@@ -4,6 +4,9 @@ __pycache__/
 cache/
 data/raw/*.geojson
 data/raw/*.csv
+!data/raw/mahalle_eslestirme.csv
+data/raw/*.xls
+data/raw/*.xlsx
 data/raw/*.pbf
 *.pyc
 data/*.duckdb
