@@ -20,6 +20,8 @@ import geopandas as gpd
 import osmnx as ox
 import pandas as pd
 
+from osm_common import POI_TAGS, classify, dedupe_report, dedupe_stations
+
 PLACE = "İstanbul, Türkiye"
 OUT = Path(__file__).resolve().parents[1] / "data" / "raw"
 
@@ -45,33 +47,6 @@ def _reason(e: Exception) -> str:
     if m:
         return re.sub(r"<[^>]+>|\s+", " ", m.group(1)).strip()[:200]
     return re.sub(r"\s+", " ", text)[:160]
-
-AMENITY_MAP = {
-    "school": "okul",
-    "kindergarten": "anaokulu",
-    "university": "universite",
-    "college": "universite",
-    "hospital": "hastane",
-    "clinic": "saglik_merkezi",
-    "doctors": "saglik_merkezi",
-    "pharmacy": "eczane",
-    "library": "kutuphane",
-    "fire_station": "itfaiye",
-    "police": "polis",
-    "fuel": "akaryakit",
-    "cafe": "kafe",
-    "restaurant": "restoran",
-}
-
-POI_TAGS = {
-    "amenity": list(AMENITY_MAP) + ["place_of_worship"],
-    "railway": ["station", "halt", "tram_stop"],
-    "highway": "bus_stop",
-    "leisure": "park",
-    "emergency": "assembly_point",
-    "shop": "supermarket",
-}
-
 
 BBOX = None  # main() içinde İstanbul sınırından hesaplanır: (batı, güney, doğu, kuzey)
 
@@ -118,36 +93,9 @@ def _inside(gdf, boundary):
     return gdf[gdf.representative_point().within(boundary)]
 
 
-def classify(row):
-    def g(key):
-        val = row.get(key)
-        return val if isinstance(val, str) else None
-
-    amenity = g("amenity")
-    if amenity == "place_of_worship":
-        return "cami" if g("religion") == "muslim" else "diger_ibadethane"
-    if amenity in AMENITY_MAP:
-        return AMENITY_MAP[amenity]
-
-    railway = g("railway")
-    if railway in ("station", "halt"):
-        station = g("station")
-        if station in ("subway", "light_rail") or g("subway") == "yes" or g("light_rail") == "yes":
-            return "metro_istasyonu"
-        if station == "funicular":
-            return "funikuler"
-        return "tren_istasyonu"
-    if railway == "tram_stop":
-        return "tramvay_duragi"
-    if g("highway") == "bus_stop":
-        return "otobus_duragi"
-    if g("leisure") == "park":
-        return "park"
-    if g("emergency") == "assembly_point":
-        return "toplanma_alani"
-    if g("shop") == "supermarket":
-        return "market"
-    return None
+def classify_row(row):
+    """OSMnx satırındaki etiket kolonlarını (eksikler NaN) ortak classify() için sözlüğe çevirir."""
+    return classify({k: v for k, v in row.items() if isinstance(v, str)})
 
 
 def download_boundaries(il_geom):
@@ -179,11 +127,13 @@ def download_poi(il_geom):
     p = gpd.GeoDataFrame(pd.concat(frames, ignore_index=True), geometry="geometry", crs=frames[0].crs)
     p = p.drop_duplicates("osm_id")
     p = p[p.geom_type.isin(["Point", "Polygon", "MultiPolygon"])].copy()
-    p["kategori"] = p.apply(classify, axis=1)
+    p["kategori"] = p.apply(classify_row, axis=1)
     p = p[p["kategori"].notna()].copy()
     p["ad"] = _name(p)
     p = _inside(p, il_geom)
-    p = p[["osm_id", "ad", "kategori", "geometry"]]
+    raw = p[["osm_id", "ad", "kategori", "geometry"]]
+    p = dedupe_stations(raw)
+    print(dedupe_report(raw, p))
     p.to_file(OUT / "poi.geojson", driver="GeoJSON")
     print(p["kategori"].value_counts().to_string())
 
