@@ -115,26 +115,51 @@
   .fine { font-size: 11px; color: var(--faint); margin-top: 8px; text-align: center; }
 
   /* ---- harita üstü kart ---- */
-  #card { position: absolute; top: 14px; left: 14px; width: 236px; max-height: calc(100% - 28px); overflow-y: auto;
-    background: var(--paper); border: 1px solid var(--line-2); border-radius: 8px; padding: 14px 14px 12px;
-    box-shadow: 0 4px 16px rgba(20, 24, 31, .08); display: none; z-index: 2; }
-  #card.show { display: block; }
-  .card-h { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
-  .swatch-hl { width: 12px; height: 12px; border: 2px solid var(--hl); border-radius: 2px; flex: none; }
-  .card-sub { font-size: 12.5px; color: var(--muted); margin: 4px 0 8px; }
-  .rank { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; padding: 6px 0;
-    border-bottom: 1.5px solid var(--ink); cursor: pointer; }
-  .rank:hover { color: var(--navy); }
-  .rank span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .rank span:last-child { font-variant-numeric: tabular-nums; flex: none; }
-  .sep { height: 1px; background: var(--line); margin: 14px -14px 12px; }
-  .legend-row { display: flex; align-items: center; gap: 10px; font-size: 13px; padding: 4px 0; }
-  .legend-row i { width: 16px; height: 16px; border-radius: 2px; flex: none; border: 1px solid rgba(0,0,0,.06); }
-  .legend-row i.dotsw { border-radius: 50%; width: 12px; height: 12px; margin: 0 2px; }
-  #hist { margin-top: 12px; }
-  #hist svg { display: block; width: 100%; height: 56px; }
-  .hist-ends { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-2); margin-top: 4px;
+  #card { position: absolute; top: 14px; left: 14px; width: 264px; max-height: calc(100% - 28px);
+    display: none; flex-direction: column; background: var(--paper); border: 1px solid var(--line-2);
+    border-radius: 8px; box-shadow: 0 4px 16px rgba(20, 24, 31, .08); z-index: 2; overflow: hidden; }
+  #card.show { display: flex; }
+  .card-head { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 12px 14px 10px;
+    background: none; border: 0; text-align: left; cursor: default; }
+  .card-head .tt { flex: 1; min-width: 0; }
+  .card-title { font-size: 14px; font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical; overflow: hidden; }
+  .card-count { display: block; font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+  .card-head .chev { display: none; color: var(--muted); font-size: 14px; transition: transform .15s; }
+  .card-body { overflow: hidden; display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--line); }
+  #card.collapsed .card-body { display: none; }
+
+  #res-list { overflow-y: auto; min-height: 0; }
+  #res-list.open { max-height: 330px; }
+  .item { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 14px; cursor: pointer;
+    border-bottom: 1px solid var(--line); }
+  .item:last-child { border-bottom: 0; }
+  .item:hover, .item.on { background: #f6f4f1; }
+  .item .txt { flex: 1; min-width: 0; }
+  .item .nm, .item .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item .nm { font-size: 13.5px; font-weight: 600; line-height: 1.25; }
+  .item .nm.unnamed { font-weight: 500; color: var(--ink-2); font-style: italic; }
+  .item .sub { font-size: 12px; color: var(--muted); line-height: 1.3; margin-top: 1px; }
+  .item .val { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; flex: none; }
+  .item .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  .item .dot.sq { border-radius: 2px; }
+  .list-foot { display: flex; justify-content: space-between; align-items: center; padding: 8px 14px;
+    border-top: 1px solid var(--line); font-size: 12.5px; }
+  .list-foot button { background: none; border: 0; padding: 0; color: var(--navy); cursor: pointer; font-size: 12.5px; }
+  .list-foot button:hover { text-decoration: underline; }
+  .list-foot span { color: var(--faint); font-size: 11.5px; }
+
+  #legend { padding: 10px 14px 12px; border-top: 1px solid var(--line); }
+  #legend:empty { display: none; }
+  .lg-label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .lg-bar { display: flex; height: 9px; border-radius: 2px; overflow: hidden; }
+  .lg-bar i { flex: 1; }
+  .lg-ends { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-2); margin-top: 4px;
     font-variant-numeric: tabular-nums; }
+  .lg-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; padding: 2px 0; }
+  .lg-row i { width: 10px; height: 10px; flex: none; border-radius: 50%; }
+  .lg-row i.sq { border-radius: 2px; }
+  .lg-row span:last-child { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 
   /* ---- hover kartı ---- */
   .maplibregl-popup-content { padding: 0; border-radius: 6px; overflow: hidden; box-shadow: 0 6px 20px rgba(0,0,0,.18); }
@@ -155,8 +180,13 @@
     #app { flex-direction: column; padding: 0; }
     #stage { flex: none; height: 52vh; border-radius: 0; border: 0; }
     #side { width: 100%; flex: 1; border-radius: 0; border: 0; border-top: 1px solid var(--line-2); }
-    #card { width: 190px; top: 8px; left: 8px; padding: 10px; }
-    #hist { display: none; }
+    /* kart: haritanın altına yapışık, başlığa dokununca açılır/kapanır */
+    #card { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 72%;
+      border-radius: 12px 12px 0 0; border-bottom: 0; box-shadow: 0 -4px 16px rgba(20, 24, 31, .10); }
+    .card-head { cursor: pointer; }
+    .card-head .chev { display: block; }
+    #card.collapsed .card-head .chev { transform: rotate(180deg); }
+    #res-list.open { max-height: 40vh; }
   }
 </style>
 </head>
@@ -165,17 +195,18 @@
   <div id="stage">
     <div id="map"></div>
     <aside id="card" aria-live="polite">
-      <div id="top-block">
-        <div class="card-h"><span class="swatch-hl"></span><span id="top-title"></span></div>
-        <div class="card-sub" id="top-sub"></div>
-        <div id="top-list"></div>
-        <button class="more" id="top-more" type="button"></button>
+      <button class="card-head" id="card-head" type="button" aria-expanded="true">
+        <span class="tt">
+          <span class="card-title" id="card-title"></span>
+          <span class="card-count" id="card-count"></span>
+        </span>
+        <span class="chev" aria-hidden="true">⌃</span>
+      </button>
+      <div class="card-body">
+        <div id="res-list"></div>
+        <div class="list-foot" id="list-foot"><button type="button" id="list-more"></button><span id="list-note"></span></div>
+        <div id="legend"></div>
       </div>
-      <div class="sep"></div>
-      <div class="card-h" id="leg-title"></div>
-      <div class="card-sub" id="leg-sub"></div>
-      <div id="leg-rows"></div>
-      <div id="hist"></div>
     </aside>
   </div>
 
@@ -216,8 +247,6 @@ const $ = (id) => document.getElementById(id);
 const EMPTY = { type: "FeatureCollection", features: [] };
 const BLUES = ["#e3edf6", "#b3cde3", "#6a9ed0", "#2f6aa8", "#0f2d52"];
 const NAVY = "#0f2d52", HL = "#d63ccf";
-const TOP_N = 5, LIST_MAX = 25;
-const LABEL_KEYS = ["ad", "mahalle", "ilce", "kategori"];
 const fmt = (n) => new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 2 }).format(n);
 const fmt0 = (n) => new Intl.NumberFormat("tr-TR", { maximumFractionDigits: Math.abs(n) >= 100 ? 0 : 1 }).format(n);
 
@@ -239,18 +268,12 @@ map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom
 const isPoly = ["match", ["geometry-type"], ["Polygon", "MultiPolygon"], true, false];
 const isLine = ["match", ["geometry-type"], ["LineString", "MultiLineString"], true, false];
 const isPoint = ["match", ["geometry-type"], ["Point", "MultiPoint"], true, false];
-const topExpr = (n) => ["<=", ["get", "__rank"], n];
-const isTop = topExpr(TOP_N);
+const isHover = ["boolean", ["feature-state", "hover"], false];
+const POINT_RADIUS = ["interpolate", ["linear"], ["zoom"], 9, ["case", isHover, 7, 3.2], 14, ["case", isHover, 12, 7.5]];
+const CAT_COLORS = ["#2563eb", "#e8475f", "#0f9d76", "#f59e0b", "#7c3aed", "#0891b2", "#db2777", "#65a30d"];
+const OTHER = "#8a909a";
+const isMobile = () => window.matchMedia("(max-width: 760px)").matches;
 let mapReady = false, pending = null;
-
-// Sonuç sayısı TOP_N'den azsa "ilk N" vurgusu anlamsız: kapatılır (n = 0).
-function applyTop(n) {
-  const t = topExpr(n);
-  map.setFilter("res-top", ["all", isPoly, t]);
-  map.setPaintProperty("res-point", "circle-stroke-color", ["case", t, HL, "#ffffff"]);
-  map.setPaintProperty("res-point", "circle-stroke-width",
-    ["case", ["boolean", ["feature-state", "hover"], false], 3, ["case", t, 2.4, 1]]);
-}
 
 // Katmanlar stil yüklenince eklenir; altlık karolarının hepsinin inmesini ("load") beklemeye gerek yok.
 map.once("style.load", () => {
@@ -258,19 +281,12 @@ map.once("style.load", () => {
   map.addLayer({ id: "res-fill", type: "fill", source: "res", filter: isPoly,
     paint: { "fill-color": "#9cc0e2", "fill-opacity": 0.35 } });
   map.addLayer({ id: "res-line", type: "line", source: "res", filter: ["any", isPoly, isLine],
-    paint: { "line-color": "#ffffff", "line-width": ["case", ["boolean", ["feature-state", "hover"], false], 2.2, 0.6] } });
+    paint: { "line-color": "#ffffff", "line-width": 0.6 } });
   map.addLayer({ id: "res-hover", type: "line", source: "res", filter: isPoly,
-    paint: { "line-color": NAVY, "line-width": 2,
-             "line-opacity": ["case", ["boolean", ["feature-state", "hover"], false], 1, 0] } });
-  map.addLayer({ id: "res-top", type: "line", source: "res", filter: ["all", isPoly, isTop],
-    paint: { "line-color": HL, "line-width": 2.6 } });
+    paint: { "line-color": HL, "line-width": 3, "line-opacity": ["case", isHover, 1, 0] } });
   map.addLayer({ id: "res-point", type: "circle", source: "res", filter: isPoint,
-    paint: {
-      "circle-radius": ["interpolate", ["linear"], ["zoom"], 9, 3.2, 14, 7.5],
-      "circle-color": NAVY,
-      "circle-stroke-color": ["case", isTop, HL, "#ffffff"],
-      "circle-stroke-width": ["case", ["boolean", ["feature-state", "hover"], false], 3, ["case", isTop, 2.4, 1]],
-    } });
+    paint: { "circle-radius": POINT_RADIUS, "circle-color": NAVY,
+             "circle-stroke-color": "#ffffff", "circle-stroke-width": ["case", isHover, 2.5, 1] } });
 
   for (const id of ["res-fill", "res-point"]) {
     map.on("mousemove", id, (e) => hover(e));
@@ -283,33 +299,56 @@ map.once("style.load", () => {
 const tipPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 12, maxWidth: "none" });
 let hoverId = null;
 
+// Haritada ve listede aynı objeyi vurgular (feature-state "hover").
+function setHover(id) {
+  if (!mapReady || id === hoverId) return;
+  if (hoverId !== null) map.setFeatureState({ source: "res", id: hoverId }, { hover: false });
+  hoverId = id;
+  if (id !== null) map.setFeatureState({ source: "res", id }, { hover: true });
+  document.querySelectorAll("#res-list .item").forEach((r) => r.classList.toggle("on", Number(r.dataset.id) === id));
+}
+
 function hover(e) {
   const f = e.features[0];
   if (!f) return;
   map.getCanvas().style.cursor = "pointer";
-  if (hoverId !== null) map.setFeatureState({ source: "res", id: hoverId }, { hover: false });
-  hoverId = f.id;
-  map.setFeatureState({ source: "res", id: hoverId }, { hover: true });
+  setHover(f.id);
   tipPopup.setLngLat(e.lngLat).setDOMContent(tipFor(f.properties)).addTo(map);
 }
 function unhover() {
+  if (!mapReady) return;
   map.getCanvas().style.cursor = "";
-  if (hoverId !== null) map.setFeatureState({ source: "res", id: hoverId }, { hover: false });
-  hoverId = null;
+  setHover(null);
   tipPopup.remove();
 }
 
-function labelOf(p) {
-  for (const k of LABEL_KEYS) if (p[k] !== undefined && p[k] !== null && p[k] !== "" && p[k] !== "null") return String(p[k]);
-  return "Adsız";
+/* ---- adlar ---- */
+const KAT_AD = {
+  kafe: "kafe", restoran: "restoran", eczane: "eczane", okul: "okul", anaokulu: "anaokulu", universite: "üniversite",
+  hastane: "hastane", saglik_merkezi: "sağlık merkezi", kutuphane: "kütüphane", itfaiye: "itfaiye", polis: "polis noktası",
+  akaryakit: "akaryakıt istasyonu", cami: "cami", diger_ibadethane: "ibadethane", park: "park", market: "market",
+  toplanma_alani: "toplanma alanı", otobus_duragi: "otobüs durağı", metrobus_duragi: "metrobüs durağı",
+  metro_istasyonu: "metro istasyonu", tramvay_duragi: "tramvay durağı", tren_istasyonu: "tren istasyonu",
+  funikuler: "füniküler",
+};
+const filled = (v) => v !== undefined && v !== null && v !== "" && v !== "null";
+const katAd = (k) => KAT_AD[k] || String(k).replace(/_/g, " ");
+
+function displayName(p) {
+  if (filled(p.ad)) return { text: String(p.ad), named: true };
+  if (filled(p.kategori)) return { text: "Adsız " + katAd(p.kategori), named: false };
+  return { text: "Adsız kayıt", named: false };
+}
+function placeLine(p, name) {
+  return [p.mahalle, p.ilce].filter((v) => filled(v) && v !== name).join(", ");
 }
 
 function tipFor(p) {
   const box = el("div", "tip");
   const h = el("div", "tip-h");
-  h.appendChild(el("b", null, labelOf(p)));
-  const name = labelOf(p);
-  const where = [p.mahalle, p.ilce].filter((v) => v && v !== "null" && v !== name).join(", ");
+  const name = displayName(p).text;
+  h.appendChild(el("b", null, name));
+  const where = placeLine(p, name);
   if (where) h.appendChild(el("div", null, where));
   if (current && current.metric && Number.isFinite(Number(p.deger))) {
     const m = el("div", "tip-m");
@@ -320,10 +359,10 @@ function tipFor(p) {
   box.appendChild(h);
   const skip = new Set(["ad", "deger", "mahalle", "ilce", "__rank"]);
   for (const [k, v] of Object.entries(p)) {
-    if (skip.has(k) || v === null || v === "" || v === "null" || typeof v === "object") continue;
+    if (skip.has(k) || !filled(v) || typeof v === "object") continue;
     const r = el("div", "tip-r");
     r.appendChild(el("span", null, k.replace(/_/g, " ")));
-    r.appendChild(el("span", null, typeof v === "number" ? fmt(v) : String(v)));
+    r.appendChild(el("span", null, typeof v === "number" ? fmt(v) : k === "kategori" ? katAd(v) : String(v)));
     box.appendChild(r);
   }
   return box;
@@ -337,7 +376,7 @@ function prepare(data) {
   const vals = feats.map((f) => Number(f.properties.deger));
   const metric = feats.length > 0 && vals.some(Number.isFinite);
 
-  // Sıralama: deger varsa SQL'in yönüne uy (artan sıralıysa "en düşük"), yoksa sonuç sırası
+  // Liste sırası: deger varsa SQL'in yönüne uy (artan sıralıysa küçükten büyüğe), yoksa sonuç sırası
   let order = feats.map((_, i) => i), dir = "desc";
   if (metric) {
     const finite = vals.filter(Number.isFinite);
@@ -352,8 +391,18 @@ function prepare(data) {
   }
   order.forEach((idx, r) => { feats[idx].properties.__rank = r + 1; });
   const ranked = order.map((i) => feats[i]);
+
+  // Kategoriler: birden fazlaysa (ve deger yoksa) her biri ayrı renk alır
+  const catCount = new Map();
+  feats.forEach((f) => { const k = f.properties.kategori; if (filled(k)) catCount.set(k, (catCount.get(k) || 0) + 1); });
+  const cats = [...catCount.entries()].sort((a, b) => b[1] - a[1]);
+  const catColor = new Map(cats.map(([k], i) => [k, CAT_COLORS[i] || OTHER]));
+
+  const types = new Set(feats.map((f) => f.geometry && f.geometry.type));
   return { fc: { type: "FeatureCollection", features: feats }, ranked, metric, dir,
-           vals: vals.filter(Number.isFinite), data };
+           vals: vals.filter(Number.isFinite), data, cats, catColor,
+           multiCat: !metric && cats.length > 1,
+           polys: types.has("Polygon") || types.has("MultiPolygon") };
 }
 
 function breaks(vals) {
@@ -366,49 +415,50 @@ function breaks(vals) {
 /* ---------------- çizim ---------------- */
 let current = null;
 
-function draw(st) {
-  current = st;
-  if (!mapReady) { pending = st; return; }
-  unhover();
-  map.getSource("res").setData(st.fc);
-  // "İlk N" vurgusu yalnızca sıra anlamlıysa: değer kolonu var ya da SQL sıralıyor.
-  const ordered = st.metric || /\border\s+by\b/i.test(st.data.sql || "");
-  st.topN = ordered && st.fc.features.length > TOP_N ? TOP_N : 0;
-  applyTop(st.topN);
-
-  const geomTypes = new Set(st.fc.features.map((f) => f.geometry && f.geometry.type));
-  const polys = geomTypes.has("Polygon") || geomTypes.has("MultiPolygon");
-
+function colorExpr(st) {
   if (st.metric) {
     const lo = Math.min(...st.vals), hi = Math.max(...st.vals);
-    const br = breaks(st.vals);
-    st.classes = [];
-    const edges = [lo, ...br, hi];
+    const edges = [lo, ...breaks(st.vals), hi];
     const k = edges.length - 1;
+    st.classes = [];
     for (let i = 0; i < k; i++) {
       const color = k === 1 ? BLUES[3] : BLUES[Math.round(i * (BLUES.length - 1) / (k - 1))];
       st.classes.push({ from: edges[i], to: edges[i + 1], color });
     }
     const expr = ["step", ["to-number", ["get", "deger"], lo], st.classes[0].color];
     st.classes.slice(1).forEach((c) => expr.push(c.from, c.color));
-    map.setPaintProperty("res-fill", "fill-color", expr);
-    map.setPaintProperty("res-fill", "fill-opacity", 0.86);
-    map.setPaintProperty("res-point", "circle-color", expr);
-    map.setPaintProperty("res-line", "line-color", "#ffffff");
-  } else {
-    map.setPaintProperty("res-fill", "fill-color", "#9cc0e2");
-    map.setPaintProperty("res-fill", "fill-opacity", polys ? 0.38 : 0.3);
-    map.setPaintProperty("res-point", "circle-color", NAVY);
-    map.setPaintProperty("res-line", "line-color", polys ? NAVY : "#ffffff");
+    return expr;
   }
-  renderCard(st, polys);
+  if (st.multiCat) {
+    const expr = ["match", ["get", "kategori"]];
+    st.cats.forEach(([k]) => expr.push(k, st.catColor.get(k)));
+    expr.push(OTHER);
+    return expr;
+  }
+  return st.polys ? "#9cc0e2" : NAVY;
+}
+
+function draw(st) {
+  current = st;
+  if (!mapReady) { pending = st; return; }
+  unhover();
+  map.getSource("res").setData(st.fc);
+
+  const color = colorExpr(st);
+  st.color = color;
+  map.setPaintProperty("res-fill", "fill-color", color);
+  map.setPaintProperty("res-fill", "fill-opacity", st.metric || st.multiCat ? 0.82 : 0.38);
+  map.setPaintProperty("res-line", "line-color", st.metric || st.multiCat ? "#ffffff" : NAVY);
+  map.setPaintProperty("res-line", "line-width", st.metric || st.multiCat ? 0.6 : 1.2);
+  map.setPaintProperty("res-point", "circle-color", ["case", isHover, HL, color]);
+  renderCard(st);
 
   const b = bbox(st.fc);
-  if (b) {
-    const wide = window.innerWidth > 760;
-    map.fitBounds([[b[0], b[1]], [b[2], b[3]]], {
-      padding: wide ? { top: 50, bottom: 50, left: 290, right: 50 } : 30, maxZoom: 15.5, duration: 900 });
-  }
+  if (b) map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: mapPadding(), maxZoom: 15.5, duration: 900 });
+}
+
+function mapPadding() {
+  return isMobile() ? { top: 30, bottom: 80, left: 30, right: 30 } : { top: 50, bottom: 50, left: 300, right: 50 };
 }
 
 function bbox(fc) {
@@ -421,125 +471,125 @@ function bbox(fc) {
   return b[0] === Infinity ? null : b;
 }
 
+// Listeden ya da tablodan seçilen objeye uçar, vurgular ve popup açar.
 function focusFeature(f) {
-  if (!f || !f.geometry) return;
+  if (!f || !f.geometry || !mapReady) return;
   const b = bbox({ features: [f] });
   const c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
-  if (f.geometry.type.includes("Point")) map.flyTo({ center: c, zoom: Math.max(map.getZoom(), 15), duration: 700 });
-  else map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: 60, bottom: 60, left: 300, right: 60 }, maxZoom: 15, duration: 700 });
+  if (f.geometry.type.includes("Point")) {
+    map.flyTo({ center: c, zoom: Math.max(map.getZoom(), 15.5), padding: mapPadding(), duration: 800 });
+  } else {
+    const cam = map.cameraForBounds([[b[0], b[1]], [b[2], b[3]]], { padding: mapPadding(), maxZoom: 15 });
+    map.flyTo({ ...cam, duration: 800 });
+  }
+  setHover(f.id);
   tipPopup.setLngLat(c).setDOMContent(tipFor(f.properties)).addTo(map);
 }
 
 /* ---------------- sol üst kart ---------------- */
 let listOpen = false;
+const LIST_FIRST = 5, LIST_MAX = 200;
 
-function renderCard(st, polys) {
+function renderCard(st) {
   const card = $("card");
   if (!st.fc.features.length) { card.classList.remove("show"); return; }
   card.classList.add("show");
+  card.classList.toggle("collapsed", isMobile());
+  $("card-head").setAttribute("aria-expanded", String(!isMobile()));
   listOpen = false;
 
-  const n = st.fc.features.length;
-  document.querySelector("#top-block .swatch-hl").style.display = st.topN ? "" : "none";
-  if (st.topN) {
-    $("top-title").textContent = st.metric ? (st.dir === "asc" ? `En düşük ${TOP_N}` : `En yüksek ${TOP_N}`) : `İlk ${TOP_N} sonuç`;
-  } else {
-    $("top-title").textContent = st.metric ? "Sıralama" : "Sonuçlar";
-  }
-  $("top-sub").textContent = st.metric ? "değer kolonuna göre"
-    : st.topN ? "sorgunun sıralamasına göre" : `ilk ${Math.min(TOP_N, n)} kayıt · sırasız`;
-  renderRanks(st);
-
-  $("leg-title").textContent = shortTitle(st.data.soru);
-  const rc = st.data.sonuc ? st.data.sonuc.row_count : n;
-  const rows = $("leg-rows");
-  rows.textContent = "";
-  if (st.metric) {
-    $("leg-sub").textContent = `değer, ${fmt0(Math.min(...st.vals))} – ${fmt0(Math.max(...st.vals))}`;
-    st.classes.forEach((c) => {
-      const r = el("div", "legend-row");
-      const sw = el("i"); sw.style.background = c.color; r.appendChild(sw);
-      r.appendChild(el("span", null, `${fmt0(c.from)} – ${fmt0(c.to)}`));
-      rows.appendChild(r);
-    });
-    renderHist(st);
-  } else {
-    $("leg-sub").textContent = `${fmt(rc)} ${polys ? "alan" : "nokta"}${st.data.sonuc && st.data.sonuc.truncated ? " (kırpıldı)" : ""}`;
-    const r = el("div", "legend-row");
-    const sw = el("i", polys ? "" : "dotsw"); sw.style.background = polys ? "#9cc0e2" : NAVY;
-    if (polys) sw.style.border = `1.5px solid ${NAVY}`;
-    r.appendChild(sw);
-    r.appendChild(el("span", null, "Sonuç"));
-    rows.appendChild(r);
-    if (st.topN) {
-      const r2 = el("div", "legend-row");
-      const sw2 = el("i", polys ? "" : "dotsw"); sw2.style.background = polys ? "transparent" : NAVY;
-      sw2.style.border = `2.4px solid ${HL}`;
-      r2.appendChild(sw2);
-      r2.appendChild(el("span", null, `İlk ${TOP_N}`));
-      rows.appendChild(r2);
-    }
-    $("hist").textContent = "";
-  }
+  const res = st.data.sonuc;
+  const total = res ? res.row_count : st.fc.features.length;
+  $("card-title").textContent = shortTitle(st.data);
+  $("card-count").textContent = `${fmt(total)}${res && res.truncated ? "+" : ""} sonuç`;
+  renderList(st);
+  renderLegend(st);
 }
 
-function renderRanks(st) {
-  const list = $("top-list");
+function renderList(st) {
+  const list = $("res-list");
   list.textContent = "";
-  const shown = st.ranked.slice(0, listOpen ? LIST_MAX : TOP_N);
-  shown.forEach((f) => {
-    const row = el("div", "rank");
-    row.appendChild(el("span", null, rankLabel(f.properties)));
-    row.appendChild(el("span", null, st.metric && Number.isFinite(Number(f.properties.deger)) ? fmt(Number(f.properties.deger)) : ""));
+  list.classList.toggle("open", listOpen);
+  st.ranked.slice(0, listOpen ? LIST_MAX : LIST_FIRST).forEach((f) => {
+    const p = f.properties;
+    const row = el("div", "item");
+    row.dataset.id = f.id;
+    if (st.multiCat) {
+      const d = el("i", "dot" + (st.polys ? " sq" : ""));
+      d.style.background = st.catColor.get(p.kategori) || OTHER;
+      row.appendChild(d);
+    }
+    const name = displayName(p);
+    const txt = el("div", "txt");
+    const nm = el("div", "nm" + (name.named ? "" : " unnamed"), name.text);
+    nm.title = name.text;
+    txt.appendChild(nm);
+    const sub = placeLine(p, name.text) || (filled(p.kategori) && name.named ? katAd(p.kategori) : "");
+    if (sub) txt.appendChild(el("div", "sub", sub));
+    row.appendChild(txt);
+    if (st.metric && Number.isFinite(Number(p.deger))) row.appendChild(el("span", "val", fmt(Number(p.deger))));
+    row.onmouseenter = () => setHover(f.id);
+    row.onmouseleave = () => { if (hoverId === f.id) setHover(null); };
     row.onclick = () => focusFeature(f);
     list.appendChild(row);
   });
-  const extra = Math.min(st.ranked.length, LIST_MAX) - TOP_N;
-  const more = $("top-more");
-  more.style.display = extra > 0 ? "block" : "none";
-  more.textContent = listOpen ? "Daha az göster ⌃" : `${extra} tane daha göster ⌄`;
+
+  const n = st.ranked.length;
+  const foot = $("list-foot");
+  foot.style.display = n > LIST_FIRST ? "flex" : "none";
+  $("list-more").textContent = listOpen ? "Daha az göster" : `Tümünü göster (${fmt(n)})`;
+  $("list-note").textContent = listOpen && n > LIST_MAX ? `ilk ${LIST_MAX} gösteriliyor` : "";
 }
-$("top-more").onclick = () => { listOpen = !listOpen; if (current) renderRanks(current); };
+$("list-more").onclick = () => {
+  listOpen = !listOpen;
+  if (current) renderList(current);
+  if (!listOpen) $("res-list").scrollTop = 0;
+};
+$("card-head").onclick = () => {
+  const collapsed = $("card").classList.toggle("collapsed");
+  $("card-head").setAttribute("aria-expanded", String(!collapsed));
+};
 
-function rankLabel(p) {
-  const name = labelOf(p);
-  const ctx = p.ilce && p.ilce !== name ? p.ilce : (p.mahalle && p.mahalle !== name ? p.mahalle : "");
-  return ctx ? `${name}, ${ctx}` : name;
-}
-
-function shortTitle(q) { return q.length > 60 ? q.slice(0, 58) + "…" : q; }
-
-function renderHist(st) {
-  const box = $("hist");
+// Lejant yalnızca renk bir şey anlatıyorsa: değer skalası ya da birden fazla kategori.
+function renderLegend(st) {
+  const box = $("legend");
   box.textContent = "";
-  const lo = Math.min(...st.vals), hi = Math.max(...st.vals);
-  if (st.vals.length < 3 || lo === hi) return;
-  const bins = Math.min(30, Math.max(8, Math.round(Math.sqrt(st.vals.length) * 2)));
-  const counts = new Array(bins).fill(0);
-  st.vals.forEach((v) => { counts[Math.min(bins - 1, Math.floor((v - lo) / (hi - lo) * bins))]++; });
-  const maxC = Math.max(...counts);
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", `0 0 ${bins * 10} 56`);
-  svg.setAttribute("preserveAspectRatio", "none");
-  counts.forEach((c, i) => {
-    const h = c ? Math.max(2, (c / maxC) * 54) : 0;
-    const r = document.createElementNS(ns, "rect");
-    r.setAttribute("x", i * 10 + 1); r.setAttribute("width", 8);
-    r.setAttribute("y", 56 - h); r.setAttribute("height", h);
-    r.setAttribute("fill", "#6b7280");
-    svg.appendChild(r);
-  });
-  const base = document.createElementNS(ns, "line");
-  base.setAttribute("x1", 0); base.setAttribute("x2", bins * 10); base.setAttribute("y1", 55.5); base.setAttribute("y2", 55.5);
-  base.setAttribute("stroke", "#9ca3af"); base.setAttribute("stroke-width", "1");
-  svg.appendChild(base);
-  box.appendChild(el("div", "card-sub", "Dağılım"));
-  box.appendChild(svg);
-  const ends = el("div", "hist-ends");
-  ends.appendChild(el("span", null, fmt0(lo)));
-  ends.appendChild(el("span", null, fmt0(hi)));
-  box.appendChild(ends);
+  if (st.metric) {
+    box.appendChild(el("div", "lg-label", "Değer"));
+    const bar = el("div", "lg-bar");
+    st.classes.forEach((c) => { const i = el("i"); i.style.background = c.color; bar.appendChild(i); });
+    box.appendChild(bar);
+    const ends = el("div", "lg-ends");
+    ends.appendChild(el("span", null, fmt0(Math.min(...st.vals))));
+    ends.appendChild(el("span", null, fmt0(Math.max(...st.vals))));
+    box.appendChild(ends);
+  } else if (st.multiCat) {
+    st.cats.forEach(([k, count]) => {
+      const r = el("div", "lg-row");
+      const sw = el("i", st.polys ? "sq" : "");
+      sw.style.background = st.catColor.get(k);
+      r.appendChild(sw);
+      r.appendChild(el("span", null, katAd(k)));
+      r.appendChild(el("span", null, fmt(count)));
+      box.appendChild(r);
+    });
+  }
+}
+
+// Kart başlığı: sorunun kısa hali. "olur", "aynısını Şişli için yap" gibi takip mesajlarında açıklamadan türetilir.
+const FOLLOW_UP = /^(olur|evet|tamam|peki|göster|aynısını|aynisini|bunlar|şunlar|onlar)/i;
+function shortTitle(data) {
+  let t = data.soru || "";
+  if ((data._takip && t.length <= 30) || FOLLOW_UP.test(t.trim())) {
+    const first = (data.aciklama || "").split(/(?<=[.!?])\s|\s\(/)[0] || t;
+    t = first.replace(/\s+(listelenmektedir|listelenmiştir|listelendi|gösterilmektedir|gösterilmiştir|gösterildi)\.?$/i, "");
+  }
+  t = t.trim()
+    .replace(/^(bana|lütfen)\s+/i, "")
+    .replace(/\s+(göster|listele|getir|bul|nelerdir|nedir|neler|nerede)\s*[?.!]*$/i, "")
+    .replace(/[?.!]+$/, "");
+  t = t.charAt(0).toLocaleUpperCase("tr") + t.slice(1);
+  return t.length > 70 ? t.slice(0, 68) + "…" : t;
 }
 
 /* ---------------- sohbet akışı ---------------- */
@@ -737,6 +787,7 @@ async function ask(q) {
     try { data = await r.json(); } catch (_) { /* boş gövde */ }
     if (!r.ok) { renderError(t, r.status, data); return; }
     history.replaceState(null, "", "?q=" + encodeURIComponent(q));
+    data._takip = gecmis.length > 0;  // kart başlığı takip mesajını açıklamadan türetsin
     renderSuccess(t, data);
   } catch (e) {
     renderError(t, null, null);
