@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>GeoAsk İstanbul — Haritaya Türkçe soru sor</title>
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<style>
+  :root {
+    --bg: #0f1115; --panel: rgba(20, 23, 30, 0.94); --line: #2a2f3a; --text: #e8eaef;
+    --muted: #8b93a3; --accent: #4cc9f0; --accent-2: #f72585; --ok: #57cc99; --err: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #map { position: absolute; inset: 0; }
+  #panel { position: absolute; top: 16px; left: 16px; width: 400px; max-height: calc(100% - 32px);
+    overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    padding: 18px; backdrop-filter: blur(6px); z-index: 2; }
+  h1 { font-size: 20px; margin: 0; font-weight: 600; letter-spacing: -0.2px; }
+  h1 span { color: var(--accent); }
+  .sub { color: var(--muted); font-size: 13px; margin: 4px 0 14px; }
+  form { display: flex; gap: 8px; }
+  input[type=text] { flex: 1; background: #161a22; border: 1px solid var(--line); color: var(--text);
+    border-radius: 10px; padding: 11px 12px; font-size: 14px; outline: none; }
+  input[type=text]:focus { border-color: var(--accent); }
+  button { background: var(--accent); color: #0b0d12; border: 0; border-radius: 10px; padding: 0 16px;
+    font-weight: 600; font-size: 14px; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: wait; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 4px; }
+  .chip { background: #1b2029; border: 1px solid var(--line); color: var(--muted); font-size: 12px;
+    padding: 5px 9px; border-radius: 999px; cursor: pointer; }
+  .chip:hover { color: var(--text); border-color: var(--accent); }
+  #status { font-size: 13px; color: var(--muted); margin-top: 12px; min-height: 18px; }
+  #status.err { color: var(--err); }
+  .card { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; display: none; }
+  .expl { font-size: 14px; line-height: 1.5; }
+  .meta { display: flex; gap: 12px; color: var(--muted); font-size: 12px; margin-top: 8px; flex-wrap: wrap; }
+  .meta b { color: var(--text); font-weight: 600; }
+  details { margin-top: 12px; }
+  summary { cursor: pointer; font-size: 13px; color: var(--accent); }
+  pre { background: #0b0d12; border: 1px solid var(--line); border-radius: 8px; padding: 10px;
+    font-size: 12px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; margin: 8px 0 0;
+    font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; color: #cfd6e4; }
+  .copy { background: transparent; color: var(--muted); border: 1px solid var(--line); font-size: 11px;
+    padding: 4px 8px; margin-top: 6px; font-weight: 500; }
+  #legend { margin-top: 10px; display: none; font-size: 12px; color: var(--muted); }
+  #legend .bar { height: 8px; border-radius: 4px; margin: 4px 0;
+    background: linear-gradient(90deg, #fde0c5, #f59e5b, #e2492f, #8e1b2e); }
+  #legend .ends { display: flex; justify-content: space-between; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+  th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  .foot { color: var(--muted); font-size: 11px; margin-top: 14px; line-height: 1.5; }
+  .foot a { color: var(--muted); }
+  .maplibregl-popup-content { background: #161a22; color: var(--text); border-radius: 10px;
+    font-size: 12px; padding: 10px 12px; max-width: 280px; }
+  .maplibregl-popup-tip { border-top-color: #161a22 !important; border-bottom-color: #161a22 !important; }
+  .pp div { margin: 2px 0; } .pp span { color: var(--muted); }
+  @media (max-width: 640px) { #panel { width: auto; right: 12px; left: 12px; top: 12px; max-height: 55%; } }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="panel">
+  <h1>GeoAsk <span>İstanbul</span></h1>
+  <div class="sub">İstanbul'a Türkçe soru sor, harita cevaplasın.</div>
+  <form id="form">
+    <input id="q" type="text" maxlength="300" autocomplete="off"
+           placeholder="Beşiktaş'ta metroya 500 m yakın okullar" />
+    <button id="go" type="submit">Sor</button>
+  </form>
+  <div class="chips" id="chips"></div>
+  <div id="status"></div>
+
+  <div class="card" id="card">
+    <div class="expl" id="expl"></div>
+    <div class="meta" id="meta"></div>
+    <div id="legend"><div id="legend-title"></div><div class="bar"></div>
+      <div class="ends"><span id="lmin"></span><span id="lmax"></span></div></div>
+    <details id="sqlbox" open>
+      <summary>Üretilen SQL</summary>
+      <pre id="sql"></pre>
+      <button class="copy" id="copy" type="button">Kopyala</button>
+    </details>
+    <details id="tblbox">
+      <summary>Tablo (ilk 50 satır)</summary>
+      <div id="tbl"></div>
+    </details>
+  </div>
+
+  <div class="foot">Veri: © OpenStreetMap katkıcıları. Mesafeler kuş uçuşudur.
+    LLM → DuckDB Spatial SQL → MapLibre.</div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const EMPTY = { type: "FeatureCollection", features: [] };
+const RAMP = ["#fde0c5", "#f59e5b", "#e2492f", "#8e1b2e"];
+
+const map = new maplibregl.Map({
+  container: "map",
+  style: "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json",
+  center: [29.0, 41.04], zoom: 9.6, attributionControl: { compact: true },
+});
+map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+
+const isPoly = ["match", ["geometry-type"], ["Polygon", "MultiPolygon"], true, false];
+const isLine = ["match", ["geometry-type"], ["LineString", "MultiLineString"], true, false];
+const isPoint = ["match", ["geometry-type"], ["Point", "MultiPoint"], true, false];
+
+map.on("load", () => {
+  map.addSource("res", { type: "geojson", data: EMPTY });
+  map.addLayer({ id: "res-fill", type: "fill", source: "res", filter: isPoly,
+    paint: { "fill-color": "#4cc9f0", "fill-opacity": 0.28 } });
+  map.addLayer({ id: "res-outline", type: "line", source: "res", filter: ["any", isPoly, isLine],
+    paint: { "line-color": "#4cc9f0", "line-width": 1.2, "line-opacity": 0.9 } });
+  map.addLayer({ id: "res-point", type: "circle", source: "res", filter: isPoint,
+    paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 9, 3, 14, 7],
+             "circle-color": "#4cc9f0", "circle-stroke-color": "#0b0d12", "circle-stroke-width": 1 } });
+
+  for (const id of ["res-fill", "res-point"]) {
+    map.on("click", id, (e) => popup(e));
+    map.on("mouseenter", id, () => (map.getCanvas().style.cursor = "pointer"));
+    map.on("mouseleave", id, () => (map.getCanvas().style.cursor = ""));
+  }
+  const initial = new URLSearchParams(location.search).get("q");
+  if (initial) { $("q").value = initial; ask(initial); }
+});
+
+function popup(e) {
+  const props = e.features[0].properties;
+  const box = document.createElement("div");
+  box.className = "pp";
+  for (const [k, v] of Object.entries(props)) {
+    if (v === null || v === "" || v === "null") continue;
+    const row = document.createElement("div");
+    const key = document.createElement("span");
+    key.textContent = k + ": ";
+    row.appendChild(key);
+    row.appendChild(document.createTextNode(String(v)));
+    box.appendChild(row);
+  }
+  new maplibregl.Popup({ closeButton: false }).setLngLat(e.lngLat).setDOMContent(box).addTo(map);
+}
+
+function bbox(fc) {
+  let b = [Infinity, Infinity, -Infinity, -Infinity];
+  const walk = (c) => {
+    if (typeof c[0] === "number") {
+      b = [Math.min(b[0], c[0]), Math.min(b[1], c[1]), Math.max(b[2], c[0]), Math.max(b[3], c[1])];
+    } else c.forEach(walk);
+  };
+  fc.features.forEach((f) => f.geometry && walk(f.geometry.coordinates));
+  return b[0] === Infinity ? null : b;
+}
+
+function styleFor(fc) {
+  const vals = fc.features.map((f) => Number(f.properties.deger)).filter(Number.isFinite);
+  const hasMetric = vals.length > 0;
+  let color = "#4cc9f0";
+  if (hasMetric) {
+    const min = Math.min(...vals), max = Math.max(...vals);
+    const span = max - min || 1;
+    color = ["interpolate", ["linear"], ["to-number", ["get", "deger"], min],
+      min, RAMP[0], min + span / 3, RAMP[1], min + (2 * span) / 3, RAMP[2], min + span, RAMP[3]];
+    $("legend").style.display = "block";
+    $("legend-title").textContent = "deger";
+    $("lmin").textContent = fmt(min);
+    $("lmax").textContent = fmt(max);
+  } else {
+    $("legend").style.display = "none";
+  }
+  map.setPaintProperty("res-fill", "fill-color", color);
+  map.setPaintProperty("res-fill", "fill-opacity", hasMetric ? 0.72 : 0.28);
+  map.setPaintProperty("res-outline", "line-color", hasMetric ? "#0b0d12" : "#4cc9f0");
+  map.setPaintProperty("res-outline", "line-width", hasMetric ? 0.5 : 1.2);
+  map.setPaintProperty("res-point", "circle-color", color);
+}
+
+const fmt = (n) => new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 2 }).format(n);
+
+function renderTable(res) {
+  const wrap = $("tbl");
+  wrap.textContent = "";
+  if (!res || !res.rows.length) return;
+  const t = document.createElement("table");
+  const head = t.insertRow();
+  res.columns.forEach((c) => { const th = document.createElement("th"); th.textContent = c; head.appendChild(th); });
+  res.rows.slice(0, 50).forEach((r) => {
+    const tr = t.insertRow();
+    res.columns.forEach((c) => { tr.insertCell().textContent = r[c] ?? ""; });
+  });
+  wrap.appendChild(t);
+}
+
+function setStatus(msg, err = false) {
+  $("status").textContent = msg;
+  $("status").className = err ? "err" : "";
+}
+
+async function ask(q) {
+  $("go").disabled = true;
+  setStatus("Düşünüyorum… SQL üretiliyor ve çalıştırılıyor.");
+  try {
+    const r = await fetch("api/ask", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ soru: q }),
+    });
+    const data = await r.json();
+    if (!r.ok) {
+      const d = data.detail || {};
+      setStatus(typeof d === "string" ? d : (d.mesaj || "Bir hata oluştu."), true);
+      if (d.son_sql) { $("card").style.display = "block"; $("expl").textContent = "Son denenen sorgu:"; $("sql").textContent = d.son_sql; }
+      return;
+    }
+    history.replaceState(null, "", "?q=" + encodeURIComponent(q));
+    $("card").style.display = "block";
+    $("expl").textContent = data.aciklama || "";
+    $("sql").textContent = data.sql || "— (bu soru mevcut veriyle cevaplanamıyor)";
+
+    const res = data.sonuc;
+    const fc = res ? res.geojson : EMPTY;
+    map.getSource("res").setData(fc);
+    styleFor(fc);
+    renderTable(res);
+
+    const meta = $("meta");
+    meta.textContent = "";
+    const items = res
+      ? [["sonuç", fmt(res.row_count) + (res.truncated ? "+" : "")], ["süre", fmt(data.sure_ms / 1000) + " sn"], ["deneme", data.deneme]]
+      : [["süre", fmt(data.sure_ms / 1000) + " sn"]];
+    items.forEach(([k, v]) => { const s = document.createElement("span"); s.append(k + " "); const b = document.createElement("b"); b.textContent = v; s.appendChild(b); meta.appendChild(s); });
+
+    const b = bbox(fc);
+    if (b) map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: 60, bottom: 60, left: 440, right: 60 }, maxZoom: 15, duration: 900 });
+    setStatus(res && res.row_count === 0 ? "Sorgu çalıştı ama sonuç boş." : "");
+  } catch (e) {
+    setStatus("Sunucuya ulaşılamadı.", true);
+  } finally {
+    $("go").disabled = false;
+  }
+}
+
+$("form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const q = $("q").value.trim();
+  if (q.length >= 3) ask(q); else setStatus("En az 3 karakterlik bir soru yaz.", true);
+});
+$("copy").addEventListener("click", () => {
+  navigator.clipboard.writeText($("sql").textContent);
+  $("copy").textContent = "Kopyalandı";
+  setTimeout(() => ($("copy").textContent = "Kopyala"), 1200);
+});
+
+fetch("api/ornekler").then((r) => r.json()).then((list) => {
+  list.forEach((q) => {
+    const c = document.createElement("span");
+    c.className = "chip";
+    c.textContent = q;
+    c.onclick = () => { $("q").value = q; ask(q); };
+    $("chips").appendChild(c);
+  });
+}).catch(() => {});
+</script>
+</body>
+</html>
