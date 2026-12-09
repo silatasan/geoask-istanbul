@@ -122,6 +122,8 @@ def test_log_does_not_store_coordinates():
     rec = json.loads(Path(main.settings.log_path).read_text(encoding="utf-8").splitlines()[-1])
     assert rec["konum"] is True
     assert "ST_Point(<lon>, <lat>)" in rec["sql"] and "29.02" not in rec["sql"] and "40.99" not in rec["sql"]
+    # her LLM denemesi: model, süre, sonuç
+    assert [(x["model"], x["sonuc"]) for x in rec["llm"]] == [("m", "ok")] and isinstance(rec["llm"][0]["ms"], int)
 
 
 def test_invented_location_without_konum_is_sent_back_to_llm():

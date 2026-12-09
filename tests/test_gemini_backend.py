@@ -123,3 +123,49 @@ def test_provider_errors(status, needle):
     be = make_backend([(status, {"error": "x"})], [])
     with pytest.raises(LLMProviderError, match=needle):
         SqlGenerator(be).ask("q", lambda s: (s, {}))
+
+
+# ---- LLM deneme kaydı (query_log'a model, süre ve sonuç olarak yazılır) ----
+def _backend(handler, model="a,b,c"):
+    return OpenAICompatBackend("sys", model, "KEY", "https://x.test/v1beta/openai", "low",
+                               transport=httpx.MockTransport(handler), retries_per_model=0)
+
+
+def test_llm_calls_record_model_duration_and_outcome():
+    # a: zaman aşımı → b: model adı yok (404) → c: meşgul (503); hepsi başarısız → hata
+    def handler(request):
+        model = json.loads(request.content)["model"]
+        if model == "a":
+            raise httpx.ReadTimeout("yavaş", request=request)
+        return httpx.Response({"b": 404, "c": 503}[model], json={"error": "x"})
+
+    calls = []
+    with pytest.raises(LLMProviderError):
+        SqlGenerator(_backend(handler)).ask("q", lambda s: (s, {}), llm_calls=calls)
+    assert [(c["model"], c["sonuc"]) for c in calls] == [("a", "timeout"), ("b", "404"), ("c", "503")]
+    assert all(isinstance(c["ms"], int) and c["ms"] >= 0 for c in calls)
+
+
+def test_llm_calls_record_fallback_and_self_correction():
+    answers = [(429, {"error": "kota"}), (200, tool_msg("SELECT bozuk", "x", "c1")),
+               (200, tool_msg("SELECT 1", "x", "c2"))]
+
+    def handler(request):
+        status, body = answers.pop(0)
+        return httpx.Response(status, json=body)
+
+    def execute(sql):
+        if "bozuk" in sql:
+            raise QueryError("Binder Error")
+        return sql, {"row_count": 1}
+
+    calls = []
+    out = SqlGenerator(_backend(handler, "a,b")).ask("q", execute, llm_calls=calls)
+    assert out.attempts == 2
+    # her LLM çağrısı listenin başından başlar: düzeltme denemesi yine önce a'ya gider
+    assert [(c["model"], c["sonuc"]) for c in calls] == [("a", "429"), ("b", "ok"), ("a", "ok")]
+
+
+def test_llm_calls_are_optional():
+    be = _backend(lambda r: httpx.Response(200, json=tool_msg("SELECT 1", "x", "c1")), "a")
+    assert SqlGenerator(be).ask("q", lambda s: (s, {"row_count": 1})).sql == "SELECT 1"

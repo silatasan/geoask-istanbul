@@ -8,6 +8,7 @@ Sağlayıcılar:
   - OpenAICompatBackend: Gemini (ücretsiz katman), Ollama, Groq vb. OpenAI uyumlu uç noktalar
   - AnthropicBackend   : Claude
 """
+import contextvars
 import json
 import re
 import time
@@ -17,6 +18,17 @@ from typing import Callable
 import httpx
 
 from .errors import RecoverableError
+
+# Her LLM HTTP denemesinin kaydı ({model, ms, sonuc}); SqlGenerator.ask isteğe özel bir liste bağlar.
+# ContextVar: eşzamanlı istekler (FastAPI iş parçacıkları) birbirinin kaydına karışmaz.
+_TRACE: contextvars.ContextVar[list | None] = contextvars.ContextVar("llm_trace", default=None)
+
+
+def _record(model: str, t0: float, sonuc: str):
+    """sonuc: "ok", "timeout", "baglanti" ya da HTTP durum kodu ("429", "503", "404"...)."""
+    trace = _TRACE.get()
+    if trace is not None:
+        trace.append({"model": model, "ms": round((time.perf_counter() - t0) * 1000), "sonuc": sonuc})
 
 SYSTEM_TEMPLATE = """You are a senior GIS analyst. You translate questions about Istanbul (usually in Turkish) \
 into ONE DuckDB SQL query that uses the DuckDB spatial extension. You answer by calling the submit_query tool.
@@ -366,6 +378,7 @@ class AnthropicBackend:
         return [{"role": "user", "content": build_user_message(question, history, konum)}]
 
     def call(self, state: list):
+        t0 = time.perf_counter()
         try:
             resp = self.client.messages.create(
                 model=self.model, max_tokens=1500, temperature=0, system=self.system,
@@ -373,8 +386,12 @@ class AnthropicBackend:
             )
         except Exception as e:
             if type(e).__module__.startswith("anthropic"):
+                status = getattr(e, "status_code", None)
+                _record(self.model, t0, str(status) if status else
+                        "timeout" if "Timeout" in type(e).__name__ else "baglanti")
                 raise LLMProviderError(f"Anthropic API hatası: {e}") from e
             raise
+        _record(self.model, t0, "ok")
         block = next(b for b in resp.content if b.type == "tool_use")
         return dict(block.input), (resp, block)
 
@@ -393,7 +410,7 @@ class OpenAICompatBackend:
 
     def __init__(self, system: str, model, api_key: str, base_url: str,
                  reasoning_effort: str | None = None, transport=None,
-                 retries_per_model: int = 2, backoff_s: float = 2.0):
+                 retries_per_model: int = 2, backoff_s: float = 2.0, timeout_s: float = 45.0):
         # model: "a" veya "a,b,c" / ["a", "b"] → meşgulse sıradaki modele geçilir
         models = model.split(",") if isinstance(model, str) else list(model)
         self.models = [m.strip() for m in models if m.strip()]
@@ -403,7 +420,7 @@ class OpenAICompatBackend:
         self.http = httpx.Client(
             base_url=base_url if base_url.endswith("/") else base_url + "/",
             headers={"Authorization": f"Bearer {api_key}"},
-            timeout=httpx.Timeout(45.0, connect=10.0),
+            timeout=httpx.Timeout(timeout_s, connect=min(10.0, timeout_s)),  # model başına bekleme
             transport=transport,
         )
         self.tool = {"type": "function", "function": {
@@ -420,11 +437,15 @@ class OpenAICompatBackend:
                    "tool_choice": "required", "temperature": 0}
         if self.reasoning_effort:
             payload["reasoning_effort"] = self.reasoning_effort
+        t0 = time.perf_counter()
         try:
-            return self.http.post("chat/completions", json=payload)
+            r = self.http.post("chat/completions", json=payload)
         except httpx.HTTPError as e:
+            _record(model, t0, "timeout" if isinstance(e, httpx.TimeoutException) else "baglanti")
             print(f"  ! {model}: {type(e).__name__}, sıradaki modele geçiliyor")
             return None
+        _record(model, t0, "ok" if r.status_code < 400 else str(r.status_code))
+        return r
 
     def call(self, state: list):
         r = None
@@ -492,12 +513,21 @@ class SqlGenerator:
         self.max_attempts = max_attempts
 
     def ask(self, question: str, execute: Callable[[str], tuple[str, dict]],
-            history: list[dict] | None = None, konum: dict | None = None) -> AskResult:
+            history: list[dict] | None = None, konum: dict | None = None,
+            llm_calls: list | None = None) -> AskResult:
         """execute(sql) -> (validated_sql, result). RecoverableError fırlatırsa düzeltme denenir.
 
         history: önceki turlar ({soru, aciklama, sql, satir_sayisi, oneri}); konum: {lon, lat}.
         İkisi de yalnızca bağlamdır; üretilen SQL yine execute() içindeki guard'dan geçer.
+        llm_calls: verilirse her LLM HTTP denemesi ({model, ms, sonuc}) buna eklenir (hata olsa da).
         """
+        token = _TRACE.set(llm_calls if llm_calls is not None else [])
+        try:
+            return self._ask(question, execute, history, konum)
+        finally:
+            _TRACE.reset(token)
+
+    def _ask(self, question, execute, history, konum) -> AskResult:
         state = self.backend.start(question, history, konum)
         errors: list[str] = []
         sql = None

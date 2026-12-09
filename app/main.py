@@ -189,14 +189,17 @@ def ask(body: AskIn, request: Request):
         return safe, db.run(safe)
 
     t0 = time.perf_counter()
+    llm_calls: list[dict] = []  # her LLM denemesi: model, süre (ms), sonuç (ok / timeout / 429 / 503 / 404 ...)
     try:
-        out = gen.ask(body.soru, execute, history, konum)
+        out = gen.ask(body.soru, execute, history, konum, llm_calls=llm_calls)
     except LLMProviderError as e:
+        _log({"soru": body.soru, "ok": False, "llm_hatasi": True, "ms": round((time.perf_counter() - t0) * 1000),
+              "konum": konum is not None, "llm": llm_calls})
         raise HTTPException(503, str(e)) from e
     except AskFailed as e:
         ms = round((time.perf_counter() - t0) * 1000)
         _log({"soru": body.soru, "ok": False, "sql": _konumu_gizle(e.last_sql, konum), "errors": e.errors, "ms": ms,
-              "konum": konum is not None})
+              "konum": konum is not None, "llm": llm_calls})
         raise HTTPException(
             422, {"mesaj": str(e), "son_sql": e.last_sql, "hatalar": e.errors[-3:]}
         ) from e
@@ -204,7 +207,8 @@ def ask(body: AskIn, request: Request):
     ms = round((time.perf_counter() - t0) * 1000)
     # Kullanıcının koordinatları loga yazılmaz: SQL'de maskelenir, yalnızca konumun açık olduğu kaydedilir.
     _log({"soru": body.soru, "ok": True, "sql": _konumu_gizle(out.sql, konum), "attempts": out.attempts, "ms": ms,
-          "rows": out.result["row_count"] if out.result else 0, "gecmis": len(history), "konum": konum is not None})
+          "rows": out.result["row_count"] if out.result else 0, "gecmis": len(history), "konum": konum is not None,
+          "llm": llm_calls})
 
     return {
         "soru": body.soru,
