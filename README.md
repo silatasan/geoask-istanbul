@@ -83,9 +83,11 @@ neighbourhoods: population, area, density, and
 | Parks per 10,000 residents | larger | 0.10 |
 | Health facilities (hospital + health centre) per 10,000 residents | larger | 0.10 |
 
-Each metric is turned into a percentile against all of İstanbul (0–100, higher is always better; tied values
-share the middle percentile of their group), and `erisim_skoru` (0–100) is the weighted mean of those
-percentiles. The table also has the İstanbul rank (out of 961) and the rank within the district. The weights
+Each metric is turned into a percentile against all of İstanbul (0–100, higher is always better), and
+`erisim_skoru` (0–100) is the weighted mean of those percentiles. Tied distances share the middle percentile of
+their group; tied ratios get the lowest one, and a neighbourhood with none of the thing counts as 0, so a zero is
+always in the bottom band. Labels follow the percentile: ≥ 67 *iyi*, 33–67 *orta*, < 33 *zayıf*. On the card
+each bar marks the İstanbul median, or the İstanbul mean (dashed, with a note) where the median is 0. The table also has the İstanbul rank (out of 961) and the rank within the district. The weights
 live in one place, [`app/scorecard.py`](app/scorecard.py).
 
 **Small-population correction.** The per-10,000 ratios are empirical-Bayes smoothed:

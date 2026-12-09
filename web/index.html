@@ -443,6 +443,9 @@
     background: var(--gray-700); }
   .kr-key { display: flex; align-items: center; gap: 6px; margin-top: var(--sp-1); font-size: var(--fs-meta); color: var(--text-3); }
   .kr-key b { width: 2px; height: 10px; border-radius: 1px; background: var(--gray-700); flex: none; }
+  .kr-key { align-items: flex-start; } .kr-key b { margin-top: 2px; }
+  /* ortalama çizgisi: kesikli, medyandan ayırt edilsin */
+  .kr-bar b.avg, .kr-key b.avg { background: repeating-linear-gradient(to bottom, var(--gray-700) 0 2px, transparent 2px 4px); }
   .kr-foot { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--border-soft); }
   .kr-ilce { font-size: var(--fs-sm); color: var(--text-2); margin-bottom: var(--sp-3); }
   .kr-ilce strong { color: var(--text); font-weight: var(--fw-semi); }
@@ -1547,7 +1550,10 @@ function renderKarne(k) {
   const rows = el("div", "kr-rows");
   for (const m of k.metrikler) {
     const row = el("div", "kr-row");
-    row.title = `İstanbul medyanı: ${fmtMedian(m.istanbul_medyan, m)} · ${k.ilce} medyanı: ${fmtMedian(m.ilce_medyan, m)}`
+    const istRef = m.istanbul_referans !== undefined ? m.istanbul_referans : m.istanbul_medyan;
+    const ilcRef = m.ilce_referans !== undefined ? m.ilce_referans : m.ilce_medyan;
+    row.title = `İstanbul ${m.istanbul_referans_tur === "ortalama" ? "ortalaması" : "medyanı"}: ${fmtMedian(istRef, m)}`
+      + ` · ${k.ilce} ${m.ilce_referans_tur === "ortalama" ? "ortalaması" : "medyanı"}: ${fmtMedian(ilcRef, m)}`
       + (m.yuzdelik != null ? ` · yüzdelik: ${fmt0(m.yuzdelik)}` : "")
       + (m.ham_deger != null ? ` · düzeltmesiz oran: ${fmt(m.ham_deger)}` : "")
       + ` · ağırlık: %${Math.round(m.agirlik * 100)}`;
@@ -1563,7 +1569,10 @@ function renderKarne(k) {
       fill.style.width = Math.max(2, m.yuzdelik) + "%";
       bar.appendChild(fill);
     }
-    bar.appendChild(el("b"));
+    // çizgi: İstanbul medyanı; medyanı 0 olan metriklerde İstanbul ortalaması (kesikli, altta not)
+    const tick = el("b", m.istanbul_referans_tur === "ortalama" ? "avg" : null);
+    if (m.referans_yuzdelik != null) tick.style.left = m.referans_yuzdelik + "%";
+    bar.appendChild(tick);
     row.appendChild(bar);
     row.appendChild(el("span", "cls " + (m.sinif || ""), SINIF_AD[m.sinif] || "—"));
     rows.appendChild(row);
@@ -1573,6 +1582,14 @@ function renderKarne(k) {
   key.appendChild(el("b"));
   key.appendChild(el("span", null, "İstanbul medyanı · çubuk sağa uzadıkça daha iyi"));
   body.appendChild(key);
+  const ort = k.metrikler.filter((m) => m.istanbul_referans_tur === "ortalama");
+  if (ort.length) {
+    const note = el("div", "kr-key");
+    note.appendChild(el("b", "avg"));
+    note.appendChild(el("span", null, `${ort.map((m) => m.ad).join(", ")}: mahallelerin çoğunda sayı 0, medyan 0 `
+      + "olduğu için çizgi İstanbul ortalamasını gösterir."));
+    body.appendChild(note);
+  }
 
   // Alt: ilçe sırası, soru sor, indir
   const foot = el("div", "kr-foot");

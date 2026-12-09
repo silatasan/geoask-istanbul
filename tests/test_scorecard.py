@@ -6,7 +6,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from app.scorecard import EB_K, METRIKLER, ORANLAR, karne, oran_sql, sinif, skor_sql
+from app.scorecard import EB_K, METRIKLER, ORANLAR, anahtar_sql, karne, oran_sql, sinif, skor_sql
 
 KODLAR = [m.kod for m in METRIKLER]
 SAYI_KOLONLARI = [m.sayi_kolonu for m in ORANLAR]
@@ -25,7 +25,8 @@ def make_db(rows):
                     ilce_id INTEGER, ilce_norm VARCHAR, nufus BIGINT, alan_km2 DOUBLE, yogunluk DOUBLE,
                     {metric_cols}, geom VARCHAR)""")
     for mid, ilce_id, nufus, vals in rows:
-        sayilar = [None if vals.get(m.kod) is None else round(vals[m.kod]) for m in ORANLAR]
+        sayilar = [vals[m.sayi_kolonu] if m.sayi_kolonu in vals else
+                   (None if vals.get(m.kod) is None else round(vals[m.kod])) for m in ORANLAR]
         con.execute(f"INSERT INTO karne_ham VALUES (?, ?, ?, ?, ?, ?, ?, 1.0, ?, {', '.join('?' * len(cols))}, NULL)",
                     [mid, f"M{mid}", f"m{mid}", f"İlçe{ilce_id}", ilce_id, f"ilce{ilce_id}", nufus, nufus,
                      *[vals.get(k) for k in KODLAR], *sayilar])
@@ -123,8 +124,36 @@ def test_rankings_are_consistent():
     assert skipped["erisim_skoru"] is None and skipped["istanbul_sira"] is None and skipped["ilce_sira"] is None
 
 
+def test_tied_ratios_get_the_lowest_percentile_and_zero_is_always_weak():
+    # (düzeltilmiş oran, park sayısı). 1 ve 3: parkı yok ama düzeltme oranı ilçe oranına çekmiş (0,8 ve 0,3);
+    # 0,8 sayısı 1 olan 2 ve 4'ün oranından büyük olsa da sıfırlar en altta ve eşit kalır.
+    vals = [(0.8, 0), (0.5, 1), (0.3, 0), (0.6, 1), (5, 5), (5, 5), (9, 9)]
+    rows = [(i, 1, 1000, dict(ORTA, park_10b=v, park_sayisi=s)) for i, (v, s) in enumerate(vals, start=1)]
+    con = make_db(rows)
+    ps = {i: row(con, i)["p_park_10b"] for i in range(1, 8)}
+    assert ps[1] == ps[3] == 0.0
+    assert 0 < ps[2] < ps[4] < ps[5]
+    assert ps[5] == ps[6] < ps[7] == 100.0  # eşitler grubun en düşük yüzdeliği
+    assert ps[5] == pytest.approx(100 * 4 / 6, abs=0.05)
+    k = karne(con, 1)
+    assert next(m for m in k["metrikler"] if m["kod"] == "park_10b")["sinif"] == "zayif"
+
+
+def test_mean_replaces_zero_median_as_reference():
+    # sağlık: 5 mahallenin 3'ünde 0 → medyan 0, çizgi ortalamayı gösterir
+    rows = [(i, 1, 1000, dict(ORTA, saglik_10b=v)) for i, v in enumerate([0, 0, 0, 2, 8], start=1)]
+    k = karne(make_db(rows), 4)
+    s = next(m for m in k["metrikler"] if m["kod"] == "saglik_10b")
+    assert s["istanbul_medyan"] == 0 and s["istanbul_referans_tur"] == "ortalama"
+    assert s["istanbul_referans"] == pytest.approx(2.0)          # (0+0+0+2+8) / 5
+    assert s["referans_yuzdelik"] == pytest.approx(75.0)         # 3 mahalle ortalamanın altında, n-1 = 4
+    e = next(m for m in k["metrikler"] if m["kod"] == "hastane_m")
+    assert e["istanbul_referans_tur"] == "medyan" and e["referans_yuzdelik"] == 50.0
+
+
 def test_sinif_boundaries():
-    assert sinif(90) == "iyi" and sinif(66.7) == "iyi" and sinif(50) == "orta" and sinif(10) == "zayif"
+    assert sinif(90) == "iyi" and sinif(67) == "iyi" and sinif(66.9) == "orta"
+    assert sinif(33) == "orta" and sinif(32.9) == "zayif" and sinif(0) == "zayif"
     assert sinif(None) is None
 
 
@@ -193,8 +222,12 @@ def test_real_scorecard_is_complete_and_directional():
     n, ok, mah = con.execute("SELECT count(*), count(erisim_skoru), (SELECT count(*) FROM mahalleler) "
                              "FROM mahalle_karnesi").fetchone()
     assert n == ok == mah
-    # her uzaklık metriğinde: daha kısa mesafe hiçbir zaman daha düşük yüzdelik almaz
+    # her metrikte: daha iyi değer (kısa mesafe / yüksek oran) hiçbir zaman daha düşük yüzdelik almaz
     for m in METRIKLER:
         order = "ASC" if m.yon == "dusuk" else "DESC"
-        ps = [r[0] for r in con.execute(f"SELECT p_{m.kod} FROM mahalle_karnesi ORDER BY {m.kod} {order}").fetchall()]
+        ps = [r[0] for r in con.execute(
+            f"SELECT p_{m.kod} FROM mahalle_karnesi ORDER BY {anahtar_sql(m)} {order}").fetchall()]
         assert ps == sorted(ps, reverse=True), m.kod
+    # sayısı 0 olan her mahalle zayıf
+    for m in ORANLAR:
+        assert con.execute(f"SELECT max(p_{m.kod}) FROM mahalle_karnesi WHERE {m.sayi_kolonu} = 0").fetchone()[0] < 33

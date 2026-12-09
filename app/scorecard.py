@@ -58,14 +58,22 @@ ORANLAR = tuple(m for m in METRIKLER if m.yon == "yuksek")
 # mahalleler ilçe oranına yaklaşır, büyük mahallelerde oran ham değere çok yakın kalır.
 EB_K = 5000
 
-# Yüzdelik dilime göre karne sınıfı (kartta renk + metin)
-SINIF_SINIRLARI = ((200 / 3, "iyi"), (100 / 3, "orta"), (0.0, "zayif"))
+# Yüzdelik dilime göre karne sınıfı (kartta renk + metin): ≥67 iyi, 33–67 orta, <33 zayıf
+SINIF_SINIRLARI = ((67.0, "iyi"), (33.0, "orta"), (0.0, "zayif"))
 
 
 def sinif(yuzdelik: float | None) -> str | None:
     if yuzdelik is None:
         return None
     return next(ad for alt, ad in SINIF_SINIRLARI if yuzdelik >= alt)
+
+
+def anahtar_sql(m: Metrik) -> str:
+    """Yüzdeliğin sıralandığı değer. Oranlarda sayısı 0 olan mahalle, düzeltilmiş oranı ne olursa olsun 0
+    sayılır: hiç eczanesi olmayan mahalle her zaman en alt dilimdedir. Mesafelerde değerin kendisi."""
+    if m.yon == "yuksek":
+        return f"CASE WHEN {m.sayi_kolonu} = 0 THEN 0 ELSE {m.kod} END"
+    return m.kod
 
 
 def _q(values) -> str:
@@ -134,20 +142,24 @@ def oran_sql(kaynak: str = "karne_sayim", hedef: str = "karne_ham", k: float = E
 def skor_sql(kaynak: str = "karne_ham", hedef: str = "mahalle_karnesi") -> str:
     """karne_ham → mahalle_karnesi: yüzdelikler (p_*), erisim_skoru ve sıralamalar. Saf SQL.
 
-    Yüzdelik: percent_rank, eşit değerlerde orta sıra ile: aynı değeri paylaşan mahalleler grubun ortasındaki
-    yüzdeliği alır (ör. parka uzaklığı 0 m olan yüzlerce mahalle hep birlikte en üst dilime yakın olur, en alt
-    sıradakinin değerini almaz). Sıralama yönü: "dusuk" metriklerde büyükten küçüğe, böylece yüksek yüzdelik
-    her zaman iyidir. Bir metriği eksik ya da nüfusu 0 olan mahalle hesaplanmaz (skor NULL).
+    Yüzdelik (0–100, yüksek = iyi):
+      - mesafeler ("dusuk"): büyükten küçüğe percent_rank, eşit değerlerde orta sıra ile (parka uzaklığı 0 m
+        olan yüzlerce mahalle grubun ortasındaki yüzdeliği alır, en alttakinin değerini değil);
+      - oranlar ("yuksek"): küçükten büyüğe percent_rank, eşit değerler grubun EN DÜŞÜK yüzdeliğini alır ve
+        sayısı 0 olan mahalleler 0 sayılır (anahtar_sql). Böylece 0 her zaman en alt dilimdir (zayıf).
+    Bir metriği eksik ya da nüfusu 0 olan mahalle hesaplanmaz (skor NULL).
     """
     kodlar = [m.kod for m in METRIKLER]
     gecerli = " AND ".join([f"{k} IS NOT NULL" for k in kodlar] + ["nufus > 0"])
     yuzdelik = []
     for m in METRIKLER:
-        yon = "DESC" if m.yon == "dusuk" else "ASC"
-        over = f"OVER (ORDER BY {m.kod} {yon})"
-        # orta sıra: (percent_rank + son sıranın yüzdeliği) / 2
-        yuzdelik.append(f"100 * (percent_rank() {over} + (cume_dist() {over} * n - 1) / NULLIF(n - 1, 0)) / 2 "
-                        f"AS p_{m.kod}")
+        if m.yon == "yuksek":
+            yuzdelik.append(f"100 * percent_rank() OVER (ORDER BY {anahtar_sql(m)} ASC) AS p_{m.kod}")
+        else:
+            over = f"OVER (ORDER BY {m.kod} DESC)"
+            # orta sıra: (percent_rank + son sıranın yüzdeliği) / 2
+            yuzdelik.append(f"100 * (percent_rank() {over} + (cume_dist() {over} * n - 1) / NULLIF(n - 1, 0)) / 2 "
+                            f"AS p_{m.kod}")
     toplam_agirlik = sum(m.agirlik for m in METRIKLER)
     agirlikli = " + ".join(f"{m.agirlik!r} * p_{m.kod}" for m in METRIKLER)
     yuvarla = ", ".join(f"ROUND(r.p_{k}, 1) AS p_{k}" for k in kodlar)
@@ -213,22 +225,40 @@ def karne(con, mahalle_id: int) -> dict | None:
     r = dict(zip(names, row))
     geometry = r.pop("__geometry", None)
 
-    kodlar = [m.kod for m in METRIKLER]
-    med = ", ".join(f"median({k})" for k in kodlar)
-    ist = con.execute(f"SELECT {med} FROM mahalle_karnesi WHERE erisim_skoru IS NOT NULL").fetchone()
-    ilc = con.execute(f"SELECT {med} FROM mahalle_karnesi WHERE erisim_skoru IS NOT NULL AND ilce_id = ?",
-                      [r["ilce_id"]]).fetchone()
+    # Referanslar, yüzdeliğin sıralandığı değer (anahtar_sql) üzerinden: medyan; medyan 0 ise ortalama
+    # (ör. mahallelerin yarısından fazlasında sağlık tesisi yoksa medyan 0'dır ve çubukta bilgi taşımaz).
+    has_sayi = all(m.sayi_kolonu in types for m in METRIKLER if m.yon == "yuksek")
+    anahtar = [anahtar_sql(m) if has_sayi else m.kod for m in METRIKLER]
+    ozet = ", ".join(f"median({a}), avg({a})" for a in anahtar)
+    gecerli = "FROM mahalle_karnesi WHERE erisim_skoru IS NOT NULL"
+    ist = con.execute(f"SELECT {ozet}, count(*) {gecerli}").fetchone()
+    ilc = con.execute(f"SELECT {ozet} {gecerli} AND ilce_id = ?", [r["ilce_id"]]).fetchone()
+    n = ist[-1]
 
     def num(v):
         return None if v is None else float(v)
 
+    def referans(ozet_satiri, i):
+        med, ort = num(ozet_satiri[2 * i]), num(ozet_satiri[2 * i + 1])
+        return (ort, "ortalama") if med == 0 and ort is not None else (med, "medyan")
+
     metrikler = []
     for i, m in enumerate(METRIKLER):
         p = num(r.get(f"p_{m.kod}"))
+        ist_ref, ist_tur = referans(ist, i)
+        ilc_ref, ilc_tur = referans(ilc, i)
+        # çubuktaki çizgi: İstanbul referansının yüzdeliği (medyanda ~50; ortalamada altındaki mahallelerin payı)
+        ref_p = None
+        if ist_ref is not None and n and n > 1:
+            op = "<" if m.yon == "yuksek" else ">"
+            alt = con.execute(f"SELECT count(*) {gecerli} AND {anahtar[i]} {op} ?", [ist_ref]).fetchone()[0]
+            ref_p = 50.0 if ist_tur == "medyan" else round(100.0 * alt / (n - 1), 1)
         d = {
             "kod": m.kod, "ad": m.ad, "birim": m.birim, "yon": m.yon, "agirlik": m.agirlik,
             "deger": num(r.get(m.kod)), "yuzdelik": p, "sinif": sinif(p),
-            "istanbul_medyan": num(ist[i]), "ilce_medyan": num(ilc[i]),
+            "istanbul_medyan": num(ist[2 * i]), "ilce_medyan": num(ilc[2 * i]),
+            "istanbul_referans": ist_ref, "istanbul_referans_tur": ist_tur,
+            "ilce_referans": ilc_ref, "ilce_referans_tur": ilc_tur, "referans_yuzdelik": ref_p,
         }
         if m.yon == "yuksek":  # kartta ham sayı: "3 eczane · 598 kişi"
             sayi = r.get(m.sayi_kolonu)
