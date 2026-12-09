@@ -4,10 +4,12 @@ Mahalle karnesi: her mahalle için temel hizmetlere erişim göstergeleri ve bun
 Metrikler ve ağırlıklar YALNIZCA burada tanımlanır; build betiği (scripts/04_build_scorecard.py), API
 (/api/karne) ve testler buradan okur. README'deki tablo da bu listeyle aynı tutulmalıdır.
 
-Hesap üç adımdır:
-  1. ham_sql(): mahalle başına sayılar ve en yakın mesafeler (DuckDB spatial gerekir)
-  2. oran_sql(): 10 bin kişiye düşen oranlar, küçük nüfus için ampirik Bayes düzeltmesiyle (saf SQL)
-  3. skor_sql(): her metrik için İstanbul geneline göre yüzdelik dilim (0–100, yüksek = iyi), ağırlıklı
+Hesap dört adımdır:
+  1. mesafe_tablosu(): her mahallenin içine IZGARA_ADIM aralıklı nokta ızgarası; her metrik için noktaların
+     en yakın hedefe kuş uçuşu uzaklıklarının ortalaması ve en büyüğü (shapely STRtree)
+  2. ham_sql(): mahalle başına sayılar + 1. adımın mesafeleri (DuckDB spatial gerekir)
+  3. oran_sql(): 10 bin kişiye düşen oranlar, küçük nüfus için ampirik Bayes düzeltmesiyle (saf SQL)
+  4. skor_sql(): her metrik için İstanbul geneline göre yüzdelik dilim (0–100, yüksek = iyi), ağırlıklı
      ortalama (erisim_skoru) ve sıralamalar. Saf SQL'dir; spatial eklenti olmadan test edilebilir.
 
 Skor bir göstergedir, resmi bir ölçü değildir: OSM verisinin eksikleri ve mesafelerin kuş uçuşu olması
@@ -15,7 +17,12 @@ sonucu etkiler.
 """
 import decimal
 import json
+import math
+import time
 from dataclasses import dataclass
+
+# numpy / shapely yalnızca build adımında (mesafe ızgarası) gerekir; sunucu (karne()) onlarsız çalışır,
+# bu yüzden fonksiyonların içinde içe aktarılırlar (Docker imajında yoklar).
 
 
 @dataclass(frozen=True)
@@ -36,6 +43,10 @@ class Metrik:
     def ham_kolonu(self) -> str:    # düzeltilmemiş oran, ör. eczane_ham_10b
         return self.kod.removesuffix("_10b") + "_ham_10b"
 
+    @property
+    def maks_kolonu(self) -> str:   # mesafelerde ızgaranın en uzak noktası, ör. hastane_m_maks
+        return self.kod + "_maks"
+
 
 # Ağırlıklar: toplam 1.0. Mesafeler %60 (hastane ve raylı ulaşım en ağır), kişi başı oranlar %40.
 METRIKLER: tuple[Metrik, ...] = (
@@ -52,6 +63,10 @@ METRIKLER: tuple[Metrik, ...] = (
            ("hastane", "saglik_merkezi"), "sağlık tesisi"),
 )
 ORANLAR = tuple(m for m in METRIKLER if m.yon == "yuksek")
+MESAFELER = tuple(m for m in METRIKLER if m.yon == "dusuk")
+
+# Mesafe ızgarası: mahalle poligonunun içine bu aralıkla (metre, EPSG:32635) düzenli noktalar serpilir.
+IZGARA_ADIM = 150
 
 # Küçük nüfus düzeltmesi (ampirik Bayes): düzeltilmiş oran = (sayı + k × ilçe oranı) / (nüfus + k).
 # k "önsel" nüfustur: nüfusu k olan mahallede kendi sayısı ile ilçe oranı eşit ağırlık taşır; çok küçük
@@ -80,38 +95,100 @@ def _q(values) -> str:
     return ", ".join("'" + v.replace("'", "''") + "'" for v in values)
 
 
-def ham_sql(hedef: str = "karne_sayim") -> str:
-    """mahalleler + poi → TEMP TABLE karne_sayim (mahalle başına sayılar ve mesafeler). Spatial eklenti gerekir.
+def izgara_noktalari(poligon, adim: float = IZGARA_ADIM):
+    """Poligonun içindeki düzenli ızgara noktaları, (N, 2) numpy dizisi. Izgara tüm şehirde aynı hizadadır
+    (adımın katlarının ortası), böylece komşu mahallelerin noktaları kaymaz. Hiç nokta düşmeyen küçük
+    mahallede tek nokta: ST_PointOnSurface (her zaman poligonun içinde)."""
+    import numpy as np
+    import shapely
+    minx, miny, maxx, maxy = poligon.bounds
+    xs = np.arange(math.floor(minx / adim) * adim + adim / 2, maxx, adim)
+    ys = np.arange(math.floor(miny / adim) * adim + adim / 2, maxy, adim)
+    gx, gy = (a.ravel() for a in np.meshgrid(xs, ys))
+    icinde = shapely.contains_xy(poligon, gx, gy) if gx.size else np.zeros(0, bool)
+    if not icinde.any():
+        p = shapely.point_on_surface(poligon)
+        return np.array([[p.x, p.y]])
+    return np.column_stack([gx[icinde], gy[icinde]])
 
-    Mesafeler mahallenin ST_PointOnSurface noktasından (her zaman poligonun içinde kalan bir nokta) en yakın
-    nesnenin geometrisine (alan nesnelerinde kenarına) kuş uçuşu metredir. Sayılar, nesnenin mahalleye
-    atanmış olmasına (poi.mahalle_id) dayanır.
-    """
-    sayim, sayi, mesafe = [], [], []
-    for m in METRIKLER:
-        if m.yon == "yuksek":
-            sayim.append(f"count(*) FILTER (WHERE kategori IN ({_q(m.kategoriler)})) AS {m.sayi_kolonu}")
-            sayi.append(f"COALESCE(s.{m.sayi_kolonu}, 0) AS {m.sayi_kolonu}")
-        else:
-            mesafe.append(f"(SELECT ROUND(MIN(ST_Distance(m.pt, p.geom_m))) FROM poi p "
-                          f"WHERE p.kategori IN ({_q(m.kategoriler)})) AS {m.kod}")
+
+def izgara_mesafeleri(mahalleler, hedefler: dict, adim: float = IZGARA_ADIM) -> list[dict]:
+    """mahalleler: [(mahalle_id, poligon)], hedefler: {metrik kodu: [geometri, ...]} (metre CRS'inde).
+
+    Her mahalle için: nokta_sayisi ve her metrikte noktaların en yakın hedefe uzaklıklarının ortalaması
+    (kod) ile en büyüğü (kod_maks), tam metre. Uzaklık ST_Distance ile aynıdır: alan hedeflerde kenara,
+    nokta alanın içindeyse 0. Hedefi olmayan metrik NULL kalır."""
+    import numpy as np
+    import shapely
+    parcalar = [izgara_noktalari(g, adim) for _, g in mahalleler]
+    sahip = np.repeat(np.arange(len(mahalleler)), [len(p) for p in parcalar])
+    xy = np.concatenate(parcalar) if parcalar else np.zeros((0, 2))
+    noktalar = shapely.points(xy)
+    n_mah = len(mahalleler)
+    adet = np.bincount(sahip, minlength=n_mah)
+    satirlar = [{"mahalle_id": mid, "nokta_sayisi": int(adet[i])} for i, (mid, _) in enumerate(mahalleler)]
+    for kod, geoms in hedefler.items():
+        if not len(geoms) or not len(noktalar):
+            for s in satirlar:
+                s[kod] = s[kod + "_maks"] = None
+            continue
+        agac = shapely.STRtree(np.asarray(geoms, dtype=object))
+        (giris, _), uzaklik = agac.query_nearest(noktalar, return_distance=True, all_matches=False)
+        d = np.empty(len(noktalar))
+        d[giris] = uzaklik
+        ort = np.bincount(sahip, weights=d, minlength=n_mah) / np.maximum(adet, 1)
+        maks = np.full(n_mah, -np.inf)
+        np.maximum.at(maks, sahip, d)
+        for i, s in enumerate(satirlar):
+            s[kod], s[kod + "_maks"] = float(round(ort[i])), float(round(maks[i]))
+    return satirlar
+
+
+def mesafe_tablosu(con, adim: float = IZGARA_ADIM, hedef: str = "karne_mesafe") -> dict:
+    """mahalleler + poi → TEMP TABLE karne_mesafe (mahalle_id, nokta_sayisi, <kod>, <kod>_maks).
+    Spatial eklenti gerekir (geometriler WKB olarak okunur). Özet döndürür: nokta sayısı, süre."""
+    import shapely
+    t0 = time.perf_counter()
+    rows = con.execute("SELECT id, ST_AsWKB(geom_m) FROM mahalleler ORDER BY id").fetchall()
+    mahalleler = list(zip([r[0] for r in rows], shapely.from_wkb([bytes(r[1]) for r in rows])))
+    hedefler = {}
+    for m in MESAFELER:
+        g = con.execute(f"SELECT ST_AsWKB(geom_m) FROM poi WHERE kategori IN ({_q(m.kategoriler)}) "
+                        "AND geom_m IS NOT NULL").fetchall()
+        hedefler[m.kod] = shapely.from_wkb([bytes(r[0]) for r in g])
+    satirlar = izgara_mesafeleri(mahalleler, hedefler, adim)
+    kolonlar = ["mahalle_id", "nokta_sayisi"] + [k for m in MESAFELER for k in (m.kod, m.maks_kolonu)]
+    tipler = ["INTEGER", "INTEGER"] + ["DOUBLE"] * (len(kolonlar) - 2)
+    con.execute(f"CREATE OR REPLACE TEMP TABLE {hedef} ("
+                + ", ".join(f"{k} {t}" for k, t in zip(kolonlar, tipler)) + ")")
+    con.executemany(f"INSERT INTO {hedef} VALUES ({', '.join('?' * len(kolonlar))})",
+                    [[s[k] for k in kolonlar] for s in satirlar])
+    adet = [s["nokta_sayisi"] for s in satirlar]
+    return {"nokta": int(sum(adet)), "tek_noktali": sum(1 for a in adet if a == 1),
+            "en_cok": max(adet, default=0), "sure_s": time.perf_counter() - t0}
+
+
+def ham_sql(hedef: str = "karne_sayim", mesafe: str = "karne_mesafe") -> str:
+    """mahalleler + poi + karne_mesafe → TEMP TABLE karne_sayim (mahalle başına sayılar ve mesafeler).
+    Spatial eklenti gerekir. Sayılar, nesnenin mahalleye atanmış olmasına (poi.mahalle_id) dayanır;
+    mesafeler mesafe_tablosu()'ndan gelir (ızgara noktalarının ortalaması ve en uzak noktası)."""
+    sayim, sayi = [], []
+    for m in ORANLAR:
+        sayim.append(f"count(*) FILTER (WHERE kategori IN ({_q(m.kategoriler)})) AS {m.sayi_kolonu}")
+        sayi.append(f"COALESCE(s.{m.sayi_kolonu}, 0) AS {m.sayi_kolonu}")
+    mesafe_kol = [f"d.{k}" for m in MESAFELER for k in (m.kod, m.maks_kolonu)] + ["d.nokta_sayisi"]
     return f"""
     CREATE OR REPLACE TEMP TABLE {hedef} AS
-    WITH m AS (
-        SELECT id, ad, ad_norm, ilce, ilce_id, ilce_norm, nufus, alan_km2, geom,
-               ST_PointOnSurface(geom_m) AS pt
-        FROM mahalleler
-    ),
-    s AS (
+    WITH s AS (
         SELECT mahalle_id, {", ".join(sayim)}
         FROM poi WHERE mahalle_id IS NOT NULL GROUP BY mahalle_id
     )
     SELECT m.id AS mahalle_id, m.ad, m.ad_norm, m.ilce, m.ilce_id, m.ilce_norm, m.nufus, m.alan_km2,
            ROUND(m.nufus / NULLIF(m.alan_km2, 0)) AS yogunluk,
            {", ".join(sayi)},
-           {", ".join(mesafe)},
+           {", ".join(mesafe_kol)},
            m.geom
-    FROM m LEFT JOIN s ON s.mahalle_id = m.id
+    FROM mahalleler m LEFT JOIN s ON s.mahalle_id = m.id LEFT JOIN {mesafe} d ON d.mahalle_id = m.id
     """
 
 
@@ -191,11 +268,15 @@ def build_scorecard(con, verbose: bool = True) -> dict:
         if verbose:
             print("→ mahalle_karnesi: nüfus verisi yok, atlandı")
         return {"atlandi": True}
+    izgara = mesafe_tablosu(con)
+    if verbose:
+        print(f"→ mesafe ızgarası ({IZGARA_ADIM} m): {izgara['nokta']:,} nokta, {izgara['tek_noktali']} mahalle tek "
+              f"noktalı (PointOnSurface), en çok {izgara['en_cok']:,} nokta; {izgara['sure_s']:.1f} sn")
     con.execute(ham_sql())
     con.execute(oran_sql())
     con.execute(skor_sql())
-    con.execute("DROP TABLE karne_sayim")
-    con.execute("DROP TABLE karne_ham")
+    for t in ("karne_mesafe", "karne_sayim", "karne_ham"):
+        con.execute(f"DROP TABLE {t}")
     n, ok = con.execute("SELECT count(*), count(erisim_skoru) FROM mahalle_karnesi").fetchone()
     eksik = con.execute("SELECT ilce, ad FROM mahalle_karnesi WHERE erisim_skoru IS NULL ORDER BY ilce, ad").fetchall()
     if verbose:
@@ -208,7 +289,7 @@ def build_scorecard(con, verbose: bool = True) -> dict:
         lo, med, hi = con.execute("SELECT min(erisim_skoru), median(erisim_skoru), max(erisim_skoru) "
                                   "FROM mahalle_karnesi").fetchone()
         print(f"  erisim_skoru: en düşük {lo}, ortanca {med}, en yüksek {hi}")
-    return {"mahalle": n, "hesaplanan": ok, "hesaplanamayan": eksik}
+    return {"mahalle": n, "hesaplanan": ok, "hesaplanamayan": eksik, "izgara": izgara}
 
 
 def karne(con, mahalle_id: int) -> dict | None:
@@ -260,6 +341,8 @@ def karne(con, mahalle_id: int) -> dict | None:
             "istanbul_referans": ist_ref, "istanbul_referans_tur": ist_tur,
             "ilce_referans": ilc_ref, "ilce_referans_tur": ilc_tur, "referans_yuzdelik": ref_p,
         }
+        if m.yon == "dusuk":   # deger = ızgara noktalarının ortalaması; maks = en uzak nokta
+            d["maks"] = num(r.get(m.maks_kolonu))
         if m.yon == "yuksek":  # kartta ham sayı: "3 eczane · 598 kişi"
             sayi = r.get(m.sayi_kolonu)
             d.update(sayi=None if sayi is None else int(sayi), sayi_ad=m.sayi_ad, ham_deger=num(r.get(m.ham_kolonu)))
@@ -273,6 +356,7 @@ def karne(con, mahalle_id: int) -> dict | None:
         "ilce_sira": r.get("ilce_sira"), "ilce_toplam": r.get("ilce_toplam"),
         "metrikler": metrikler,
         "eb_k": EB_K,
+        "nokta_sayisi": r.get("nokta_sayisi"), "izgara_adim": IZGARA_ADIM,
         "satir": satir,
         "geometry": json.loads(geometry) if geometry else None,
     }

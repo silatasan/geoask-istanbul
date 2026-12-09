@@ -6,7 +6,10 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from app.scorecard import EB_K, METRIKLER, ORANLAR, anahtar_sql, karne, oran_sql, sinif, skor_sql
+import shapely
+
+from app.scorecard import (EB_K, METRIKLER, ORANLAR, anahtar_sql, izgara_mesafeleri, izgara_noktalari, karne,
+                           oran_sql, sinif, skor_sql)
 
 KODLAR = [m.kod for m in METRIKLER]
 SAYI_KOLONLARI = [m.sayi_kolonu for m in ORANLAR]
@@ -32,6 +35,37 @@ def make_db(rows):
                      *[vals.get(k) for k in KODLAR], *sayilar])
     con.execute(skor_sql())
     return con
+
+
+def test_grid_points_fill_the_polygon_and_tiny_ones_get_one_point():
+    from shapely.geometry import Polygon, box
+    sq = box(0, 0, 300, 300)
+    pts = izgara_noktalari(sq, 150)
+    assert sorted(map(tuple, pts)) == [(75, 75), (75, 225), (225, 75), (225, 225)]
+    # hizalı ızgara: kaydırılmış kare de aynı şehir ızgarasının noktalarını alır
+    assert {tuple(p) for p in izgara_noktalari(box(140, 0, 440, 300), 150)} <= {(x, y) for x in (225, 375)
+                                                                                 for y in (75, 225)}
+    tiny = box(10, 10, 40, 40)   # ızgara noktası düşmez → PointOnSurface
+    one = izgara_noktalari(tiny, 150)
+    assert one.shape == (1, 2) and tiny.contains(shapely.points(one[0]))
+    # L biçimli poligon: noktalar yalnızca içeride
+    ell = Polygon([(0, 0), (300, 0), (300, 150), (150, 150), (150, 300), (0, 300)])
+    assert sorted(map(tuple, izgara_noktalari(ell, 150))) == [(75, 75), (75, 225), (225, 75)]
+
+
+def test_grid_distances_are_mean_and_max_over_points():
+    from shapely.geometry import Point, box
+    mah = [(7, box(0, 0, 300, 300)), (8, box(10_000, 0, 10_030, 30))]
+    hedef = {"hastane_m": [Point(75, 75)], "park_m": [box(0, 0, 150, 150)], "okul_m": []}
+    out = {r["mahalle_id"]: r for r in izgara_mesafeleri(mah, hedef, 150)}
+    a = out[7]
+    assert a["nokta_sayisi"] == 4
+    # noktalar (75,75) (75,225) (225,75) (225,225) → hastaneye 0, 150, 150, 212.1
+    assert a["hastane_m"] == round((0 + 150 + 150 + 150 * 2 ** 0.5) / 4) and a["hastane_m_maks"] == 212
+    # parkın içindeki nokta 0; diğerleri kenara 75, 75, 106.1
+    assert a["park_m"] == round((0 + 75 + 75 + 75 * 2 ** 0.5) / 4) and a["park_m_maks"] == 106
+    assert a["okul_m"] is None and a["okul_m_maks"] is None   # hedef yok
+    assert out[8]["nokta_sayisi"] == 1   # küçük mahalle: tek nokta
 
 
 def make_sayim(rows):
