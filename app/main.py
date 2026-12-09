@@ -19,7 +19,7 @@ from .db import Database
 from .errors import LocationError, RecoverableError
 from .export import ExportError, safe_stem, to_geopackage, to_shapefile_zip
 from .guard import validate
-from .llm import (HISTORY_LIMITS, HISTORY_MAX_TURNS, AskFailed, LLMProviderError, SqlGenerator,
+from .llm import (HISTORY_LIMITS, HISTORY_MAX_TURNS, SIMILAR_MIN, AskFailed, LLMProviderError, SqlGenerator,
                   build_system_prompt, create_backend)
 from .schema import build_schema_text
 from .scorecard import karne
@@ -55,7 +55,8 @@ async def lifespan(app: FastAPI):
     state["db"] = db
     system = build_system_prompt(schema_text)
     backend = create_backend(settings, system)
-    state["gen"] = SqlGenerator(backend, settings.max_attempts)
+    state["gen"] = SqlGenerator(backend, settings.max_attempts,
+                                similar=lambda names: db.similar_places(names, min_sim=SIMILAR_MIN))
     # Prompt (şema dahil) değişirse de eski cevaplar kullanılmasın: özeti parmak izine girer.
     state["cache"] = (AnswerCache(settings.answer_cache_dir, settings.db_path, system, UI_EXAMPLES + EXAMPLES)
                       if settings.answer_cache else None)

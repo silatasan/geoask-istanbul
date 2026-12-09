@@ -86,9 +86,12 @@ PLACE LOOKUP (reference places that are not an ilçe or mahalle)
 - Only if both stages have no match, fall back to mahalleler.ad_norm / poi.mahalle_norm LIKE, and say in the
   explanation how you interpreted the place name.
 - Never decide on your own that a place is missing, even for unfamiliar names: always submit the lookup query
-  first. If it returns 0 rows you are told so and can try the other stage. Only then, if the place still cannot
-  be found, return sql = "" and name the missing place in single quotes:
-  "'Atlantis Meydanı' veride bulunamadı." Never present an empty result without saying the place was not found.
+  first. If it returns 0 rows you are told so, together with the most similar real names in the data, and can
+  try the other stage. Only then, if the place still cannot be found, return sql = "" and name the missing
+  place in single quotes. With similar names:
+  "'Atlantis Meydanı' bulunamadı. Bunlardan birini mi demek istediniz: A, B, C?" and as oneri the same question
+  for the most similar name. Without similar names: "'Atlantis Meydanı' veride bulunamadı." and no oneri.
+  Never present an empty result without saying the place was not found.
 
 SPARSE REFERENCE DATA
 - OSM coverage of some categories is very incomplete; check the counts in "poi.kategori values" (e.g. toplanma_alani).
@@ -411,16 +414,72 @@ def _fix_msg(error: Exception) -> str:
 # 0 satır dönen ve bir referans yere (yerler tablosu ya da ad_norm eşleşmesi) dayanan sorgu, modele bir kez geri
 # beslenir: yer büyük olasılıkla başka bir tabloda ya da başka bir adla kayıtlı.
 EMPTY_PLACE_MSG = ("Sorgu 0 satır döndü; referans yer bulunamamış olabilir. Alternatif aramayı dene ya da yerin "
-                   "bulunamadığını açıkla.\n(The query returned 0 rows. Try the other lookup stage from PLACE LOOKUP "
-                   "with a looser match. If the place still cannot be found, return sql = \"\" and say in the "
-                   "explanation exactly which place was not found, e.g. \"'Kadıköy İskelesi' veride bulunamadı\", "
-                   "and give an oneri this data can answer.)")
+                   "bulunamadığını açıkla.")
+SIMILAR_MIN = 0.88  # jaro_winkler_similarity eşiği: altındaki adlar öneri olmaz (yazım hatası değil, başka yer)
+_TUR_AD = {"yer": "yer", "iskele": "iskele", "metro_istasyonu": "metro istasyonu", "metrobus_duragi": "metrobüs durağı",
+           "tren_istasyonu": "tren istasyonu", "tramvay_duragi": "tramvay durağı", "funikuler": "füniküler"}
 _PLACE_REF = re.compile(r"\byerler\b|\bad_norm\b", re.I)
+_NORM_LIT = re.compile(r"\bad_norm\s*(?:=|LIKE|ILIKE|IN\s*\()[^)]*?norm\(\s*'((?:[^']|'')*)'\s*\)", re.I)
 
 
 def uses_place_reference(sql: str) -> bool:
     """SQL bir yer adına (yerler tablosu ya da bir tablonun ad_norm kolonu) dayanıyor mu?"""
     return bool(_PLACE_REF.search(sql or ""))
+
+
+def place_names(sql: str) -> list[str]:
+    """SQL'de ad_norm ile karşılaştırılan norm('...') değerleri (aranan yer adları), sırayla ve tekrarsız.
+
+    ad_norm = norm('Moda'), ad_norm IN (norm('Kadıköy'), norm('Kadıköy İskelesi')),
+    ad_norm LIKE '%' || norm('cafer') || '%'. ilce_norm / mahalle_norm karşılaştırmaları alınmaz.
+    """
+    try:
+        import sqlglot
+        from sqlglot import exp
+
+        names = []
+        for node in sqlglot.parse_one(sql, read="duckdb").find_all(exp.EQ, exp.Like, exp.ILike, exp.In):
+            sides = [node.this] + ([node.expression] if node.expression else []) + list(node.args.get("expressions") or [])
+            if not any(isinstance(s, exp.Column) and s.name.lower() == "ad_norm" for s in sides):
+                continue
+            for s in sides:
+                for fn in s.find_all(exp.Anonymous):
+                    if str(fn.this).lower() == "norm" and fn.expressions and isinstance(fn.expressions[0], exp.Literal):
+                        names.append(fn.expressions[0].this)
+    except Exception:  # noqa: BLE001 - ayrıştırılamazsa kaba regex
+        names = [m.group(1).replace("''", "'") for m in _NORM_LIT.finditer(sql or "")]
+    return list(dict.fromkeys(n.strip() for n in names if n and n.strip()))
+
+
+_MISSING = re.compile(r"'([^'\n]{2,80})'\s*(?:veride\s+|verilerde\s+)?bulunama", re.I)
+
+
+def _claimed_missing(explanation: str) -> list[str]:
+    """Açıklamada "'X' (veride) bulunamadı" kalıbıyla adı geçen yerler."""
+    return list(dict.fromkeys(m.group(1).strip() for m in _MISSING.finditer(explanation or "")))
+
+
+def empty_place_msg(names: list[str], candidates: list[dict] | None) -> str:
+    """0 satır geri beslemesi: aranan adlar ve (varsa) veride en benzer gerçek adlar."""
+    lines = [EMPTY_PLACE_MSG, "", "(The query returned 0 rows, or the place was declared missing. Try the other "
+             "lookup stage from PLACE LOOKUP with the same name. Do not run a query with one of the similar names "
+             "below yourself: the user must choose.)"]
+    if names:
+        lines.append("Searched names: " + ", ".join(f"'{n}'" for n in names))
+    if candidates:
+        lines.append(f"Most similar real names in yerler and named transport stops "
+                     f"(jaro_winkler_similarity >= {SIMILAR_MIN}):")
+        lines += [f"  {i}. {c['ad']} ({_TUR_AD.get(c['tur'], c['tur'])}{', ' + c['ilce'] if c.get('ilce') else ''}) "
+                  f"– {c['benzerlik']:.2f}" for i, c in enumerate(candidates, 1)]
+        lines.append("If the place still cannot be found, return sql = \"\" with this explanation, the place written "
+                     "as the user meant it: \"'Atlantis Meydanı' bulunamadı. Bunlardan birini mi demek istediniz: "
+                     "<name 1>, <name 2>, <name 3>?\" (add the ilçe or type in parentheses when names repeat), and as "
+                     "oneri the user's question rewritten with the MOST similar name (number 1).")
+    else:
+        lines.append(f"No similar name in the data (jaro_winkler_similarity < {SIMILAR_MIN}). If the place still "
+                     "cannot be found, return sql = \"\" with the explanation \"'Atlantis Meydanı' veride "
+                     "bulunamadı.\" (the place as the user meant it) and leave oneri empty.")
+    return "\n".join(lines)
 
 
 def _json_from_text(text: str) -> dict:
@@ -630,9 +689,22 @@ def create_backend(settings, system: str):
 
 
 class SqlGenerator:
-    def __init__(self, backend, max_attempts: int = 3):
+    def __init__(self, backend, max_attempts: int = 3,
+                 similar: Callable[[list[str]], list[dict]] | None = None):
+        """similar(adlar) -> en benzer gerçek yer adları ({ad, tur, ilce, benzerlik}); 0 satır geri beslemesinde
+        modele verilir (Database.similar_places)."""
         self.backend = backend
         self.max_attempts = max_attempts
+        self.similar = similar
+
+    def _similar(self, names: list[str]) -> list[dict]:
+        if not (self.similar and names):
+            return []
+        try:
+            return list(self.similar(names))[:3]
+        except Exception as e:  # noqa: BLE001 - öneri bulunamaması cevabı engellemez
+            print(f"  ! benzer ad araması başarısız: {e}")
+            return []
 
     def ask(self, question: str, execute: Callable[[str], tuple[str, dict]],
             history: list[dict] | None = None, konum: dict | None = None,
@@ -653,7 +725,7 @@ class SqlGenerator:
         state = self.backend.start(question, history, konum)
         errors: list[str] = []
         sql = None
-        empty_retried, empty = False, None
+        empty_retried, empty, candidates = False, None, []
 
         for attempt in range(1, self.max_attempts + 1):
             args, handle = self.backend.call(state)
@@ -665,6 +737,17 @@ class SqlGenerator:
             etiket = _clip(args.get("deger_etiketi"), ETIKET_MAX) or None
 
             if not sql:  # rota için hedef yok
+                missing = [] if empty_retried else _claimed_missing(explanation)
+                if missing:
+                    # Model sorgu çalıştırmadan "'X' bulunamadı" dedi: benzer gerçek adları veriden bul.
+                    empty_retried = True
+                    candidates = self._similar(missing)
+                    if candidates and attempt < self.max_attempts:
+                        errors.append("yer sorgusuz 'bulunamadı' dendi; benzer adlar geri beslendi")
+                        self.backend.add_feedback(state, handle, empty_place_msg(missing, candidates))
+                        continue
+                if empty_retried and not candidates:
+                    oneri = None  # yer bulunamadı ve benzer gerçek ad yok: rastgele bir öneri gösterilmez
                 return AskResult(None, explanation, None, attempt, errors, oneri, baslik=baslik)
 
             try:
@@ -675,7 +758,9 @@ class SqlGenerator:
                     empty_retried = True
                     empty = AskResult(safe_sql, explanation, result, attempt, errors, oneri, False, baslik, etiket)
                     errors.append("0 satır: referans yer bulunamamış olabilir")
-                    self.backend.add_feedback(state, handle, EMPTY_PLACE_MSG)
+                    names = place_names(safe_sql)
+                    candidates = self._similar(names)
+                    self.backend.add_feedback(state, handle, empty_place_msg(names, candidates))
                     continue
                 return AskResult(safe_sql, explanation, result, attempt, errors, oneri, rota, baslik, etiket)
             except RecoverableError as e:

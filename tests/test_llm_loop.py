@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.errors import QueryError
-from app.llm import AnthropicBackend, AskFailed, SqlGenerator, uses_place_reference
+from app.llm import AnthropicBackend, AskFailed, SqlGenerator, place_names, uses_place_reference
 
 
 class FakeClient:
@@ -203,12 +203,103 @@ def test_empty_place_result_is_fed_back_once_and_alternative_wins():
     assert feedback["content"].startswith("Sorgu 0 satır döndü; referans yer bulunamamış olabilir.")
 
 
-def test_place_not_found_after_feedback_returns_explanation():
-    client = FakeClient([(YER_SQL, "ilk"), ("", "'Atlantis Meydanı' veride bulunamadı.", "Taksim Meydanı'ndaki eczaneler")])
-    out = SqlGenerator(AnthropicBackend("sys", "m", client=client), max_attempts=3).ask(
-        "Atlantis meydanındaki eczaneler", _rows(lambda s: 0))
+def test_place_not_found_without_similar_names_drops_oneri():
+    # benzer gerçek ad yok: modelin uydurduğu öneri gösterilmez
+    client = FakeClient([(YER_SQL, "ilk"), ("", "'Atlantis Meydanı' veride bulunamadı.", "Pendik'teki eczaneler")])
+    asked = []
+    gen = SqlGenerator(AnthropicBackend("sys", "m", client=client), max_attempts=3,
+                       similar=lambda names: asked.append(names) or [])
+    out = gen.ask("Atlantis meydanındaki eczaneler", _rows(lambda s: 0))
     assert out.sql is None and "'Atlantis Meydanı' veride bulunamadı" in out.explanation
-    assert out.oneri and out.attempts == 2
+    assert out.oneri is None and out.attempts == 2
+    assert asked == [["Kadıköy İskelesi"]]
+    feedback = client.calls[1]["messages"][-1]["content"][0]["content"]
+    assert "No similar name in the data" in feedback and "leave oneri empty" in feedback
+
+
+BENZER = [{"ad": "Taksim Meydanı", "tur": "yer", "ilce": "Beyoğlu", "benzerlik": 0.986},
+          {"ad": "Taksim", "tur": "metro_istasyonu", "ilce": "Beyoğlu", "benzerlik": 0.892}]
+
+
+def test_similar_names_are_fed_back_and_oneri_kept():
+    expl = "'Taksim Meydnı' bulunamadı. Bunlardan birini mi demek istediniz: Taksim Meydanı, Taksim (metro)?"
+    client = FakeClient([(YER_SQL.replace("Kadıköy İskelesi", "Taksim Meydnı"), "ilk"),
+                         ("", expl, "Taksim Meydanı'ndaki eczaneler")])
+    gen = SqlGenerator(AnthropicBackend("sys", "m", client=client), max_attempts=3, similar=lambda names: BENZER)
+    out = gen.ask("Taksim meydnındaki eczaneler", _rows(lambda s: 0))
+    assert out.sql is None and out.explanation == expl and out.oneri == "Taksim Meydanı'ndaki eczaneler"
+    feedback = client.calls[1]["messages"][-1]["content"][0]["content"]
+    assert "Searched names: 'Taksim Meydnı'" in feedback
+    assert "1. Taksim Meydanı (yer, Beyoğlu) – 0.99" in feedback
+    assert "2. Taksim (metro istasyonu, Beyoğlu) – 0.89" in feedback
+    assert "Bunlardan birini mi demek istediniz" in feedback
+
+
+def test_missing_claim_without_query_and_no_similar_name_returns_at_once():
+    client = FakeClient([("", "'Atlantis Meydanı' veride bulunamadı.", "Pendik'teki eczaneler")])
+    asked = []
+    gen = SqlGenerator(AnthropicBackend("sys", "m", client=client), max_attempts=3,
+                       similar=lambda names: asked.append(names) or [])
+    out = gen.ask("Atlantis meydanındaki eczaneler", _rows(lambda s: 0))
+    assert len(client.calls) == 1 and asked == [["Atlantis Meydanı"]]
+    assert out.sql is None and out.oneri is None and out.attempts == 1
+
+
+def test_missing_claim_without_query_gets_similar_names():
+    expl = "'Taksim Meydnı' bulunamadı. Bunlardan birini mi demek istediniz: Taksim Meydanı, Taksim (metro)?"
+    client = FakeClient([("", "'Taksim Meydnı' veride bulunamadı.", None),
+                         ("", expl, "Taksim Meydanı'ndaki eczaneler")])
+    gen = SqlGenerator(AnthropicBackend("sys", "m", client=client), max_attempts=3, similar=lambda names: BENZER)
+    out = gen.ask("Taksim meydnındaki eczaneler", _rows(lambda s: 0))
+    assert len(client.calls) == 2 and out.attempts == 2
+    assert out.explanation == expl and out.oneri == "Taksim Meydanı'ndaki eczaneler"
+    assert "1. Taksim Meydanı (yer, Beyoğlu)" in client.calls[1]["messages"][-1]["content"][0]["content"]
+
+
+def test_unanswerable_without_place_claim_keeps_oneri():
+    client = FakeClient([("", "Bu veriyle trafik sorulamaz.", "Kadıköy'deki eczaneler")])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client), similar=lambda n: []).ask("trafik?", _rows(lambda s: 0))
+    assert out.oneri == "Kadıköy'deki eczaneler" and len(client.calls) == 1
+
+
+def test_similar_lookup_failure_does_not_break_answer():
+    def boom(names):
+        raise RuntimeError("db kapalı")
+
+    client = FakeClient([(YER_SQL, "ilk"), ("", "'Kadıköy İskelesi' veride bulunamadı.", "x")])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client), max_attempts=3, similar=boom).ask(
+        "q", _rows(lambda s: 0))
+    assert out.sql is None and out.oneri is None
+
+
+@pytest.mark.parametrize("sql,expected", [
+    (YER_SQL, ["Kadıköy İskelesi"]),
+    ("SELECT 1 FROM poi r WHERE r.kategori = 'iskele' AND r.ad_norm IN (norm('Kadıköy'), norm('Kadıköy İskelesi'))",
+     ["Kadıköy", "Kadıköy İskelesi"]),
+    ("SELECT 1 FROM mahalleler m WHERE m.ad_norm LIKE '%' || norm('cafer') || '%' AND m.ilce_norm = norm('Kadıköy')",
+     ["cafer"]),
+    ("SELECT 1 FROM poi p WHERE p.ilce_norm = norm('Kadıköy') AND p.mahalle_norm = norm('Moda')", []),
+    ("SELECT 1 FROM yerler y WHERE y.ad_norm = norm('O''Hara Meydanı')", ["O'Hara Meydanı"]),
+])
+def test_place_names(sql, expected):
+    assert place_names(sql) == expected
+
+
+def test_similar_places_on_real_db():
+    from pathlib import Path
+    db_path = Path(__file__).resolve().parents[1] / "data" / "istanbul.duckdb"
+    if not db_path.exists():
+        pytest.skip("data/istanbul.duckdb yok")
+    from app.db import Database
+    from app.llm import SIMILAR_MIN
+    db = Database(str(db_path))
+    try:
+        assert db.similar_places(["Atlantis Meydanı"], min_sim=SIMILAR_MIN) == []
+        top = db.similar_places(["Taksim Meydnı"], min_sim=SIMILAR_MIN)
+        assert top[0]["ad"] == "Taksim Meydanı" and top[0]["tur"] == "yer" and len(top) <= 3
+        assert all(c["benzerlik"] >= SIMILAR_MIN for c in top)
+    finally:
+        db.con.close()
 
 
 def test_empty_feedback_happens_only_once():

@@ -11,6 +11,8 @@ import duckdb
 from .errors import QueryError
 
 TO_WGS84 = "'EPSG:32635', 'EPSG:4326', always_xy := true"
+# Yer arama 2. aşamasındaki adlı ulaşım durakları (app/llm.py PLACE LOOKUP)
+SIMILAR_CATEGORIES = "('iskele', 'metro_istasyonu', 'metrobus_duragi', 'tren_istasyonu', 'tramvay_duragi', 'funikuler')"
 
 
 def _qident(name: str) -> str:
@@ -44,6 +46,35 @@ class Database:
 
     def cursor(self):
         return self.con.cursor()
+
+    def similar_places(self, names: list[str], limit: int = 3, min_sim: float = 0.88) -> list[dict]:
+        """Bulunamayan yer adlarına en benzer gerçek adlar: yerler + adlı ulaşım durakları, jaro_winkler_similarity
+        (norm() edilmiş adlar üzerinde). Eşiğin altındakiler dönmez. Her öğe: ad, tur, ilce, benzerlik."""
+        if not names:
+            return []
+        cur = self.con.cursor()
+        try:
+            rows = cur.execute(
+                f"""
+                WITH q AS (SELECT norm(unnest(?::VARCHAR[])) AS n),
+                aday AS (
+                    SELECT ad, 'yer' AS tur, ilce, ad_norm FROM yerler
+                    UNION ALL
+                    SELECT ad, kategori, ilce, ad_norm FROM poi
+                    WHERE kategori IN {SIMILAR_CATEGORIES} AND ad IS NOT NULL
+                )
+                SELECT ad, tur, ilce, max(jaro_winkler_similarity(a.ad_norm, q.n)) AS s
+                FROM aday a, q
+                GROUP BY ad, tur, ilce
+                HAVING s >= ?
+                ORDER BY s DESC, ad
+                LIMIT ?
+                """,
+                [list(names), min_sim, limit],
+            ).fetchall()
+        finally:
+            cur.close()
+        return [{"ad": a, "tur": t, "ilce": i, "benzerlik": round(float(s), 3)} for a, t, i, s in rows]
 
     def run(self, sql: str) -> dict:
         cur = self.con.cursor()
