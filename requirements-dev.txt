@@ -1,0 +1,6 @@
+# Veri hazırlama (scripts/01–04) ve testler. Uygulamanın kendi bağımlılıklarını da içerir.
+-r requirements.txt
+osmnx>=2.0             # scripts/01_download_osm.py (Overpass)
+osmium>=3.6            # scripts/01b_from_pbf.py (Geofabrik PBF)
+xlrd>=2.0              # scripts/03_prepare_population.py (TÜİK .xls)
+pytest>=8.0

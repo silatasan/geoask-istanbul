@@ -138,7 +138,7 @@ row limit, timeout and rate limit as `/api/ask`, and the SQL is not written to t
 
 ```bash
 conda create -n geoask python=3.11 -y && conda activate geoask
-pip install -r requirements.txt
+pip install -r requirements-dev.txt   # app + data preparation + tests
 cp .env.example .env            # add a free GEMINI_API_KEY (aistudio.google.com/apikey)
 
 python scripts/01_download_osm.py   # OSM → data/raw/*.geojson (5–15 min first run)
@@ -147,6 +147,27 @@ uvicorn app.main:app --reload       # http://127.0.0.1:8000
 ```
 
 Share a query: `http://127.0.0.1:8000/?q=Kadıköy'deki eczaneler`
+
+Dependencies are split in two:
+
+| file | for | contents |
+|---|---|---|
+| `requirements.txt` | running the app (and the Docker image) | FastAPI, DuckDB, sqlglot, httpx/anthropic, geopandas + pyogrio + shapely for Shapefile/GeoPackage export |
+| `requirements-dev.txt` | building the database and running tests | `-r requirements.txt` plus osmnx, osmium (PBF import), xlrd (TÜİK population), pytest |
+
+To only serve an existing `data/istanbul.duckdb`, `pip install -r requirements.txt` is enough.
+
+### Docker
+
+The image installs only `requirements.txt` and copies a database you have already built:
+
+```bash
+docker build -t geoask-istanbul .
+docker run -p 7860:7860 -e GEMINI_API_KEY=... geoask-istanbul   # http://127.0.0.1:7860
+```
+
+Logs and the answer cache go to `/tmp` (`LOG_PATH`, `ANSWER_CACHE_DIR`), so the container also runs as a
+non-root user (Hugging Face Spaces).
 
 ### Optional: population (TÜİK ADNKS 2025)
 Neighbourhood population comes from TÜİK's Address-Based Population Registration System (ADNKS) 2025 results,

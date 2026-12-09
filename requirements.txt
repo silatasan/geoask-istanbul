@@ -1,12 +1,14 @@
+# Uygulama (sunucu) çalışma zamanı bağımlılıkları. Dockerfile yalnızca bunları kurar.
+# Veri hazırlama (scripts/) ve testler için: requirements-dev.txt
 duckdb>=1.1
-osmnx>=2.0
+fastapi>=0.110
+pydantic>=2.0
+uvicorn[standard]>=0.29
+python-dotenv>=1.0
+sqlglot>=25.0
+httpx>=0.27            # Gemini / OpenAI uyumlu LLM istekleri
+anthropic>=0.40        # yalnızca LLM_PROVIDER=anthropic
+# Shapefile / GeoPackage dışa aktarma (/api/export)
 geopandas>=1.0
 pyogrio>=0.7
-xlrd>=2.0
-fastapi>=0.110
-uvicorn[standard]>=0.29
-anthropic>=0.40
-sqlglot>=25.0
-python-dotenv>=1.0
-pytest>=8.0
-httpx>=0.27
+shapely>=2.0
