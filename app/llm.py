@@ -85,9 +85,10 @@ PLACE LOOKUP (reference places that are not an ilçe or mahalle)
   be anywhere).
 - Only if both stages have no match, fall back to mahalleler.ad_norm / poi.mahalle_norm LIKE, and say in the
   explanation how you interpreted the place name.
-- If the place cannot be found at all, return sql = "" and say exactly which place is missing, quoting its name:
-  "'Kadıköy İskelesi' veride bulunamadı." Never present an empty result without saying that the place was not
-  found.
+- Never decide on your own that a place is missing, even for unfamiliar names: always submit the lookup query
+  first. If it returns 0 rows you are told so and can try the other stage. Only then, if the place still cannot
+  be found, return sql = "" and name the missing place in single quotes:
+  "'Atlantis Meydanı' veride bulunamadı." Never present an empty result without saying the place was not found.
 
 SPARSE REFERENCE DATA
 - OSM coverage of some categories is very incomplete; check the counts in "poi.kategori values" (e.g. toplanma_alani).

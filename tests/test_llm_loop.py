@@ -263,7 +263,8 @@ def test_prompt_place_lookup_rules():
     from app.llm import SYSTEM_TEMPLATE
     assert "(a) yerler" in SYSTEM_TEMPLATE and "(b) named transport stops in poi" in SYSTEM_TEMPLATE
     assert "use (b) FIRST" in SYSTEM_TEMPLATE and "Otherwise use (a) first" in SYSTEM_TEMPLATE
-    assert "veride bulunamadı" in SYSTEM_TEMPLATE
+    assert "'Atlantis Meydanı' veride bulunamadı." in SYSTEM_TEMPLATE
+    assert "always submit the lookup query" in SYSTEM_TEMPLATE  # yerin yokluğuna sorgusuz karar verilmez
     assert "Never locate a place with LIKE on poi.ad_norm:" not in SYSTEM_TEMPLATE  # eski mutlak yasak kalktı
 
 
