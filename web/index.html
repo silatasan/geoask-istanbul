@@ -1256,6 +1256,31 @@ function tipFor(f, pinned) {
 }
 
 /* ---------------- veri hazırlama ---------------- */
+// SQL'in dış sorgusu: içinde SELECT geçen parantezli bölümler (EXISTS, alt sorgular, CTE gövdeleri) atılır.
+function outerSql(sql) {
+  const s = String(sql || "");
+  const drop = [];
+  const stack = [];
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === "'") { const j = s.indexOf("'", i + 1); i = j < 0 ? s.length : j; continue; }  // metin sabiti
+    if (s[i] === "(") stack.push(i);
+    else if (s[i] === ")" && stack.length) {
+      const a = stack.pop();
+      if (/\bselect\b/i.test(s.slice(a, i))) drop.push([a, i]);
+    }
+  }
+  let out = "", at = 0;
+  drop.sort((x, y) => x[0] - y[0]).forEach(([a, b]) => { if (a >= at) { out += s.slice(at, a) + "()"; at = b + 1; } });
+  return out + s.slice(at);
+}
+// Dış sorgunun süzdüğü kategoriler: kategori = 'x' / kategori IN ('x', 'y').
+function outerCategories(sql) {
+  const s = outerSql(sql);
+  const cats = [...s.matchAll(/kategori\s*=\s*'([a-z_]+)'/gi)].map((m) => m[1]);
+  for (const m of s.matchAll(/kategori\s+IN\s*\(([^)]*)\)/gi)) cats.push(...[...m[1].matchAll(/'([a-z_]+)'/g)].map((x) => x[1]));
+  return [...new Set(cats)];
+}
+
 function prepare(data) {
   const res = data.sonuc;
   const fc = res ? res.geojson : EMPTY;
@@ -1263,8 +1288,9 @@ function prepare(data) {
   const vals = feats.map((f) => Number(f.properties.deger));
   const metric = feats.length > 0 && vals.some(Number.isFinite);
 
-  // Kategori sütunu yoksa ve SQL tek bir kategoriye süzüyorsa adsız kayıtlar "Adsız eczane" diye anılır.
-  const sqlCats = [...new Set([...(data.sql || "").matchAll(/kategori\s*=\s*'([a-z_]+)'/gi)].map((m) => m[1]))];
+  // Kategori sütunu yoksa ve dış sorgu tek bir kategoriye süzüyorsa o kategori kullanılır (ikon, renk,
+  // "Adsız eczane"). EXISTS/alt sorgulardaki kategori referans yere aittir ("iskeleye yakın eczaneler").
+  const sqlCats = outerCategories(data.sql);
   if (sqlCats.length === 1) feats.forEach((f) => { if (!filled(f.properties.kategori)) f.properties.__kat = sqlCats[0]; });
 
   // Kategoriler: renk kategorinin grubundan (KAT_IKON); grubu bilinmeyen kategoriler sırayla paletten.
