@@ -19,6 +19,7 @@ from .db import Database
 from .errors import LocationError, RecoverableError
 from .export import ExportError, safe_stem, to_geopackage, to_shapefile_zip
 from .guard import validate
+from .sqlinfo import add_poi_category
 from .llm import (HISTORY_LIMITS, HISTORY_MAX_TURNS, SIMILAR_MIN, AskFailed, LLMProviderError, SqlGenerator,
                   build_system_prompt, create_backend)
 from .schema import build_schema_text
@@ -216,7 +217,12 @@ def ask(body: AskIn, request: Request):
     def execute(sql: str):
         safe = validate(sql)
         _konum_kontrol(safe, konum, body.soru)
-        return safe, db.run(safe)
+        res = db.run(safe)
+        try:  # sonuç poi'den geliyorsa ve kategori kolonu yoksa: ikon ve renk için kategori eklenir
+            add_poi_category(res, safe, db.con)
+        except Exception as e:  # noqa: BLE001 - kategori eklenemezse sonuç yine döner
+            print(f"  ! kategori eklenemedi: {e}")
+        return safe, res
 
     llm_calls: list[dict] = []  # her LLM denemesi: model, süre (ms), sonuç (ok / timeout / 429 / 503 / 404 ...)
     try:
