@@ -249,3 +249,8 @@ them. Disable with `ANSWER_CACHE=0`.
 Python · DuckDB Spatial · sqlglot · FastAPI · Gemini / Claude (pluggable) · MapLibre GL JS · OSMnx · OSRM · OpenStreetMap
 
 Data © OpenStreetMap contributors (ODbL). Population: TÜİK, ADNKS 2025 (via MEDAS). Routing: OSRM on the FOSSGIS server, © OpenStreetMap contributors.
+
+Map icons: [Maki](https://github.com/mapbox/maki) v8.0.0 by Mapbox, released under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain dedication; license text in
+[`web/icons/LICENSE-maki.txt`](web/icons/LICENSE-maki.txt)). The 21 SVGs in `web/icons/` are unmodified; the
+map draws each one in a circle coloured by its category group (CARTOColors "Safe" palette).

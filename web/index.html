@@ -289,6 +289,8 @@
   .item .val.dist { font-weight: var(--fw-medium); color: var(--text-2); font-size: var(--fs-xs); }
   .item .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
   .item .dot.sq { border-radius: 2px; }
+  .item .ico { width: 18px; height: 18px; flex: none; }
+  .lg-row .ico { width: 16px; height: 16px; flex: none; }
   .list-foot { display: flex; justify-content: space-between; align-items: center; padding: var(--sp-2) var(--sp-4);
     border-top: 1px solid var(--border-soft); font-size: var(--fs-xs); }
   .list-foot button { background: none; border: 0; padding: 0; color: var(--accent); font-weight: var(--fw-medium);
@@ -649,13 +651,60 @@ const isHover = ["boolean", ["feature-state", "hover"], false];
 const isSel = ["boolean", ["feature-state", "sel"], false];   // tıklanan / listeden seçilen obje
 const isHot = ["any", isHover, isSel];
 // Noktalar üzerine gelince büyür; seçili nokta en büyük ve çevresinde hale var.
+// İkonu olan noktalar (__ikon) 13,5–14 arasında küçülüp kaybolur, yerini ikon alır (ICON_ZOOM).
+const hasIcon = ["to-boolean", ["get", "__ikon"]];
 const POINT_RADIUS = ["interpolate", ["linear"], ["zoom"],
-  9, ["case", isSel, 7.5, isHover, 6.5, 3.6], 14, ["case", isSel, 12.5, isHover, 11, 7.5]];
+  9, ["case", isSel, 7.5, isHover, 6.5, 3.6],
+  13.5, ["case", isSel, 11.5, isHover, 10, 6.5],
+  14, ["case", hasIcon, 0, isSel, 12.5, isHover, 11, 7.5]];
+const POINT_STROKE = ["interpolate", ["linear"], ["zoom"],
+  13.5, ["case", isSel, 3, isHover, 2.5, 1.5], 14, ["case", hasIcon, 0, isSel, 3, isHover, 2.5, 1.5]];
 const HALO_RADIUS = ["interpolate", ["linear"], ["zoom"], 9, 14, 14, 22];
+// Hale: seçili obje; ikon zoomunda üzerine gelinen obje de (ikonun boyutu feature-state ile değişemez).
+const HALO_OPACITY = ["interpolate", ["linear"], ["zoom"],
+  13.5, ["case", isSel, 0.18, 0], 14, ["case", isSel, 0.24, isHover, 0.16, 0]];
+const HALO_STROKE_OPACITY = ["interpolate", ["linear"], ["zoom"],
+  13.5, ["case", isSel, 0.7, 0], 14, ["case", isSel, 0.9, isHover, 0.6, 0]];
 // Yumuşak kamera: yavaş başlar, yavaş durur.
 const EASE_IO = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 // Kategoriler: CARTOColors "Safe" (renk körlüğüne uygun nitel palet).
 const CAT_COLORS = ["#88CCEE", "#CC6677", "#DDCC77", "#117733", "#332288", "#AA4499", "#44AA99", "#999933"];
+// POI ikonları: 8 grup, renkleri yukarıdaki "Safe" paletinden. Açık iki renkte (#88CCEE, #DDCC77) beyaz sembolün
+// kontrastı ~1,7–1,8:1 kalır; okunabilsin diye bu ikisinde sembol koyu çizilir.
+const GRUPLAR = {
+  saglik: { ad: "Sağlık", renk: CAT_COLORS[1] },
+  egitim: { ad: "Eğitim", renk: CAT_COLORS[2], koyu: true },
+  ulasim: { ad: "Ulaşım", renk: CAT_COLORS[4] },
+  yeme: { ad: "Yeme-içme", renk: CAT_COLORS[5] },
+  ibadet: { ad: "İbadet", renk: CAT_COLORS[6] },
+  kamu: { ad: "Kamu hizmeti", renk: CAT_COLORS[0], koyu: true },
+  yesil: { ad: "Yeşil alan", renk: CAT_COLORS[3] },
+  alisveris: { ad: "Alışveriş", renk: CAT_COLORS[7] },
+};
+// Kategori → [Mapbox Maki ikonu (web/icons/, CC0), grup]
+const KAT_IKON = {
+  okul: ["school", "egitim"], anaokulu: ["school", "egitim"], universite: ["college", "egitim"],
+  kutuphane: ["library", "egitim"],
+  hastane: ["hospital", "saglik"], saglik_merkezi: ["doctor", "saglik"], eczane: ["pharmacy", "saglik"],
+  itfaiye: ["fire-station", "kamu"], polis: ["police", "kamu"], toplanma_alani: ["shelter", "kamu"],
+  akaryakit: ["fuel", "ulasim"], metro_istasyonu: ["rail-metro", "ulasim"], tren_istasyonu: ["rail", "ulasim"],
+  tramvay_duragi: ["rail-light", "ulasim"], funikuler: ["aerialway", "ulasim"], otobus_duragi: ["bus", "ulasim"],
+  metrobus_duragi: ["bus", "ulasim"],
+  kafe: ["cafe", "yeme"], restoran: ["restaurant", "yeme"],
+  cami: ["religious-muslim", "ibadet"], diger_ibadethane: ["place-of-worship", "ibadet"],
+  park: ["park", "yesil"], market: ["grocery", "alisveris"],
+};
+const katRenk = (k) => (KAT_IKON[k] ? GRUPLAR[KAT_IKON[k][1]].renk : null);
+const ICON_ZOOM = 14;      // bu zoomdan itibaren noktalar yerine ikonlar (13,5–14 arası geçiş)
+const ICON_CSS = 26;       // ikon çapı (CSS px); bitmap 2 kat çözünürlükte üretilir (pixelRatio 2)
+const ikonURL = {};        // kategori → PNG data URL (lejant ve liste için)
+function ikonImg(k) {
+  const img = el("img", "ico");
+  img.src = ikonURL[k];
+  img.alt = "";
+  img.setAttribute("aria-hidden", "true");
+  return img;
+}
 const OTHER = cssVar("--gray-400");
 // Rota: vurgunun koyu tonu + beyaz dış çizgi (noktalardan ayırt edilsin).
 const ROUTE = ACCENT_STRONG;
@@ -694,23 +743,81 @@ map.once("style.load", () => {
   map.addLayer({ id: "route-line", type: "line", source: "route", filter: isLine,
     layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": ROUTE, "line-width": 5 } });
   map.addLayer({ id: "res-sel", type: "circle", source: "res", filter: isPoint,
-    paint: { "circle-radius": HALO_RADIUS, "circle-color": ACCENT, "circle-opacity": ["case", isSel, 0.18, 0],
-             "circle-stroke-color": ACCENT, "circle-stroke-width": 1.5, "circle-stroke-opacity": ["case", isSel, 0.7, 0] } });
+    paint: { "circle-radius": HALO_RADIUS, "circle-color": ACCENT, "circle-opacity": HALO_OPACITY,
+             "circle-stroke-color": ACCENT, "circle-stroke-width": 1.5, "circle-stroke-opacity": HALO_STROKE_OPACITY } });
   map.addLayer({ id: "res-point", type: "circle", source: "res", filter: isPoint,
     paint: { "circle-radius": POINT_RADIUS, "circle-color": ACCENT,
-             "circle-stroke-color": "#ffffff", "circle-stroke-width": ["case", isSel, 3, isHover, 2.5, 1.5] } });
+             "circle-stroke-color": "#ffffff", "circle-stroke-width": POINT_STROKE } });
+  // İkonlar: noktalarda kendi yerinde, alan POI'lerinde (park, okul bahçesi) temsil noktasında. Hiçbiri
+  // çakışma yüzünden gizlenmez. Görüntüler yüklenmeden katman eklenmez (eksik görüntü uyarısı olmasın).
+  map.addSource("res-icon", { type: "geojson", data: EMPTY });
+  // Rota hedefi: uzakta beyaz nokta; ikon zoomunda ikonun çevresinde halka (ikon içinde görünür).
   map.addLayer({ id: "route-end", type: "circle", source: "route", filter: isPoint,
-    paint: { "circle-radius": 6, "circle-color": "#ffffff", "circle-stroke-color": ROUTE, "circle-stroke-width": 3.5 } });
+    paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 13.5, 6, 14, ICON_CSS / 2 + 3],
+             "circle-color": "#ffffff", "circle-opacity": ["interpolate", ["linear"], ["zoom"], 13.5, 1, 14, 0],
+             "circle-stroke-color": ROUTE, "circle-stroke-width": 3.5 } });
 
   for (const id of ["res-fill", "res-point"]) {
     map.on("mousemove", id, (e) => hover(e));
     map.on("mouseleave", id, () => unhover());
   }
-  mapReady = true;
-  resolveMapReady();
-  if (pending) { draw(pending); pending = null; }
-  loadMahalleler();
+  loadIcons().catch((e) => console.warn("POI ikonları yüklenemedi; noktalar gösterilecek.", e)).finally(() => {
+    if (map.hasImage("kat-eczane")) {
+      map.addLayer({ id: "res-icon", type: "symbol", source: "res-icon",
+        layout: { "icon-image": ["concat", "kat-", ["get", "k"]], "icon-allow-overlap": true,
+                  "icon-ignore-placement": true, "icon-padding": 0 },
+        paint: { "icon-opacity": ["interpolate", ["linear"], ["zoom"], ICON_ZOOM - 0.5, 0, ICON_ZOOM, 0] } },
+        "route-end");
+      map.on("mousemove", "res-icon", (e) => hover(e));
+      map.on("mouseleave", "res-icon", () => unhover());
+    }
+    mapReady = true;
+    resolveMapReady();
+    if (pending) { draw(pending); pending = null; }
+    loadMahalleler();
+  });
 });
+
+/* ---------------- POI ikonları ---------------- */
+// Her kategori için: grup renginde, beyaz kenarlı daire + Maki sembolü. 2 kat çözünürlükte (pixelRatio 2)
+// bitmap olarak üretilir; yüksek çözünürlüklü ekranlarda bulanık görünmez.
+async function loadIcons() {
+  const adlar = [...new Set(Object.values(KAT_IKON).map(([ikon]) => ikon))];
+  const svg = Object.fromEntries(await Promise.all(adlar.map(async (ad) => {
+    const r = await fetch(`icons/${ad}.svg`);
+    if (!r.ok) throw new Error(`icons/${ad}.svg: ${r.status}`);
+    return [ad, await r.text()];
+  })));
+  await Promise.all(Object.entries(KAT_IKON).map(async ([kat, [ikon, grup]]) => {
+    const { data, url } = await rasterIcon(svg[ikon], GRUPLAR[grup]);
+    map.addImage(`kat-${kat}`, data, { pixelRatio: 2 });
+    ikonURL[kat] = url;
+  }));
+}
+
+function rasterIcon(svgText, grup) {
+  const S = 2, D = ICON_CSS * S;
+  const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
+  const ser = new XMLSerializer();
+  const glyph = [...doc.documentElement.children].map((n) => ser.serializeToString(n)).join("");
+  const off = (ICON_CSS - 15) / 2;   // Maki: 15×15 viewBox, dairenin ortasına
+  const src = `<svg xmlns="http://www.w3.org/2000/svg" width="${D}" height="${D}" viewBox="0 0 ${ICON_CSS} ${ICON_CSS}">`
+    + `<circle cx="${ICON_CSS / 2}" cy="${ICON_CSS / 2}" r="${ICON_CSS / 2 - 1.25}" fill="${grup.renk}" `
+    + `stroke="#ffffff" stroke-width="2"/>`
+    + `<g transform="translate(${off} ${off})" fill="${grup.koyu ? INK : "#ffffff"}">${glyph}</g></svg>`;
+  return new Promise((resolve, reject) => {
+    const img = new Image(D, D);
+    img.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = c.height = D;
+      const g = c.getContext("2d");
+      g.drawImage(img, 0, 0, D, D);
+      resolve({ data: g.getImageData(0, 0, D, D), url: c.toDataURL("image/png") });
+    };
+    img.onerror = () => reject(new Error("ikon çizilemedi"));
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(src);
+  });
+}
 
 // Üzerine gelince açılan geçici kart ve tıklayınca sabitlenen kart ("Yol tarifi" düğmesi bunda).
 const tipPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 12, maxWidth: "none" });
@@ -745,8 +852,10 @@ function setHover(id) {
 }
 
 function hover(e) {
-  const f = e.features[0];
-  if (!f) return;
+  const hit = e.features[0];
+  if (!hit) return;
+  // İkon katmanının objesinde yalnızca kategori var; kart için sonuçtaki asıl obje kullanılır.
+  const f = (current && current.fc.features[hit.id]) || hit;
   map.getCanvas().style.cursor = picking ? "crosshair" : "pointer";
   setHover(f.id);
   if (f.id === pinnedId) { tipPopup.remove(); return; }  // sabit kart zaten açık
@@ -848,7 +957,7 @@ map.on("click", (e) => {
   }
   if (!mapReady) return;
   // Önce sonuç objeleri; boş yere tıklanınca (yakın zoomda) altındaki mahallenin karnesi.
-  const hit = current ? map.queryRenderedFeatures(e.point, { layers: ["res-point", "res-fill"] })[0] : null;
+  const hit = current ? map.queryRenderedFeatures(e.point, { layers: resLayers() })[0] : null;
   if (hit) {
     const f = current.fc.features[hit.id];  // kırpılmamış özgün geometri
     pin(f, f.geometry.type === "Point" ? f.geometry.coordinates : e.lngLat);
@@ -1155,11 +1264,23 @@ function prepare(data) {
   const sqlCats = [...new Set([...(data.sql || "").matchAll(/kategori\s*=\s*'([a-z_]+)'/gi)].map((m) => m[1]))];
   if (sqlCats.length === 1) feats.forEach((f) => { if (!filled(f.properties.kategori)) f.properties.__kat = sqlCats[0]; });
 
-  // Kategoriler: birden fazlaysa (ve deger yoksa) her biri ayrı renk alır
+  // Kategoriler: renk kategorinin grubundan (KAT_IKON); grubu bilinmeyen kategoriler sırayla paletten.
   const catCount = new Map();
   feats.forEach((f) => { const k = f.properties.kategori; if (filled(k)) catCount.set(k, (catCount.get(k) || 0) + 1); });
   const cats = [...catCount.entries()].sort((a, b) => b[1] - a[1]);
-  const catColor = new Map(cats.map(([k], i) => [k, CAT_COLORS[i] || OTHER]));
+  let free = 0;
+  const catColor = new Map(cats.map(([k]) => [k, katRenk(k) || CAT_COLORS[free++] || OTHER]));
+  // Değer (deger) yoksa ikonu olan kategorideki her obje ikonla gösterilir (__ikon = kategori).
+  // SQL'den çıkarılan kategori (__kat) yalnızca noktalara ve poi tablosundan gelen alanlara uygulanır
+  // ("eczanesi olmayan mahalleler" gibi bir sonuçta mahalle poligonları eczane ikonu almasın).
+  const fromPoi = geomTable(data.sql) === "poi";
+  if (!metric) {
+    feats.forEach((f) => {
+      const own = filled(f.properties.kategori);
+      const k = own ? f.properties.kategori : f.properties.__kat;
+      if (KAT_IKON[k] && f.geometry && (own || fromPoi || isPointGeom(f.geometry))) f.properties.__ikon = k;
+    });
+  }
 
   const types = new Set(feats.map((f) => f.geometry && f.geometry.type));
   const st = { fc: { type: "FeatureCollection", features: feats }, ranked: [], metric,
@@ -1247,8 +1368,21 @@ function colorExpr(st) {
     expr.push(OTHER);
     return expr;
   }
-  return ACCENT;
+  // Tek kategori: grubunun rengi (kategori sütunu yoksa SQL'in süzdüğü kategori, __kat); bilinmiyorsa vurgu rengi.
+  const ikonlu = st.fc.features.find((f) => f.properties.__ikon);
+  const tek = st.cats.length ? st.cats[0][0] : ikonlu && ikonlu.properties.__ikon;
+  return katRenk(tek) || ACCENT;
 }
+
+// İkon kaynağı: ikonu olan her obje için bir nokta (alanlarda temsil noktası); id sonuçtakiyle aynı.
+function iconFeatures(st) {
+  return { type: "FeatureCollection", features: st.fc.features.filter((f) => f.properties.__ikon).map((f) => ({
+    type: "Feature", id: f.id, properties: { k: f.properties.__ikon },
+    geometry: { type: "Point", coordinates: repPoint(f.geometry) } })) };
+}
+
+// Sonuç katmanları (üzerine gelme / tıklama); ikon katmanı ikonlar yüklenemediyse yoktur.
+const resLayers = () => (map.getLayer("res-icon") ? ["res-icon", "res-point", "res-fill"] : ["res-point", "res-fill"]);
 
 function draw(st) {
   current = st;
@@ -1259,13 +1393,18 @@ function draw(st) {
   clearRoute();  // rota eski sonucun objesine aitti
   setResultOpacity(0, 0, 0);   // yeni sonuç görünmez başlar, yüklenince yumuşakça belirir
   map.getSource("res").setData(st.fc);
+  map.getSource("res-icon").setData(iconFeatures(st));
 
   const color = colorExpr(st);
   st.color = color;
+  // Kategori rengi (grup rengi) kullanılıyorsa çizgi ve üzerine gelme rengi de ona uyar.
+  const katli = !st.metric && color !== ACCENT;
   map.setPaintProperty("res-fill", "fill-color", color);
-  map.setPaintProperty("res-line", "line-color", st.metric || st.multiCat ? "#ffffff" : ACCENT_STRONG);
+  map.setPaintProperty("res-line", "line-color", st.metric || st.multiCat ? "#ffffff" : katli ? color : ACCENT_STRONG);
   map.setPaintProperty("res-line", "line-width", st.metric || st.multiCat ? 0.6 : 1.2);
-  map.setPaintProperty("res-point", "circle-color", ["case", isHot, ACCENT_STRONG, color]);
+  map.setPaintProperty("res-point", "circle-color", katli ? color : ["case", isHot, ACCENT_STRONG, color]);
+  map.setPaintProperty("res-sel", "circle-color", katli ? color : ACCENT);
+  map.setPaintProperty("res-sel", "circle-stroke-color", katli ? color : ACCENT);
   fadeInResults(st.metric || st.multiCat ? 0.82 : 0.38);
   renderCard(st);
   fitResults(st);
@@ -1279,6 +1418,11 @@ function setResultOpacity(fill, other, dur) {
     map.setPaintProperty(l, p + "-transition", tr);
     map.setPaintProperty(l, p, v);
   });
+  if (map.getLayer("res-icon")) {   // ikonlar yalnızca yakında: 13,5'te 0, 14'te tam
+    map.setPaintProperty("res-icon", "icon-opacity-transition", tr);
+    map.setPaintProperty("res-icon", "icon-opacity",
+                         ["interpolate", ["linear"], ["zoom"], ICON_ZOOM - 0.5, 0, ICON_ZOOM, other]);
+  }
 }
 let fadeSeq = 0;
 function fadeInResults(fill) {
@@ -1472,7 +1616,7 @@ function setMahSel(id) {
 // Üzerine gelince mahalle adı; sonuç objeleri ve konum seçimi önceliklidir.
 map.on("mousemove", (e) => {
   if (!mapReady || mahState !== "ok") return;
-  const onRes = current && map.queryRenderedFeatures(e.point, { layers: ["res-point", "res-fill"] }).length;
+  const onRes = current && map.queryRenderedFeatures(e.point, { layers: resLayers() }).length;
   const m = picking || onRes ? null : mahAt(e.point);
   setMahHover(m ? m.id : null);
   if (!m) { mahTip.remove(); if (!onRes && !picking) map.getCanvas().style.cursor = ""; return; }
@@ -1666,7 +1810,9 @@ function renderList(st) {
     const p = f.properties;
     const row = el("div", "item");
     row.dataset.id = f.id;
-    if (st.multiCat) {
+    if (p.__ikon && ikonURL[p.__ikon]) {
+      row.appendChild(ikonImg(p.__ikon));
+    } else if (st.multiCat) {
       const d = el("i", "dot" + (st.polys ? " sq" : ""));
       d.style.background = st.catColor.get(p.kategori) || OTHER;
       row.appendChild(d);
@@ -1739,9 +1885,13 @@ function renderLegend(st) {
     const cats = el("div", "lg-cats");
     st.cats.forEach(([k, count]) => {
       const r = el("span", "lg-row");
-      const sw = el("i", st.polys ? "sq" : "");
-      sw.style.background = st.catColor.get(k);
-      r.appendChild(sw);
+      if (ikonURL[k]) {
+        r.appendChild(ikonImg(k));   // haritadaki ikonun aynısı
+      } else {
+        const sw = el("i", st.polys ? "sq" : "");
+        sw.style.background = st.catColor.get(k);
+        r.appendChild(sw);
+      }
       r.appendChild(el("span", null, katAd(k)));
       r.appendChild(el("span", null, fmt(count)));
       cats.appendChild(r);
@@ -2209,7 +2359,7 @@ $("new").onclick = () => {
   unhover();
   pinPopup.remove();
   clearRoute();
-  if (mapReady) map.getSource("res").setData(EMPTY);
+  if (mapReady) { map.getSource("res").setData(EMPTY); map.getSource("res-icon").setData(EMPTY); }
   $("card").classList.remove("show");
   history.replaceState(null, "", location.pathname);
   map.flyTo({ center: [29.0, 41.04], zoom: 9.4, duration: 700 });
