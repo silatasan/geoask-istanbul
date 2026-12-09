@@ -403,8 +403,63 @@
   .route-note.loading { color: var(--text-2); }
   .route-note.err { color: var(--error); border-color: var(--error-line); background: var(--error-bg); }
 
+  /* ---- mahalle karnesi ---- */
+  .mtip { padding: 6px var(--sp-3); font-size: var(--fs-xs); line-height: 1.35; }
+  .mtip b { display: block; font-weight: var(--fw-semi); color: var(--text); }
+  .mtip span { color: var(--text-3); }
+  #karne { position: absolute; top: 68px; right: var(--sp-4); width: 320px; max-height: calc(100% - 150px);
+    display: none; flex-direction: column; background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--r-lg); box-shadow: var(--shadow-lg); z-index: 3; overflow: hidden; }
+  #karne.show { display: flex; animation: card-in 320ms var(--ease) both; }
+  .kr-head { display: flex; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-3) var(--sp-2) var(--sp-2) var(--sp-4); }
+  .kr-head .tt { flex: 1; min-width: 0; }
+  .kr-kicker { font-size: var(--fs-meta); font-weight: var(--fw-semi); letter-spacing: .06em; text-transform: uppercase;
+    color: var(--text-3); }
+  .kr-name { font-size: var(--fs-body); font-weight: var(--fw-semi); line-height: var(--lh-tight); margin-top: 2px; }
+  .kr-sub { font-size: var(--fs-xs); color: var(--text-3); margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .kr-body { overflow-y: auto; padding: 0 var(--sp-4) var(--sp-4); min-height: 0; }
+  .kr-score { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3) 0;
+    border-top: 1px solid var(--border-soft); border-bottom: 1px solid var(--border-soft); }
+  .kr-num { flex: none; white-space: nowrap; font-size: 44px; font-weight: var(--fw-semi); line-height: 1;
+    letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .kr-num small { font-size: var(--fs-sm); font-weight: var(--fw-regular); color: var(--text-3); letter-spacing: 0; }
+  .kr-rank { font-size: var(--fs-sm); color: var(--text-2); line-height: 1.4; }
+  .kr-rank strong { color: var(--text); font-weight: var(--fw-semi); }
+  .kr-badge { display: inline-block; margin-bottom: var(--sp-1); padding: 1px var(--sp-2); border-radius: var(--r-full);
+    font-size: var(--fs-meta); font-weight: var(--fw-semi); }
+  .kr-badge.iyi, .kr-row .cls.iyi { color: var(--success); } .kr-badge.iyi { background: var(--success-bg); }
+  .kr-badge.orta, .kr-row .cls.orta { color: var(--warning); } .kr-badge.orta { background: var(--warning-bg); }
+  .kr-badge.zayif, .kr-row .cls.zayif { color: var(--error); } .kr-badge.zayif { background: var(--error-bg); }
+  .kr-rows { margin-top: var(--sp-2); }
+  .kr-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px var(--sp-3); padding: 5px 0; }
+  .kr-row .nm { font-size: var(--fs-xs); color: var(--text-2); min-width: 0; }
+  .kr-row .val { font-size: var(--fs-xs); font-weight: var(--fw-semi); text-align: right; font-variant-numeric: tabular-nums; }
+  .kr-row .cls { font-size: var(--fs-meta); font-weight: var(--fw-semi); width: 34px; text-align: right; }
+  .kr-bar { position: relative; height: 6px; border-radius: 3px; background: var(--gray-100); }
+  .kr-bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; }
+  .kr-bar i.iyi { background: var(--success); } .kr-bar i.orta { background: #d08a2e; } .kr-bar i.zayif { background: var(--error); }
+  .kr-bar b { position: absolute; left: 50%; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px;
+    background: var(--gray-700); }
+  .kr-key { display: flex; align-items: center; gap: 6px; margin-top: var(--sp-1); font-size: var(--fs-meta); color: var(--text-3); }
+  .kr-key b { width: 2px; height: 10px; border-radius: 1px; background: var(--gray-700); flex: none; }
+  .kr-foot { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--border-soft); }
+  .kr-ilce { font-size: var(--fs-sm); color: var(--text-2); margin-bottom: var(--sp-3); }
+  .kr-ilce strong { color: var(--text); font-weight: var(--fw-semi); }
+  .kr-ask { width: 100%; display: flex; align-items: center; justify-content: center; gap: var(--sp-2); padding: var(--sp-2) 0;
+    border: 1px solid var(--accent); border-radius: var(--r-sm); background: var(--accent); color: var(--on-accent);
+    font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semi); cursor: pointer; }
+  .kr-ask:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
+  .kr-note { margin-top: var(--sp-3); font-size: var(--fs-meta); color: var(--text-3); line-height: 1.45; }
+  .kr-msg { padding: var(--sp-4) 0; font-size: var(--fs-sm); color: var(--text-3); }
+  .kr-msg.err { color: var(--error); }
+
   .sheet-grip { display: none; }
   @media (max-width: 760px) {
+    /* karne: alttan açılan sayfa, sohbet sayfasının üstünde */
+    #karne { position: fixed; top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 72%; z-index: 10;
+      border-radius: 16px 16px 0 0; box-shadow: 0 -6px 24px rgba(16, 24, 40, .18); }
+    #karne.show { animation: sheet-up 260ms var(--ease) both; }
+    @keyframes sheet-up { from { opacity: 0; transform: translateY(32px); } }
     /* harita tam ekran; sohbet alttan açılan sayfa (bottom sheet) */
     #app { display: block; position: relative; }
     #stage { position: absolute; inset: 0; }
@@ -457,6 +512,19 @@
         <div class="list-foot" id="list-foot"><button type="button" id="list-more"></button><span id="list-note"></span></div>
         <div id="card-dl"></div>
       </div>
+    </aside>
+    <aside id="karne" aria-live="polite" aria-labelledby="kr-name">
+      <div class="kr-head">
+        <div class="tt">
+          <div class="kr-kicker">Mahalle karnesi</div>
+          <div class="kr-name" id="kr-name"></div>
+          <div class="kr-sub" id="kr-sub"></div>
+        </div>
+        <button class="icon-btn" id="kr-close" type="button" title="Karneyi kapat" aria-label="Karneyi kapat">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
+      </div>
+      <div class="kr-body" id="kr-body"></div>
     </aside>
     <div id="loc">
       <!-- tek araç çubuğu: başlangıç konumu | yol tarifi türü -->
@@ -588,11 +656,20 @@ const OTHER = cssVar("--gray-400");
 // Rota: vurgunun koyu tonu + beyaz dış çizgi (noktalardan ayırt edilsin).
 const ROUTE = ACCENT_STRONG;
 const isMobile = () => window.matchMedia("(max-width: 760px)").matches;
+const MAH_MINZOOM = 12;   // mahalle sınırları bu zoomdan itibaren görünür ve tıklanır
 let mapReady = false, pending = null, resolveMapReady;
 const mapReadyP = new Promise((r) => { resolveMapReady = r; });
 
 // Katmanlar stil yüklenince eklenir; altlık karolarının hepsinin inmesini ("load") beklemeye gerek yok.
 map.once("style.load", () => {
+  // Mahalle sınırları (karne için): sonuç katmanlarının altında, yalnızca yakında görünür.
+  map.addSource("mah", { type: "geojson", data: EMPTY });
+  map.addLayer({ id: "mah-fill", type: "fill", source: "mah", minzoom: MAH_MINZOOM,
+    paint: { "fill-color": ACCENT, "fill-opacity": ["case", isSel, 0.10, isHover, 0.06, 0] } });
+  map.addLayer({ id: "mah-line", type: "line", source: "mah", minzoom: MAH_MINZOOM,
+    paint: { "line-color": cssVar("--gray-500"), "line-width": 0.7, "line-opacity": 0.55 } });
+  map.addLayer({ id: "mah-sel", type: "line", source: "mah", minzoom: MAH_MINZOOM,
+    paint: { "line-color": ACCENT_STRONG, "line-width": 2.5, "line-opacity": ["case", isSel, 1, 0] } });
   map.addSource("res", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "res-fill", type: "fill", source: "res", filter: isPoly,
     paint: { "fill-color": ACCENT, "fill-opacity": 0.3 } });
@@ -622,6 +699,7 @@ map.once("style.load", () => {
   mapReady = true;
   resolveMapReady();
   if (pending) { draw(pending); pending = null; }
+  loadMahalleler();
 });
 
 // Üzerine gelince açılan geçici kart ve tıklayınca sabitlenen kart ("Yol tarifi" düğmesi bunda).
@@ -750,6 +828,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (picking) setPicking(false);
   else if (pinnedId !== null) pinPopup.remove();
+  else if (karneId !== null) closeKarne();
 });
 map.on("click", (e) => {
   if (picking) {
@@ -757,11 +836,17 @@ map.on("click", (e) => {
     setPicking(false);
     return;
   }
-  if (!mapReady || !current) return;
-  const hit = map.queryRenderedFeatures(e.point, { layers: ["res-point", "res-fill"] })[0];
-  if (!hit) { pinPopup.remove(); return; }
-  const f = current.fc.features[hit.id];  // kırpılmamış özgün geometri
-  pin(f, f.geometry.type === "Point" ? f.geometry.coordinates : e.lngLat);
+  if (!mapReady) return;
+  // Önce sonuç objeleri; boş yere tıklanınca (yakın zoomda) altındaki mahallenin karnesi.
+  const hit = current ? map.queryRenderedFeatures(e.point, { layers: ["res-point", "res-fill"] })[0] : null;
+  if (hit) {
+    const f = current.fc.features[hit.id];  // kırpılmamış özgün geometri
+    pin(f, f.geometry.type === "Point" ? f.geometry.coordinates : e.lngLat);
+    return;
+  }
+  pinPopup.remove();
+  const m = mahAt(e.point);
+  if (m) openKarne(m.id);
 });
 
 /* ---------------- yol tarifi ---------------- */
@@ -1206,7 +1291,8 @@ function fitResults(st) {
 
 function mapPadding() {
   // sol: sonuç paneli (sol alt), üst: araç çubuğu, mobilde alt: açılır kart
-  if (!isMobile()) return { top: 80, bottom: 50, left: 340, right: 60 };
+  // sağ: açık mahalle karnesi
+  if (!isMobile()) return { top: 80, bottom: 50, left: 340, right: $("karne").classList.contains("show") ? 360 : 60 };
   // mobil: üstte araç çubuğu + kapalı kart, altta sohbet sayfası
   const sheet = $("side").getBoundingClientRect().height;
   const bottom = Math.min(sheet + 20, Math.max(40, window.innerHeight - 260));
@@ -1302,7 +1388,8 @@ async function exportServer(data, format, btn, note) {
   }
 }
 
-function exportMenu(data) {
+// server=false: yalnızca tarayıcıda üretilen biçimler (GeoJSON, CSV); SQL'i olmayan veriler için (ör. karne).
+function exportMenu(data, { server = true } = {}) {
   const res = data.sonuc;
   const geo = !!(res && res.geojson && res.geojson.features.length);
   const box = el("details", "dl");
@@ -1326,13 +1413,205 @@ function exportMenu(data) {
   const hasRows = !!(res && res.row_count);
   add("CSV", "Excel için: noktalı virgül ayraç, ondalık virgül; nokta için lon/lat, alan için WKT", hasRows, () =>
     saveBlob(new Blob([GeoExport.toCSV(res)], { type: "text/csv;charset=utf-8" }), `${GeoExport.fileStem(data)}.csv`));
-  add("Shapefile", "ArcGIS Pro / QGIS için .zip (her geometri tipi ayrı katman)", geo && !!data.sql,
-      (b) => exportServer(data, "shp", b, note));
-  add("GeoPackage", "ArcGIS Pro / QGIS için tek dosya (.gpkg)", geo && !!data.sql,
-      (b) => exportServer(data, "gpkg", b, note));
+  if (server) {
+    add("Shapefile", "ArcGIS Pro / QGIS için .zip (her geometri tipi ayrı katman)", geo && !!data.sql,
+        (b) => exportServer(data, "shp", b, note));
+    add("GeoPackage", "ArcGIS Pro / QGIS için tek dosya (.gpkg)", geo && !!data.sql,
+        (b) => exportServer(data, "gpkg", b, note));
+  }
   opts.appendChild(note);
   box.appendChild(opts);
   return box;
+}
+
+/* ---------------- mahalle karnesi ---------------- */
+// Sınırlar (/api/mahalleler, ~1,4 MB) ilk kez yakın zooma gelince bir kez indirilir.
+let mahState = "none";          // none | loading | ok | err
+let mahHoverId = null, mahSelId = null, karneId = null, karneSeq = 0;
+const mahTip = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10, maxWidth: "none" });
+
+function loadMahalleler() {
+  if (mahState !== "none" || map.getZoom() < MAH_MINZOOM - 0.5) return;
+  mahState = "loading";
+  fetch("/api/mahalleler")
+    .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then((fc) => { map.getSource("mah").setData(fc); mahState = "ok"; })
+    .catch(() => { mahState = "none"; });   // bir sonraki harekette yeniden denenir
+}
+map.on("moveend", () => { if (mapReady) loadMahalleler(); });
+
+function mahAt(point) {
+  if (!mapReady || mahState !== "ok" || map.getZoom() < MAH_MINZOOM) return null;
+  return map.queryRenderedFeatures(point, { layers: ["mah-fill"] })[0] || null;
+}
+function setMahState(id, key, prev) {
+  if (prev !== null) map.setFeatureState({ source: "mah", id: prev }, { [key]: false });
+  if (id !== null) map.setFeatureState({ source: "mah", id }, { [key]: true });
+}
+function setMahHover(id) {
+  if (id === mahHoverId) return;
+  setMahState(id, "hover", mahHoverId);
+  mahHoverId = id;
+}
+function setMahSel(id) {
+  if (!mapReady || id === mahSelId) return;
+  setMahState(id, "sel", mahSelId);
+  mahSelId = id;
+}
+
+// Üzerine gelince mahalle adı; sonuç objeleri ve konum seçimi önceliklidir.
+map.on("mousemove", (e) => {
+  if (!mapReady || mahState !== "ok") return;
+  const onRes = current && map.queryRenderedFeatures(e.point, { layers: ["res-point", "res-fill"] }).length;
+  const m = picking || onRes ? null : mahAt(e.point);
+  setMahHover(m ? m.id : null);
+  if (!m) { mahTip.remove(); if (!onRes && !picking) map.getCanvas().style.cursor = ""; return; }
+  map.getCanvas().style.cursor = "pointer";
+  const box = el("div", "mtip");
+  box.appendChild(el("b", null, m.properties.ad));
+  box.appendChild(el("span", null, m.properties.ilce + (m.properties.skor != null ? ` · skor ${fmt0(m.properties.skor)}` : "")));
+  mahTip.setLngLat(e.lngLat).setDOMContent(box).addTo(map);
+});
+map.getCanvas().addEventListener("mouseleave", () => { mahTip.remove(); if (mapReady) setMahHover(null); });
+
+const SINIF_AD = { iyi: "iyi", orta: "orta", zayif: "zayıf" };
+const fmtMetric = (m) => (m.deger == null ? "—" : m.birim === "m" ? fmtDist(m.deger) : fmt(m.deger));
+const fmtMedian = (v, m) => (v == null ? "—" : m.birim === "m" ? fmtDist(v) : fmt(v));
+
+async function openKarne(id) {
+  const seq = ++karneSeq;
+  karneId = id;
+  setMahSel(id);
+  mahTip.remove();
+  const box = $("karne");
+  if (isMobile()) setSheet(false);   // iki alt sayfa üst üste binmesin
+  box.classList.add("show");
+  $("kr-body").textContent = "";
+  $("kr-body").appendChild(el("div", "kr-msg", "Karne yükleniyor…"));
+  try {
+    const r = await fetch(`/api/karne/${id}`);
+    if (!r.ok) {
+      let msg = `Karne alınamadı (${r.status}).`;
+      try { const j = await r.json(); if (typeof j.detail === "string") msg = j.detail; } catch (e) { /* düz metin */ }
+      throw new Error(msg);
+    }
+    const k = await r.json();
+    if (seq === karneSeq) renderKarne(k);
+  } catch (e) {
+    if (seq !== karneSeq) return;
+    $("kr-body").textContent = "";
+    $("kr-body").appendChild(el("div", "kr-msg err", e.message || "Sunucuya ulaşılamadı."));
+  }
+}
+
+function closeKarne() {
+  karneSeq++;
+  karneId = null;
+  setMahSel(null);
+  $("karne").classList.remove("show");
+}
+$("kr-close").onclick = () => closeKarne();
+
+function renderKarne(k) {
+  $("kr-name").textContent = k.ad;
+  const sub = [k.ilce];
+  if (k.nufus != null) sub.push(`${fmt(k.nufus)} kişi`);
+  if (k.alan_km2 != null) sub.push(`${fmt(k.alan_km2)} km²`);
+  $("kr-sub").textContent = sub.join(" · ");
+  const body = $("kr-body");
+  body.textContent = "";
+
+  // Büyük skor + İstanbul sırası
+  const sc = el("div", "kr-score");
+  const num = el("div", "kr-num");
+  if (k.erisim_skoru == null) {
+    num.textContent = "—";
+    sc.appendChild(num);
+    sc.appendChild(el("div", "kr-rank", "Skor hesaplanamadı: bu mahallenin nüfus ya da mesafe verisi eksik."));
+  } else {
+    num.textContent = fmt0(k.erisim_skoru);
+    num.appendChild(el("small", null, " / 100"));
+    num.title = "Erişim skoru (0–100)";
+    sc.appendChild(num);
+    const rk = el("div", "kr-rank");
+    rk.appendChild(el("span", "kr-badge " + k.sinif, SINIF_AD[k.sinif] || k.sinif));
+    rk.appendChild(document.createElement("br"));
+    rk.appendChild(document.createTextNode(`${fmt(k.istanbul_toplam)} mahalle içinde `));
+    rk.appendChild(el("strong", null, `${fmt(k.istanbul_sira)}.`));
+    sc.appendChild(rk);
+  }
+  body.appendChild(sc);
+
+  // Metrik satırları: değer, İstanbul'daki yüzdelik çubuğu (çizgi = İstanbul medyanı), sınıf
+  const rows = el("div", "kr-rows");
+  for (const m of k.metrikler) {
+    const row = el("div", "kr-row");
+    row.title = `İstanbul medyanı: ${fmtMedian(m.istanbul_medyan, m)} · ${k.ilce} medyanı: ${fmtMedian(m.ilce_medyan, m)}`
+      + (m.yuzdelik != null ? ` · yüzdelik: ${fmt0(m.yuzdelik)}` : "")
+      + ` · ağırlık: %${Math.round(m.agirlik * 100)}`;
+    row.appendChild(el("span", "nm", m.ad + (m.birim === "m" ? "" : " " + m.birim)));
+    row.appendChild(el("span", "val", fmtMetric(m)));
+    const bar = el("div", "kr-bar");
+    bar.setAttribute("aria-hidden", "true");
+    if (m.yuzdelik != null) {
+      const fill = el("i", m.sinif);
+      fill.style.width = Math.max(2, m.yuzdelik) + "%";
+      bar.appendChild(fill);
+    }
+    bar.appendChild(el("b"));
+    row.appendChild(bar);
+    row.appendChild(el("span", "cls " + (m.sinif || ""), SINIF_AD[m.sinif] || "—"));
+    rows.appendChild(row);
+  }
+  body.appendChild(rows);
+  const key = el("div", "kr-key");
+  key.appendChild(el("b"));
+  key.appendChild(el("span", null, "İstanbul medyanı · çubuk sağa uzadıkça daha iyi"));
+  body.appendChild(key);
+
+  // Alt: ilçe sırası, soru sor, indir
+  const foot = el("div", "kr-foot");
+  if (k.ilce_sira != null) {
+    const il = el("div", "kr-ilce");
+    il.appendChild(document.createTextNode(`${k.ilce} içinde `));
+    il.appendChild(el("strong", null, `${fmt(k.ilce_sira)}.`));
+    il.appendChild(document.createTextNode(` / ${fmt(k.ilce_toplam)} mahalle`));
+    foot.appendChild(il);
+  }
+  const ask = el("button", "kr-ask", "Bu mahallede soru sor");
+  ask.type = "button";
+  ask.onclick = () => askInMahalle(k);
+  foot.appendChild(ask);
+  foot.appendChild(exportMenu(karneData(k), { server: false }));
+  foot.appendChild(el("div", "kr-note",
+    "OpenStreetMap verisinden türetilmiş bir göstergedir, resmî bir ölçü değildir. Mesafeler mahallenin içindeki "
+    + "bir temsil noktasından kuş uçuşu ölçülür."));
+  body.appendChild(foot);
+  body.scrollTop = 0;
+}
+
+// Karne satırını dışa aktarma menüsünün beklediği "sonuc" biçimine çevirir (tek satır, mahalle poligonu).
+function karneData(k) {
+  const props = { ...k.satir };
+  delete props.ad_norm; delete props.ilce_norm;
+  const columns = Object.keys(props);
+  return {
+    baslik: `${k.ad} karnesi`,
+    sonuc: {
+      columns, rows: [props], row_count: 1, truncated: false,
+      geojson: { type: "FeatureCollection",
+                 features: k.geometry ? [{ type: "Feature", properties: props, geometry: k.geometry }] : [] },
+    },
+  };
+}
+
+// Soru kutusuna mahallenin adını yazar ("Kadıköy Caferağa Mahallesi'nde "); soruyu kullanıcı tamamlar.
+function askInMahalle(k) {
+  const ad = /mahallesi$/i.test(k.ad) ? `${k.ad}'nde` : `${k.ad} mahallesinde`;
+  $("q").value = `${k.ilce} ${ad} `;
+  if (isMobile()) { closeKarne(); setSheet(true); }
+  $("q").focus();
+  $("q").setSelectionRange($("q").value.length, $("q").value.length);
 }
 
 function renderList(st) {
