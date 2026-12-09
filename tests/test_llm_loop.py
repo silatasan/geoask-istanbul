@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.errors import QueryError
-from app.llm import AnthropicBackend, AskFailed, SqlGenerator
+from app.llm import AnthropicBackend, AskFailed, SqlGenerator, uses_place_reference
 
 
 class FakeClient:
@@ -174,6 +174,97 @@ def test_retries_after_error_then_succeeds():
     last_msgs = client.calls[1]["messages"]
     assert last_msgs[-1]["content"][0]["type"] == "tool_result"
     assert "Binder Error" in last_msgs[-1]["content"][0]["content"]
+
+
+YER_SQL = ("SELECT p.ad, p.geom FROM poi p WHERE p.kategori = 'eczane' AND EXISTS (SELECT 1 FROM yerler y "
+           "WHERE y.ad_norm = norm('Kadıköy İskelesi') AND ST_DWithin(p.geom_m, y.geom_m, 500))")
+ISKELE_SQL = ("SELECT p.ad, p.geom FROM poi p WHERE p.kategori = 'eczane' AND EXISTS (SELECT 1 FROM poi r "
+              "WHERE r.kategori = 'iskele' AND r.ad_norm LIKE '%kadikoy%' AND ST_DWithin(p.geom_m, r.geom_m, 500))")
+
+
+def _rows(n_by_sql):
+    return lambda sql: (sql, {"row_count": n_by_sql(sql)})
+
+
+def test_uses_place_reference():
+    assert uses_place_reference(YER_SQL) and uses_place_reference(ISKELE_SQL)
+    assert uses_place_reference("SELECT * FROM mahalle_karnesi k WHERE k.ad_norm = norm('Caferağa')")
+    assert not uses_place_reference("SELECT * FROM poi p WHERE p.ilce_norm = norm('Kadıköy')")
+    assert not uses_place_reference("SELECT * FROM poi p WHERE p.mahalle_norm = norm('Moda')")
+
+
+def test_empty_place_result_is_fed_back_once_and_alternative_wins():
+    client = FakeClient([(YER_SQL, "yerler"), (ISKELE_SQL, "iskele")])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client), max_attempts=3).ask(
+        "kadıköy iskeledeki eczaneler", _rows(lambda s: 0 if "yerler" in s else 7))
+    assert out.sql == ISKELE_SQL and out.result["row_count"] == 7 and out.attempts == 2
+    feedback = client.calls[1]["messages"][-1]["content"][0]
+    assert feedback["type"] == "tool_result" and feedback["is_error"] is False
+    assert feedback["content"].startswith("Sorgu 0 satır döndü; referans yer bulunamamış olabilir.")
+
+
+def test_place_not_found_after_feedback_returns_explanation():
+    client = FakeClient([(YER_SQL, "ilk"), ("", "'Atlantis Meydanı' veride bulunamadı.", "Taksim Meydanı'ndaki eczaneler")])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client), max_attempts=3).ask(
+        "Atlantis meydanındaki eczaneler", _rows(lambda s: 0))
+    assert out.sql is None and "'Atlantis Meydanı' veride bulunamadı" in out.explanation
+    assert out.oneri and out.attempts == 2
+
+
+def test_empty_feedback_happens_only_once():
+    client = FakeClient([(YER_SQL, "ilk"), (ISKELE_SQL, "ikinci, yine boş")])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client), max_attempts=3).ask("q", _rows(lambda s: 0))
+    assert len(client.calls) == 2 and out.sql == ISKELE_SQL and out.result["row_count"] == 0
+
+
+def test_empty_result_without_place_reference_is_not_retried():
+    sql = "SELECT p.ad, p.geom FROM poi p WHERE p.kategori = 'itfaiye' AND p.ilce_norm = norm('Adalar')"
+    client = FakeClient([(sql, "Adalar'da itfaiye yok.")])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask("q", _rows(lambda s: 0))
+    assert len(client.calls) == 1 and out.result["row_count"] == 0
+
+
+def test_empty_feedback_counts_toward_max_attempts():
+    # 1. hata, 2. boş (yer) → geri besleme son denemeyi kullanır; 3. de hata verirse boş sonuç döner
+    client = FakeClient([("SELECT bozuk", ""), (YER_SQL, "boş"), ("SELECT bozuk2", "")])
+
+    def execute(sql):
+        if "bozuk" in sql:
+            raise QueryError("hata")
+        return sql, {"row_count": 0}
+
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client), max_attempts=3).ask("q", execute)
+    assert len(client.calls) == 3 and out.sql == YER_SQL and out.attempts == 3
+
+
+def test_empty_on_last_attempt_is_returned_without_feedback():
+    client = FakeClient([("SELECT bozuk", ""), (YER_SQL, "boş")])
+
+    def execute(sql):
+        if "bozuk" in sql:
+            raise QueryError("hata")
+        return sql, {"row_count": 0}
+
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client), max_attempts=2).ask("q", execute)
+    assert len(client.calls) == 2 and out.sql == YER_SQL
+
+
+def test_openai_compat_feedback_is_a_tool_message():
+    from app.llm import OpenAICompatBackend
+    b = OpenAICompatBackend("sys", "m", "k", "http://x")
+    state = []
+    b.add_feedback(state, ({"role": "assistant", "content": None}, "c1"), "Sorgu 0 satır döndü")
+    assert state[-1] == {"role": "tool", "tool_call_id": "c1", "content": "Sorgu 0 satır döndü"}
+    b.add_feedback(state, ({"role": "assistant", "content": "{}"}, None), "metin")
+    assert state[-1] == {"role": "user", "content": "metin"}
+
+
+def test_prompt_place_lookup_rules():
+    from app.llm import SYSTEM_TEMPLATE
+    assert "(a) yerler" in SYSTEM_TEMPLATE and "(b) named transport stops in poi" in SYSTEM_TEMPLATE
+    assert "use (b) FIRST" in SYSTEM_TEMPLATE and "Otherwise use (a) first" in SYSTEM_TEMPLATE
+    assert "veride bulunamadı" in SYSTEM_TEMPLATE
+    assert "Never locate a place with LIKE on poi.ad_norm:" not in SYSTEM_TEMPLATE  # eski mutlak yasak kalktı
 
 
 def test_unanswerable_returns_no_sql():

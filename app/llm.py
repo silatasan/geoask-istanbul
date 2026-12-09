@@ -2,7 +2,8 @@
 Doğal dil → DuckDB Spatial SQL.
 
 Akış: soru → LLM (zorunlu tool çağrısı ile yapılandırılmış çıktı) → guard + çalıştırma
-→ hata olursa hata mesajı LLM'e geri beslenir ve sorgu düzeltilir (self-correction).
+→ hata olursa hata mesajı LLM'e geri beslenir ve sorgu düzeltilir (self-correction). Bir referans yere dayanan
+sorgu 0 satır döndürürse bu da bir kez geri beslenir (yer başka tabloda/adla olabilir); deneme hakkından düşer.
 
 Sağlayıcılar:
   - OpenAICompatBackend: Gemini (ücretsiz katman), Ollama, Groq vb. OpenAI uyumlu uç noktalar
@@ -406,6 +407,21 @@ def _fix_msg(error: Exception) -> str:
     return f"The query failed:\n{error}\nFix it and submit a corrected query."
 
 
+# 0 satır dönen ve bir referans yere (yerler tablosu ya da ad_norm eşleşmesi) dayanan sorgu, modele bir kez geri
+# beslenir: yer büyük olasılıkla başka bir tabloda ya da başka bir adla kayıtlı.
+EMPTY_PLACE_MSG = ("Sorgu 0 satır döndü; referans yer bulunamamış olabilir. Alternatif aramayı dene ya da yerin "
+                   "bulunamadığını açıkla.\n(The query returned 0 rows. Try the other lookup stage from PLACE LOOKUP "
+                   "with a looser match. If the place still cannot be found, return sql = \"\" and say in the "
+                   "explanation exactly which place was not found, e.g. \"'Kadıköy İskelesi' veride bulunamadı\", "
+                   "and give an oneri this data can answer.)")
+_PLACE_REF = re.compile(r"\byerler\b|\bad_norm\b", re.I)
+
+
+def uses_place_reference(sql: str) -> bool:
+    """SQL bir yer adına (yerler tablosu ya da bir tablonun ad_norm kolonu) dayanıyor mu?"""
+    return bool(_PLACE_REF.search(sql or ""))
+
+
 def _json_from_text(text: str) -> dict:
     m = re.search(r"\{.*\}", text or "", re.S)
     if not m:
@@ -476,10 +492,13 @@ class AnthropicBackend:
         return dict(block.input), (resp, block)
 
     def add_error(self, state: list, handle, error: Exception):
+        self.add_feedback(state, handle, _fix_msg(error), is_error=True)
+
+    def add_feedback(self, state: list, handle, text: str, is_error: bool = False):
         resp, block = handle
         state.append({"role": "assistant", "content": resp.content})
         state.append({"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": block.id, "is_error": True, "content": _fix_msg(error)}
+            {"type": "tool_result", "tool_use_id": block.id, "is_error": is_error, "content": text}
         ]})
 
 
@@ -581,12 +600,15 @@ class OpenAICompatBackend:
         return args, (msg, call_id)
 
     def add_error(self, state: list, handle, error: Exception):
+        self.add_feedback(state, handle, _fix_msg(error))
+
+    def add_feedback(self, state: list, handle, text: str):
         msg, call_id = handle
         state.append(msg)
         if call_id:
-            state.append({"role": "tool", "tool_call_id": call_id, "content": _fix_msg(error)})
+            state.append({"role": "tool", "tool_call_id": call_id, "content": text})
         else:
-            state.append({"role": "user", "content": _fix_msg(error)})
+            state.append({"role": "user", "content": text})
 
 
 def create_backend(settings, system: str):
@@ -630,6 +652,7 @@ class SqlGenerator:
         state = self.backend.start(question, history, konum)
         errors: list[str] = []
         sql = None
+        empty_retried, empty = False, None
 
         for attempt in range(1, self.max_attempts + 1):
             args, handle = self.backend.call(state)
@@ -645,9 +668,20 @@ class SqlGenerator:
 
             try:
                 safe_sql, result = execute(sql)
+                # Boş sonuç + referans yer: yer bulunamamış olabilir → bir kez geri besle (deneme hakkından düşer).
+                if (not empty_retried and attempt < self.max_attempts and isinstance(result, dict)
+                        and result.get("row_count") == 0 and uses_place_reference(safe_sql)):
+                    empty_retried = True
+                    empty = AskResult(safe_sql, explanation, result, attempt, errors, oneri, False, baslik, etiket)
+                    errors.append("0 satır: referans yer bulunamamış olabilir")
+                    self.backend.add_feedback(state, handle, EMPTY_PLACE_MSG)
+                    continue
                 return AskResult(safe_sql, explanation, result, attempt, errors, oneri, rota, baslik, etiket)
             except RecoverableError as e:
                 errors.append(str(e))
                 self.backend.add_error(state, handle, e)
 
+        if empty is not None:  # alternatif arama hep hata verdiyse ilk (boş) sonuç geçerli cevaptır
+            empty.attempts = self.max_attempts
+            return empty
         raise AskFailed("Sorgu birkaç denemede de çalıştırılamadı.", sql, errors)
