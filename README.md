@@ -125,14 +125,58 @@ Every answer and the result card have an **İndir** menu. Results open directly 
 
 | format | made in | notes |
 |---|---|---|
-| GeoJSON | browser | the FeatureCollection on the map, as is (EPSG:4326) |
-| CSV | browser | all result columns + `lon`/`lat` for points, `wkt` for other geometries; UTF-8 with BOM, `;` separator and decimal comma so Turkish Excel opens it correctly |
+| GeoJSON | browser | the FeatureCollection on the map, as is; always WGS84 (RFC 7946 allows nothing else) |
+| CSV | browser (WGS84) / server (projected) | all result columns + `lon`/`lat` for points, `wkt` for other geometries; in a projected CRS `x`/`y` in metres; UTF-8 with BOM, `;` separator and decimal comma so Turkish Excel opens it correctly |
 | Shapefile (.zip) | server | `.shp/.shx/.dbf/.prj/.cpg` (UTF-8); field names shortened to 10 characters without collisions, mapping in `alanlar.txt`; mixed results get one shapefile per geometry type |
-| GeoPackage (.gpkg) | server | single file, EPSG:4326, full column names; one layer per geometry type if mixed |
+| GeoPackage (.gpkg) | server | single file, full column names; one layer per geometry type if mixed |
 
-File names come from the value label or title (`kadikoy-eczaneler-2026-12-09.geojson`).
-`POST /api/export {sql, format: "shp" | "gpkg"}` treats the SQL as untrusted: it goes through the same guard,
-row limit, timeout and rate limit as `/api/ask`, and the SQL is not written to the log.
+**Coordinate system.** The menu offers WGS84 (EPSG:4326, default), UTM 35N (EPSG:32635),
+TUREF / TM30 (EPSG:5254) and TUREF / TM27 (EPSG:5253) for Shapefile, GeoPackage and CSV; the `.prj` and the
+GeoPackage SRS follow the choice. Coordinates are transformed with pyproj (`always_xy`, i.e. easting/northing).
+İstanbul straddles the TM zone boundary at 28.5°E: TM27 covers the west (all of Silivri, most of Çatalca, part
+of Büyükçekmece and a sliver of Arnavutköy), TM30 the east. If the result falls outside the chosen zone the menu says how many records do,
+and marks the better zone as *önerilen*; the download is never blocked. The CRS is appended to the file name
+(`kadikoy-eczaneler-2026-12-09-tm30.gpkg`). `tests/test_crs.py` checks a 4326 → 5254 → 4326 round trip of
+Galata Kulesi and Kız Kulesi below 1 cm and equality with PROJ's direct TM definition.
+
+File names come from the value label or title (`kadikoy-eczaneler-2026-12-09-wgs84.geojson`).
+`POST /api/export {sql, format: "shp" | "gpkg" | "csv", crs}` treats the SQL as untrusted: it goes through the
+same guard, row limit, timeout and rate limit as `/api/ask`, and the SQL is not written to the log.
+
+## OGC API – Features (QGIS ve ArcGIS Pro'dan bağlanma)
+
+The whole database is also published read-only as an
+[OGC API – Features](https://ogcapi.ogc.org/features/) service at **`/ogc`**, so GIS software can load the
+layers directly, without asking a question first. No LLM is involved.
+
+| collection | contents |
+|---|---|
+| `ilceler` | 39 districts: area, population |
+| `mahalleler` | 961 neighbourhoods with population and all scorecard fields (`erisim_skoru`, distances, services per 10,000) |
+| `poi` | points of interest: `kategori`, `ilce`, `mahalle`, … |
+| `yerler` | named places (squares, landmarks, piers) |
+
+- Part 1 Core: `/ogc`, `/ogc/conformance`, `/ogc/collections`, `/ogc/collections/{id}`,
+  `/ogc/collections/{id}/items`, `/ogc/collections/{id}/items/{fid}`.
+- `items` parameters: `bbox` (+ `bbox-crs`), `limit` (default 100, max 10000), `offset`; responses carry
+  `numberMatched`, `numberReturned` and `next`/`prev` links. Any property can be filtered by equality
+  (`?kategori=eczane&ilce=Kadıköy`); names (`ad`, `ilce`, `mahalle`) ignore case and Turkish letters.
+- Part 2 CRS: `crs=EPSG:5254` (TM30), `EPSG:5253` (TM27), `EPSG:32635` (UTM 35N) or the default CRS84.
+  As the standard requires, coordinates come in the CRS's own axis order: for TUREF/TM that is
+  northing, easting (`Content-Crs` header says which CRS was used).
+- HTML in a browser, JSON for clients (`?f=json` / `?f=html` force one). Queries are parametrized and run on
+  the read-only connection; the service has its own rate limit (`OGC_RATE_LIMIT_PER_HOUR`, default 3600 per IP,
+  since GIS clients page through many requests).
+
+**QGIS:** *Layer → Add Layer → Add WFS / OGC API – Features Layer* → *New*, URL
+`http://127.0.0.1:8000/ogc`, Version *OGC API – Features* → *Connect*, pick a collection and *Add*. For a
+smaller download tick *Only request features overlapping the view extent*.
+
+**ArcGIS Pro:** *Insert → Connections → Server → New OGC API Server*, URL `http://127.0.0.1:8000/ogc`. The
+connection appears under *Servers* in the Catalog pane; drag a collection onto the map.
+
+Also works from Python: `geopandas.read_file("http://127.0.0.1:8000/ogc/collections/mahalleler/items?f=json&limit=1000")`
+or `owslib.ogcapi.features.Features("http://127.0.0.1:8000/ogc")` (both covered by `tests/test_ogc.py`).
 
 ## Quick start
 
@@ -152,8 +196,8 @@ Dependencies are split in two:
 
 | file | for | contents |
 |---|---|---|
-| `requirements.txt` | running the app (and the Docker image) | FastAPI, DuckDB, sqlglot, httpx/anthropic, geopandas + pyogrio + shapely for Shapefile/GeoPackage export |
-| `requirements-dev.txt` | building the database and running tests | `-r requirements.txt` plus osmnx, osmium (PBF import), xlrd (TÜİK population), pytest |
+| `requirements.txt` | running the app (and the Docker image) | FastAPI, DuckDB, sqlglot, httpx/anthropic, geopandas + pyogrio + shapely + pyproj for export and the OGC service |
+| `requirements-dev.txt` | building the database and running tests | `-r requirements.txt` plus osmnx, osmium (PBF import), xlrd (TÜİK population), pytest, owslib (OGC client test) |
 
 To only serve an existing `data/istanbul.duckdb`, `pip install -r requirements.txt` is enough.
 
