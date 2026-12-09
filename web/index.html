@@ -114,6 +114,41 @@
   .step.err { color: var(--error); }
   .step .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: pulse 1s infinite; }
   @keyframes pulse { 50% { opacity: .25; } }
+
+  /* ---- yükleme anı: adım göstergesi + iskelet ---- */
+  .ld-steps { list-style: none; margin: var(--sp-1) 0 var(--sp-4); padding: 0; }
+  .ld-steps li { position: relative; display: flex; align-items: center; gap: var(--sp-2); padding: 3px 0;
+    font-size: var(--fs-sm); color: var(--text-3); transition: color var(--dur) var(--ease); }
+  .ld-steps li + li::before { content: ""; position: absolute; left: 6.5px; top: -6px; height: 10px; width: 1px;
+    background: var(--border); }
+  .ld-steps li.done + li::before { background: var(--accent-line); }
+  .ld-steps .ic { width: 14px; height: 14px; flex: none; border-radius: 50%; border: 1.5px solid var(--gray-300);
+    display: grid; place-items: center; background: var(--surface);
+    transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease); }
+  .ld-steps .ic svg { width: 9px; height: 9px; opacity: 0; color: var(--on-accent); }
+  .ld-steps li.on { color: var(--text); font-weight: var(--fw-medium); }
+  .ld-steps li.on .ic { border-color: var(--accent); }
+  .ld-steps li.on .ic::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+    animation: pulse 1.2s var(--ease) infinite; }
+  .ld-steps li.on .ic svg { display: none; }
+  .ld-steps li.done { color: var(--text-2); }
+  .ld-steps li.done .ic { background: var(--accent); border-color: var(--accent); }
+  .ld-steps li.done .ic svg { opacity: 1; }
+  .ld-steps .el { margin-left: auto; font-size: var(--fs-meta); font-weight: var(--fw-regular); color: var(--text-3);
+    font-variant-numeric: tabular-nums; }
+  .sk { display: block; height: 10px; border-radius: 4px; margin: 0 0 var(--sp-2);
+    background: linear-gradient(90deg, var(--gray-100) 25%, var(--gray-50) 50%, var(--gray-100) 75%);
+    background-size: 200% 100%; animation: shimmer 1.5s linear infinite; }
+  .sk.h { height: 14px; margin-bottom: var(--sp-3); }
+  .sk-tbl { border: 1px solid var(--border-soft); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-3) var(--sp-1);
+    margin-top: var(--sp-3); }
+  .sk-row { display: flex; gap: var(--sp-3); }
+  .sk-row .sk:first-child { flex: 1; }
+  .sk-row .sk:last-child { width: 48px; flex: none; }
+  @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+  @media (prefers-reduced-motion: reduce) {
+    .sk, .ld-steps li.on .ic::after { animation: none; }
+  }
   .drawer { display: none; margin: var(--sp-1) 0 var(--sp-2); }
   .drawer.open { display: block; }
   pre { margin: 0; background: var(--surface-2); border: 1px solid var(--border-soft); border-radius: var(--r-sm);
@@ -1322,16 +1357,77 @@ function newTurn(q) {
   by.appendChild(mark);
   by.appendChild(el("span", null, "GeoAsk"));
   ans.appendChild(by);
-  const wait = el("div", "step");
-  wait.appendChild(el("span", "dot"));
-  wait.appendChild(el("span", null, "SQL üretiliyor ve çalıştırılıyor…"));
-  ans.appendChild(wait);
+  const loader = makeLoader();
+  ans.appendChild(loader.el);
   node.appendChild(ans);
   $("thread").appendChild(node);
   node.scrollIntoView({ block: "end" });
-  const t = { q, node, qn, ans, wait, state: null };
+  const t = { q, node, qn, ans, loader, state: null };
   turns.push(t);
   return t;
+}
+
+/* ---- yükleme anı ----
+   Backend tek istekte cevap verdiği için adımlar zamanlayıcıyla ilerler; son adım ("Haritaya çiziliyor")
+   yalnızca cevap gelince işaretlenir. Cevap ne zaman gelirse gelsin tüm adımlar hemen tamamlanır. */
+const LOAD_STEPS = ["Soru anlaşılıyor", "SQL yazılıyor", "Sorgu çalışıyor", "Haritaya çiziliyor"];
+const LOAD_AT_MS = [0, 1500, 9000];   // ilk üç adımın başlama anları; dördüncü zamanlayıcıyla gelmez
+const CHECK_SVG = '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5.2l2 2L8 3"/></svg>';
+
+function makeLoader() {
+  const box = el("div", "loading");
+  box.setAttribute("role", "status");
+  box.setAttribute("aria-live", "polite");
+  const ol = el("ol", "ld-steps");
+  const items = LOAD_STEPS.map((s) => {
+    const li = el("li");
+    const ic = el("span", "ic");
+    ic.innerHTML = CHECK_SVG;
+    li.appendChild(ic);
+    li.appendChild(el("span", null, s));
+    ol.appendChild(li);
+    return li;
+  });
+  const elapsed = el("span", "el");
+  box.appendChild(ol);
+  // İskelet: cevap kartının biçimini (özet, açıklama, tablo) önceden gösterir.
+  box.appendChild(el("span", "sk h", null)).style.width = "62%";
+  box.appendChild(el("span", "sk")).style.width = "94%";
+  box.appendChild(el("span", "sk")).style.width = "78%";
+  const tbl = el("div", "sk-tbl");
+  [70, 56, 64].forEach((w) => {
+    const r = el("div", "sk-row");
+    r.appendChild(el("span", "sk")).style.maxWidth = w + "%";
+    r.appendChild(el("span", "sk"));
+    tbl.appendChild(r);
+  });
+  box.appendChild(tbl);
+
+  const t0 = performance.now();
+  let step = -1;
+  const setStep = (i) => {
+    step = i;
+    items.forEach((li, j) => { li.classList.toggle("done", j < i); li.classList.toggle("on", j === i); });
+    if (items[i]) items[i].appendChild(elapsed);
+  };
+  const tick = () => {
+    const ms = performance.now() - t0;
+    let i = 0;
+    LOAD_AT_MS.forEach((at, j) => { if (ms >= at) i = j; });
+    if (i !== step) setStep(i);
+    elapsed.textContent = Math.floor(ms / 1000) + " sn";
+  };
+  tick();
+  const timer = setInterval(tick, 250);
+  return {
+    el: box,
+    // Cevap geldi: kalan adımlar hemen tamamlanır, gösterge kaldırılır.
+    finish() {
+      clearInterval(timer);
+      items.forEach((li) => { li.classList.remove("on"); li.classList.add("done"); });
+      box.remove();
+    },
+  };
 }
 
 function activate(t) {
@@ -1354,7 +1450,7 @@ function historyPayload() {
 
 function renderSuccess(t, data) {
   t.data = data;
-  t.wait.remove();
+  t.loader.finish();
   const node = t.ans, res = data.sonuc;
   const sec = fmt(data.sure_ms / 1000);
   const st = prepare(data);
@@ -1552,7 +1648,7 @@ function pickColumns(cols) {
 }
 
 function renderError(t, status, data) {
-  t.wait.remove();
+  t.loader.finish();
   const d = (data && data.detail) || {};
   const msg = typeof d === "string" ? d : (d.mesaj || (status ? `Bir hata oluştu (${status}).` : "Sunucuya ulaşılamadı."));
   const node = t.ans;
@@ -1601,6 +1697,7 @@ async function ask(q) {
     const first = data.rota && data.sonuc && data.sonuc.geojson && data.sonuc.geojson.features[0];
     const dup = first && hasResults(prev) ? sameFeature(prev.state, first) : null;
     if (dup) {
+      t.loader.finish();
       t.node.remove();
       turns.splice(turns.indexOf(t), 1);
       routeWithNote(prev, q, displayName(dup.properties).named ? dup : null);
