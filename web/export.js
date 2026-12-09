@@ -87,5 +87,62 @@
     return "﻿" + lines.join("\r\n") + "\r\n";
   }
 
-  root.GeoExport = { slugify, fileStem, toGeoJSON, toWKT, toCSV };
+  /* ---- Koordinat sistemleri (Shapefile / GeoPackage / CSV) ---- */
+  // GeoJSON (RFC 7946) yalnızca WGS84'e izin verir; projeksiyonlu dosyalar sunucuda pyproj ile üretilir.
+  const CRS_LIST = [
+    { code: "EPSG:4326", ek: "wgs84", ad: "WGS84 (EPSG:4326)" },
+    { code: "EPSG:32635", ek: "utm35n", ad: "UTM 35N (EPSG:32635)" },
+    { code: "EPSG:5254", ek: "tm30", ad: "TUREF / TM30 (EPSG:5254)" },
+    { code: "EPSG:5253", ek: "tm27", ad: "TUREF / TM27 (EPSG:5253)" },
+  ];
+  const TM_SINIR = 28.5;   // TM27: 25,5°–28,5°D, TM30: 28,5°–31,5°D
+  const TM = { "EPSG:5253": { ad: "TM27", min: 25.5, max: TM_SINIR }, "EPSG:5254": { ad: "TM30", min: TM_SINIR, max: 31.5 } };
+
+  function crsSuffix(code) {
+    const c = CRS_LIST.find((x) => x.code === code);
+    return c ? c.ek : "wgs84";
+  }
+
+  // Her kaydın boylam aralığı (tüm köşeleri).
+  function lonRanges(fc) {
+    const out = [];
+    for (const f of (fc && fc.features) || []) {
+      if (!f.geometry) continue;
+      let lo = Infinity, hi = -Infinity;
+      const walk = (c) => {
+        if (typeof c[0] === "number") { lo = Math.min(lo, c[0]); hi = Math.max(hi, c[0]); } else c.forEach(walk);
+      };
+      walk(f.geometry.coordinates || (f.geometry.geometries || []).map((g) => g.coordinates));
+      if (lo <= hi) out.push([lo, hi]);
+    }
+    return out;
+  }
+
+  // Seçilen TM diliminin dışına taşan kayıt sayısı (en az bir köşesi dilim dışında).
+  function tmOutside(fc, code) {
+    const z = TM[code];
+    if (!z) return 0;
+    return lonRanges(fc).filter(([lo, hi]) => lo < z.min || hi > z.max).length;
+  }
+
+  // Önerilen dilim: dışarıda daha az kayıt kalan (eşitse TM30: İstanbul'un çoğu 28,5°D'nin doğusunda).
+  function tmRecommended(fc) {
+    return tmOutside(fc, "EPSG:5253") < tmOutside(fc, "EPSG:5254") ? "EPSG:5253" : "EPSG:5254";
+  }
+
+  // Bilgi notu (engellemez): seçilen TM dilimi verinin bir kısmını kapsamıyorsa.
+  function crsNote(fc, code) {
+    const z = TM[code];
+    const n = z ? tmOutside(fc, code) : 0;
+    if (!n) return "";
+    const total = lonRanges(fc).length;
+    const yon = code === "EPSG:5254" ? "batısında (ör. Silivri, Çatalca)" : "doğusunda";
+    const oner = TM[tmRecommended(fc)].ad;
+    return `${n === total ? "Verinin tamamı" : `${total} kayıttan ${n} tanesi`} ${z.ad} diliminin ` +
+      `(${String(z.min).replace(".", ",")}°–${String(z.max).replace(".", ",")}°D) dışında, 28,5°D'nin ${yon}. ` +
+      `Dönüşüm yapılır, ancak dilim dışında ölçek bozulması artar` + (oner !== z.ad ? `; bu sonuç için ${oner} önerilir.` : ".");
+  }
+
+  root.GeoExport = { slugify, fileStem, toGeoJSON, toWKT, toCSV, CRS_LIST, crsSuffix, tmOutside, tmRecommended,
+                     crsNote };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -106,6 +106,36 @@ test("toCSV: geometrisiz sonuç rows'tan, formül enjeksiyonu etkisiz", () => {
   eq(lines[2], "'-1+2;0,25");
 });
 
+const fcOf = (...pts) => ({ type: "FeatureCollection", features: pts.map((c) => ({ type: "Feature",
+  geometry: { type: "Point", coordinates: c }, properties: {} })) });
+const SILIVRI = [28.2464, 41.0739], KADIKOY = [29.0251, 40.9903], BESIKTAS = [29.006, 41.043];
+
+test("TM dilimi: önerilen dilim ve dilim dışı kayıt sayısı", () => {
+  eq(G.tmRecommended(fcOf(KADIKOY, BESIKTAS)), "EPSG:5254");
+  eq(G.tmRecommended(fcOf(SILIVRI, [28.1, 41.1], KADIKOY)), "EPSG:5253");
+  eq(G.tmOutside(fcOf(SILIVRI, KADIKOY), "EPSG:5254"), 1);
+  eq(G.tmOutside(fcOf(SILIVRI, KADIKOY), "EPSG:5253"), 1);
+  eq(G.tmOutside(fcOf(SILIVRI, KADIKOY), "EPSG:32635"), 0);
+  // 28,5°D'yi kesen poligon iki dilimin de dışına taşar
+  const kesen = { type: "FeatureCollection", features: [{ type: "Feature", properties: {}, geometry: { type: "Polygon",
+    coordinates: [[[28.4, 41], [28.6, 41], [28.6, 41.1], [28.4, 41]]] } }] };
+  eq([G.tmOutside(kesen, "EPSG:5254"), G.tmOutside(kesen, "EPSG:5253")], [1, 1]);
+});
+
+test("TM dilimi: bilgi notu", () => {
+  eq(G.crsNote(fcOf(KADIKOY), "EPSG:5254"), "");
+  eq(G.crsNote(fcOf(SILIVRI), "EPSG:4326"), "");
+  const n = G.crsNote(fcOf(SILIVRI, KADIKOY, BESIKTAS), "EPSG:5254");
+  if (!n.startsWith("3 kayıttan 1 tanesi TM30 diliminin (28,5°–31,5°D) dışında, 28,5°D'nin batısında")) throw new Error(n);
+  if (n.includes("önerilir")) throw new Error("TM30 zaten önerilen dilim: " + n);
+  const m = G.crsNote(fcOf(KADIKOY), "EPSG:5253");
+  if (!m.startsWith("Verinin tamamı TM27") || !m.endsWith("bu sonuç için TM30 önerilir.")) throw new Error(m);
+});
+
+test("crsSuffix: dosya adı ekleri", () => {
+  eq(G.CRS_LIST.map((c) => G.crsSuffix(c.code)), ["wgs84", "utm35n", "tm30", "tm27"]);
+});
+
 document.getElementById("out").textContent = JSON.stringify(results);
 </script>
 </body>

@@ -199,6 +199,12 @@
   .dl-opts button:hover:not(:disabled) { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-strong); }
   .dl-opts button:disabled { opacity: .45; cursor: default; }
   .dl-note { color: var(--text-3); font-size: var(--fs-meta); }
+  .dl-crs { flex-basis: 100%; display: flex; align-items: center; gap: var(--sp-2); color: var(--text-2); }
+  .dl-crs select { font: inherit; color: var(--text); border: 1px solid var(--border); border-radius: var(--r-sm);
+                   background: var(--surface); padding: 3px 6px; max-width: 100%; }
+  .dl-info { flex-basis: 100%; color: var(--text-3); font-size: var(--fs-meta); line-height: 1.4; }
+  .dl-info:empty { display: none; }
+  .dl-info.warn { color: var(--text-2); }
   .dl-note.err { color: var(--error); }
   #card-dl { padding: var(--sp-2) var(--sp-4) var(--sp-3); border-top: 1px solid var(--border-soft); }
   #card-dl:empty { display: none; }
@@ -1621,21 +1627,23 @@ function saveBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
-// Shapefile / GeoPackage sunucuda üretilir: SQL orada yeniden doğrulanır ve çalıştırılır.
-async function exportServer(data, format, btn, note) {
-  const stem = GeoExport.fileStem(data);
+// Shapefile / GeoPackage (ve projeksiyonlu CSV) sunucuda üretilir: SQL orada yeniden doğrulanır ve çalıştırılır,
+// koordinatlar pyproj ile seçilen sisteme çevrilir. Dosya adı sistem ekiyle biter ("...-tm30.gpkg").
+const EXPORT_EXT = { shp: "zip", gpkg: "gpkg", csv: "csv" };
+async function exportServer(data, format, btn, note, crs = "EPSG:4326") {
+  const stem = `${GeoExport.fileStem(data)}-${GeoExport.crsSuffix(crs)}`;
   btn.disabled = true;
   note.className = "dl-note";
   note.textContent = "hazırlanıyor…";
   try {
     const r = await fetch("/api/export", { method: "POST", headers: { "Content-Type": "application/json" },
-                                           body: JSON.stringify({ sql: data.sql, format, ad: stem }) });
+                                           body: JSON.stringify({ sql: data.sql, format, ad: stem, crs }) });
     if (!r.ok) {
       let msg = `Dışa aktarılamadı (${r.status}).`;
       try { const j = await r.json(); msg = (j.detail && (j.detail.mesaj || j.detail)) || msg; } catch (e) { /* düz metin */ }
       throw new Error(typeof msg === "string" ? msg : `Dışa aktarılamadı (${r.status}).`);
     }
-    saveBlob(await r.blob(), `${stem}.${format === "shp" ? "zip" : "gpkg"}`);
+    saveBlob(await r.blob(), `${stem}.${EXPORT_EXT[format]}`);
     note.textContent = "";
   } catch (e) {
     note.className = "dl-note err";
@@ -1656,6 +1664,32 @@ function exportMenu(data, { server = true } = {}) {
   box.appendChild(sum);
   const opts = el("div", "dl-opts");
   const note = el("span", "dl-note");
+  // Koordinat sistemi: yalnızca sunucuda üretilen dosyalar için (SQL'i olan sonuçlar). Varsayılan WGS84.
+  let crs = "EPSG:4326";
+  const info = el("div", "dl-info");
+  if (server && geo && data.sql) {
+    const lab = el("label", "dl-crs");
+    lab.appendChild(el("span", null, "Koordinat sistemi"));
+    const sel = el("select");
+    const oner = GeoExport.tmRecommended(res.geojson);   // sonucun kapsamına göre TM dilimi
+    for (const c of GeoExport.CRS_LIST) {
+      const o = el("option", null, c.ad + (c.code === oner ? " · önerilen" : ""));
+      o.value = c.code;
+      sel.appendChild(o);
+    }
+    sel.onchange = () => {
+      crs = sel.value;
+      const tm = GeoExport.crsNote(res.geojson, crs);
+      info.className = tm ? "dl-info warn" : "dl-info";
+      info.textContent = [tm, crs !== "EPSG:4326"
+        ? "GeoJSON standardı (RFC 7946) yalnızca WGS84'e izin verir: GeoJSON yine WGS84 iner; CSV'de x/y (metre) kolonları olur."
+        : ""].filter(Boolean).join(" ");
+      gjBtn.textContent = crs === "EPSG:4326" ? "GeoJSON" : "GeoJSON (WGS84)";
+    };
+    lab.appendChild(sel);
+    opts.appendChild(lab);
+    opts.appendChild(info);
+  }
   const add = (label, title, enabled, fn) => {
     const b = el("button", null, label);
     b.type = "button";
@@ -1663,18 +1697,21 @@ function exportMenu(data, { server = true } = {}) {
     b.disabled = !enabled;
     b.onclick = (e) => fn(e.currentTarget);
     opts.appendChild(b);
+    return b;
   };
-  add("GeoJSON", "Haritadaki sonuç, olduğu gibi (EPSG:4326)", geo, () =>
+  const gjBtn = add("GeoJSON", "Haritadaki sonuç, olduğu gibi. GeoJSON (RFC 7946) her zaman WGS84 (EPSG:4326)", geo, () =>
     saveBlob(new Blob([GeoExport.toGeoJSON(res.geojson)], { type: "application/geo+json" }),
              `${GeoExport.fileStem(data)}.geojson`));
   const hasRows = !!(res && res.row_count);
-  add("CSV", "Excel için: noktalı virgül ayraç, ondalık virgül; nokta için lon/lat, alan için WKT", hasRows, () =>
-    saveBlob(new Blob([GeoExport.toCSV(res)], { type: "text/csv;charset=utf-8" }), `${GeoExport.fileStem(data)}.csv`));
+  add("CSV", "Excel için: noktalı virgül ayraç, ondalık virgül; nokta için lon/lat (projeksiyonda x/y), alan için WKT",
+      hasRows, (b) => (crs === "EPSG:4326"
+        ? saveBlob(new Blob([GeoExport.toCSV(res)], { type: "text/csv;charset=utf-8" }), `${GeoExport.fileStem(data)}-wgs84.csv`)
+        : exportServer(data, "csv", b, note, crs)));
   if (server) {
     add("Shapefile", "ArcGIS Pro / QGIS için .zip (her geometri tipi ayrı katman)", geo && !!data.sql,
-        (b) => exportServer(data, "shp", b, note));
+        (b) => exportServer(data, "shp", b, note, crs));
     add("GeoPackage", "ArcGIS Pro / QGIS için tek dosya (.gpkg)", geo && !!data.sql,
-        (b) => exportServer(data, "gpkg", b, note));
+        (b) => exportServer(data, "gpkg", b, note, crs));
   }
   opts.appendChild(note);
   box.appendChild(opts);

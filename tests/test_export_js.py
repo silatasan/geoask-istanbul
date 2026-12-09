@@ -38,10 +38,10 @@ def results(tmp_path_factory):
 
 
 def test_all_js_tests_ran(results):
-    assert len(results) >= 9
+    assert len(results) >= 12
 
 
-@pytest.mark.parametrize("i", range(9))
+@pytest.mark.parametrize("i", range(12))
 def test_js(results, i):
     r = results[i]
     assert r["ok"], f"{r['name']}: {r.get('error')}"

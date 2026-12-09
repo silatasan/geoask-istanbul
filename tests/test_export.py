@@ -162,19 +162,19 @@ def test_export_shp_zip_response(client, tmp_path):
     r = client.post("/api/export", json={"sql": SQL, "format": "shp", "ad": "İlçelere göre eczane"})
     assert r.status_code == 200, r.text
     assert r.headers["content-type"] == "application/zip"
-    assert 'filename="ilcelere-gore-eczane.zip"' in r.headers["content-disposition"]
+    assert 'filename="ilcelere-gore-eczane-wgs84.zip"' in r.headers["content-disposition"]
     assert r.headers["x-satir-sayisi"] == "3"
     z = _read_zip(r.content, tmp_path)
-    assert {"ilcelere-gore-eczane.shp", "ilcelere-gore-eczane.shx", "ilcelere-gore-eczane.dbf",
-            "ilcelere-gore-eczane.prj", "ilcelere-gore-eczane.cpg", "alanlar.txt"} == set(z.namelist())
-    assert list(gpd.read_file(tmp_path / "ilcelere-gore-eczane.shp")["ad"]) == ["Kadıköy", "Şişli", "Üsküdar"]
+    assert {"ilcelere-gore-eczane-wgs84.shp", "ilcelere-gore-eczane-wgs84.shx", "ilcelere-gore-eczane-wgs84.dbf",
+            "ilcelere-gore-eczane-wgs84.prj", "ilcelere-gore-eczane-wgs84.cpg", "alanlar.txt"} == set(z.namelist())
+    assert list(gpd.read_file(tmp_path / "ilcelere-gore-eczane-wgs84.shp")["ad"]) == ["Kadıköy", "Şişli", "Üsküdar"]
     assert client.db.calls == [SQL]  # guard'dan geçen SQL çalıştı
 
 
 def test_export_gpkg_response(client, tmp_path):
     r = client.post("/api/export", json={"sql": SQL, "format": "gpkg"})
     assert r.status_code == 200 and r.headers["content-type"] == "application/geopackage+sqlite3"
-    assert 'filename="geoask-sonuc.gpkg"' in r.headers["content-disposition"]
+    assert 'filename="geoask-sonuc-wgs84.gpkg"' in r.headers["content-disposition"]
     p = tmp_path / "x.gpkg"
     p.write_bytes(r.content)
     assert len(gpd.read_file(p)) == 3

@@ -17,7 +17,7 @@ from .cache import AnswerCache
 from .config import settings
 from .db import Database
 from .errors import LocationError, RecoverableError
-from .export import ExportError, safe_stem, to_geopackage, to_shapefile_zip
+from .export import ExportError, crs_stem, safe_stem, to_csv, to_geopackage, to_shapefile_zip
 from .guard import validate
 from .sqlinfo import add_poi_category, reference_places
 from .llm import (HISTORY_LIMITS, HISTORY_MAX_TURNS, SIMILAR_MIN, AskFailed, LLMProviderError, SqlGenerator,
@@ -322,17 +322,19 @@ def mahalle_sinirlari():
 
 class ExportIn(BaseModel):
     sql: str = Field(min_length=1, max_length=20000)
-    format: Literal["shp", "gpkg"]
+    format: Literal["shp", "gpkg", "csv"]
     ad: str | None = Field(default=None, max_length=200)  # dosya adı kökü; sunucuda yeniden temizlenir
+    crs: Literal["EPSG:4326", "EPSG:32635", "EPSG:5254", "EPSG:5253"] = "EPSG:4326"
 
 
-EXPORT_TYPES = {"shp": ("application/zip", "zip"), "gpkg": ("application/geopackage+sqlite3", "gpkg")}
+EXPORT_TYPES = {"shp": ("application/zip", "zip"), "gpkg": ("application/geopackage+sqlite3", "gpkg"),
+                "csv": ("text/csv; charset=utf-8", "csv")}
 
 
 @app.post("/api/export")
 def export(body: ExportIn, request: Request):
-    """Sonucu Shapefile (zip) veya GeoPackage olarak döndürür. SQL istemciden gelir: güvenilmez, guard'dan geçer
-    ve /api/ask ile aynı satır limiti, zaman aşımı ve rate limit uygulanır."""
+    """Sonucu Shapefile (zip), GeoPackage ya da CSV olarak, seçilen koordinat sisteminde döndürür. SQL istemciden
+    gelir: güvenilmez, guard'dan geçer ve /api/ask ile aynı satır limiti, zaman aşımı ve rate limit uygulanır."""
     client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?")
     limiter.check(client_ip.split(",")[0].strip())
 
@@ -342,14 +344,18 @@ def export(body: ExportIn, request: Request):
     except RecoverableError as e:
         raise HTTPException(422, {"mesaj": f"Sorgu dışa aktarılamadı: {e}"}) from e
 
-    stem = safe_stem(body.ad)
+    stem = crs_stem(safe_stem(body.ad), body.crs)
     try:
-        data = (to_shapefile_zip if body.format == "shp" else to_geopackage)(res["geojson"], res["columns"], stem)
+        if body.format == "csv":
+            data = to_csv(res, body.crs)
+        else:
+            fn = to_shapefile_zip if body.format == "shp" else to_geopackage
+            data = fn(res["geojson"], res["columns"], stem, body.crs)
     except ExportError as e:
         raise HTTPException(422, {"mesaj": str(e)}) from e
 
     # Loga SQL yazılmaz: kullanıcı konumunun koordinatlarını içerebilir.
-    _log({"export": body.format, "rows": res["row_count"], "truncated": res["truncated"],
+    _log({"export": body.format, "crs": body.crs, "rows": res["row_count"], "truncated": res["truncated"],
           "ms": round((time.perf_counter() - t0) * 1000)})
     media, ext = EXPORT_TYPES[body.format]
     filename = f"{stem}.{ext}"
