@@ -242,11 +242,14 @@
   .fine { font-size: var(--fs-meta); color: var(--text-3); margin-top: var(--sp-2); text-align: center; line-height: 1.45; }
 
   /* ---- harita üstü kart ---- */
-  #card { position: absolute; top: var(--sp-3); left: var(--sp-3); width: 272px; max-height: calc(100% - 24px);
+  /* sonuç + lejant: sol altta tek yüzen panel */
+  #card { position: absolute; bottom: var(--sp-4); left: var(--sp-4); width: 296px; max-height: calc(100% - 96px);
     display: none; flex-direction: column; background: var(--surface); border: 1px solid var(--border);
     border-radius: var(--r-lg); box-shadow: var(--shadow-lg); z-index: 2; overflow: hidden; }
   #card.show { display: flex; }
-  .card-head { display: flex; align-items: flex-start; gap: var(--sp-2); width: 100%; padding: var(--sp-3) var(--sp-4);
+  #card.enter { animation: card-in 320ms var(--ease) both; }
+  @keyframes card-in { from { opacity: 0; transform: translateY(8px); } }
+  .card-head { display: flex; align-items: flex-start; gap: var(--sp-2); width: 100%; padding: var(--sp-3) var(--sp-4) var(--sp-2);
     background: none; border: 0; text-align: left; cursor: default; }
   .card-head .tt { flex: 1; min-width: 0; }
   .card-title { font-size: var(--fs-body); font-weight: var(--fw-semi); line-height: var(--lh-tight); display: -webkit-box;
@@ -258,7 +261,7 @@
 
   #res-list { overflow-y: auto; min-height: 0; }
   #res-list.open { max-height: 330px; }
-  .item { display: flex; align-items: center; gap: var(--sp-3); height: 48px; padding: 0 var(--sp-4); cursor: pointer;
+  .item { display: flex; align-items: center; gap: var(--sp-3); height: 44px; padding: 0 var(--sp-4); cursor: pointer;
     border-bottom: 1px solid var(--border-soft); transition: background var(--dur) var(--ease); }
   .item:last-child { border-bottom: 0; }
   .item:hover, .item.on { background: var(--surface-hover); }
@@ -280,17 +283,20 @@
   .list-foot button:hover { color: var(--accent-strong); text-decoration: underline; }
   .list-foot span { color: var(--text-4); font-size: var(--fs-meta); }
 
-  #legend { padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--border-soft); }
+  /* lejant: başlığın altında ince yatay skala */
+  #legend { padding: 0 var(--sp-4) var(--sp-3); }
   #legend:empty { display: none; }
-  .lg-label { font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--text-2); margin-bottom: var(--sp-2); }
-  .lg-bar { display: flex; height: 8px; border-radius: 2px; overflow: hidden; }
-  .lg-bar i { flex: 1; }
-  .lg-ends { display: flex; justify-content: space-between; font-size: var(--fs-xs); color: var(--text-3); margin-top: var(--sp-1);
+  .lg-label { font-size: var(--fs-meta); font-weight: var(--fw-semi); color: var(--text-3); margin-bottom: var(--sp-1);
+    text-transform: uppercase; letter-spacing: .06em; }
+  .lg-scale { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--text-2);
     font-variant-numeric: tabular-nums; }
-  .lg-row { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); padding: 2px 0; }
-  .lg-row i { width: 10px; height: 10px; flex: none; border-radius: 50%; }
+  .lg-bar { flex: 1; display: flex; height: 6px; border-radius: 3px; overflow: hidden; }
+  .lg-bar i { flex: 1; }
+  .lg-cats { display: flex; flex-wrap: wrap; gap: 2px var(--sp-3); }
+  .lg-row { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--text-2); }
+  .lg-row i { width: 8px; height: 8px; flex: none; border-radius: 50%; }
   .lg-row i.sq { border-radius: 2px; }
-  .lg-row span:last-child { margin-left: auto; color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .lg-row span:last-child { color: var(--text-3); font-variant-numeric: tabular-nums; }
 
   /* ---- hover kartı ---- */
   .maplibregl-popup-content { padding: 0; border-radius: var(--r-md); overflow: hidden; box-shadow: var(--shadow-lg);
@@ -312,22 +318,28 @@
     font-variant-numeric: tabular-nums; }
 
   .maplibregl-map, .maplibregl-ctrl { font-family: var(--font); }
-  .maplibregl-ctrl-attrib { font-size: var(--fs-meta); }
+  /* atıf: küçük ama her zaman görünür */
+  .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib { font-size: var(--fs-meta); color: var(--text-3);
+    background: rgba(255, 255, 255, .78); border-radius: var(--r-sm) 0 0 0; padding: 1px var(--sp-2); }
+  .maplibregl-ctrl-attrib a { color: var(--text-2); }
+  .maplibregl-ctrl-group { border-radius: var(--r-md); box-shadow: var(--shadow-md); }
 
-  /* ---- konum ---- */
-  #loc { position: absolute; top: var(--sp-3); right: var(--sp-3); z-index: 2; display: flex; flex-direction: column;
-    align-items: flex-end; gap: var(--sp-2); }
-  .loc-bar { display: flex; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
-    box-shadow: var(--shadow-md); overflow: hidden; }
-  .loc-bar button { display: flex; align-items: center; gap: var(--sp-2); border: 0; background: none;
-    padding: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--text-2);
-    cursor: pointer; white-space: nowrap; transition: background var(--dur) var(--ease); }
+  /* ---- araç çubuğu (konum + yol tarifi türü) ---- */
+  #loc { position: absolute; top: var(--sp-4); left: 50%; transform: translateX(-50%); z-index: 2; display: flex;
+    flex-direction: column; align-items: center; gap: var(--sp-2); }
+  .loc-bar { display: flex; align-items: center; padding: 3px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--r-md); box-shadow: var(--shadow-md); }
+  .tb-group { display: flex; gap: 2px; }
+  .tb-sep { width: 1px; height: 20px; background: var(--border); margin: 0 var(--sp-1); }
+  .loc-bar button { display: flex; align-items: center; gap: 6px; border: 0; background: none; border-radius: var(--r-sm);
+    padding: 6px 10px; font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--text-2);
+    cursor: pointer; white-space: nowrap; transition: background var(--dur) var(--ease), color var(--dur) var(--ease); }
   .loc-bar button[hidden] { display: none; }
-  .loc-bar button + button { border-left: 1px solid var(--border-soft); }
   .loc-bar button:hover { background: var(--surface-hover); color: var(--text); }
+  .loc-bar button:disabled { opacity: .5; cursor: wait; }
   .loc-bar button.on { background: var(--accent-soft); color: var(--accent-strong); }
-  .loc-bar svg { width: 14px; height: 14px; flex: none; }
-  .loc-note { max-width: 260px; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); background: var(--gray-900);
+  .loc-bar svg { width: 15px; height: 15px; flex: none; }
+  .loc-note { max-width: 300px; text-align: center; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); background: var(--gray-900);
     color: var(--gray-0); font-size: var(--fs-xs); line-height: 1.4; box-shadow: var(--shadow-md); }
   .loc-note:empty { display: none; }
   .loc-note.err { background: var(--error); }
@@ -389,7 +401,7 @@
     .card-head .chev { display: block; }
     #card.collapsed .card-head .chev { transform: rotate(180deg); }
     #res-list.open { max-height: 40vh; }
-    #loc { top: var(--sp-2); right: var(--sp-2); }
+    #loc { top: var(--sp-2); }
     .loc-bar .lbl { display: none; }   /* dar ekranda yalnızca simge (title açıklar) */
   }
 </style>
@@ -406,6 +418,7 @@
         </span>
         <span class="chev" aria-hidden="true">⌃</span>
       </button>
+      <div id="legend"></div>
       <div id="route" hidden>
         <div class="rt-top">
           <div class="rt-txt"><span id="rt-main"></span><span id="rt-sub"></span></div>
@@ -415,28 +428,37 @@
       <div class="card-body">
         <div id="res-list"></div>
         <div class="list-foot" id="list-foot"><button type="button" id="list-more"></button><span id="list-note"></span></div>
-        <div id="legend"></div>
         <div id="card-dl"></div>
       </div>
     </aside>
     <div id="loc">
-      <div class="loc-bar" role="group" aria-label="Başlangıç konumu">
-        <button type="button" id="loc-gps" title="Tarayıcının konum bilgisini kullan">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="4.5"/><circle cx="8" cy="8" r="1.6" fill="currentColor"/><path d="M8 1v2.5M8 12.5V15M1 8h2.5M12.5 8H15"/></svg>
-          <span class="lbl">Konumumu kullan</span>
-        </button>
-        <button type="button" id="loc-pick" aria-pressed="false" title="Haritaya tıklayarak başlangıç noktası seç">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 15s5-4.6 5-8.5a5 5 0 00-10 0C3 10.4 8 15 8 15z"/><circle cx="8" cy="6.5" r="1.8"/></svg>
-          <span class="lbl">Haritadan seç</span>
-        </button>
-        <button type="button" id="loc-clear" hidden title="Konumu kaldır; sorularda ve rotada kullanılmaz">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 4l8 8M12 4l-8 8"/></svg>
-          <span>Konumu temizle</span>
-        </button>
-      </div>
-      <div class="loc-bar" role="group" aria-label="Yol tarifi türü">
-        <button type="button" id="mode-foot" class="on" aria-pressed="true" title="Yol tarifi: yürüyerek">Yaya</button>
-        <button type="button" id="mode-car" aria-pressed="false" title="Yol tarifi: araçla (trafik hariç)">Araç</button>
+      <!-- tek araç çubuğu: başlangıç konumu | yol tarifi türü -->
+      <div class="loc-bar" role="toolbar" aria-label="Harita araçları">
+        <div class="tb-group" role="group" aria-label="Başlangıç konumu">
+          <button type="button" id="loc-gps" title="Tarayıcının konum bilgisini kullan">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="4.5"/><circle cx="8" cy="8" r="1.6" fill="currentColor"/><path d="M8 1v2.5M8 12.5V15M1 8h2.5M12.5 8H15"/></svg>
+            <span class="lbl">Konumumu kullan</span>
+          </button>
+          <button type="button" id="loc-pick" aria-pressed="false" title="Haritaya tıklayarak başlangıç noktası seç">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 15s5-4.6 5-8.5a5 5 0 00-10 0C3 10.4 8 15 8 15z"/><circle cx="8" cy="6.5" r="1.8"/></svg>
+            <span class="lbl">Haritadan seç</span>
+          </button>
+          <button type="button" id="loc-clear" hidden title="Konumu kaldır; sorularda ve rotada kullanılmaz" aria-label="Konumu temizle">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+            <span class="lbl">Temizle</span>
+          </button>
+        </div>
+        <span class="tb-sep" aria-hidden="true"></span>
+        <div class="tb-group seg" role="group" aria-label="Yol tarifi türü">
+          <button type="button" id="mode-foot" class="on" aria-pressed="true" title="Yol tarifi: yürüyerek">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.8" cy="2.6" r="1.3"/><path d="M8.4 5.2L7 9.6l2.3 2.2.7 3M7 9.6l-1.6 1.8-1 3.1M8.4 5.2l-2.4 1-1 2.2M8.4 5.2l1.4 2.4 2.2.9"/></svg>
+            <span class="lbl">Yaya</span>
+          </button>
+          <button type="button" id="mode-car" aria-pressed="false" title="Yol tarifi: araçla (trafik hariç)">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 11.5v-3l1.6-3.6a1.2 1.2 0 011.1-.7h5.6a1.2 1.2 0 011.1.7l1.6 3.6v3zM2.5 8.5h11"/><circle cx="5" cy="11.5" r="1.2"/><circle cx="11" cy="11.5" r="1.2"/></svg>
+            <span class="lbl">Araç</span>
+          </button>
+        </div>
       </div>
       <div class="loc-note" id="loc-note" role="status"></div>
     </div>
@@ -504,7 +526,7 @@ function el(tag, cls, text) {
 const map = new maplibregl.Map({
   container: "map",
   style: "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json",
-  center: [29.0, 41.04], zoom: 9.4, attributionControl: { compact: true },
+  center: [29.0, 41.04], zoom: 9.4, attributionControl: { compact: false },
 });
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
 
@@ -512,7 +534,14 @@ const isPoly = ["match", ["geometry-type"], ["Polygon", "MultiPolygon"], true, f
 const isLine = ["match", ["geometry-type"], ["LineString", "MultiLineString"], true, false];
 const isPoint = ["match", ["geometry-type"], ["Point", "MultiPoint"], true, false];
 const isHover = ["boolean", ["feature-state", "hover"], false];
-const POINT_RADIUS = ["interpolate", ["linear"], ["zoom"], 9, ["case", isHover, 7, 3.2], 14, ["case", isHover, 12, 7.5]];
+const isSel = ["boolean", ["feature-state", "sel"], false];   // tıklanan / listeden seçilen obje
+const isHot = ["any", isHover, isSel];
+// Noktalar üzerine gelince büyür; seçili nokta en büyük ve çevresinde hale var.
+const POINT_RADIUS = ["interpolate", ["linear"], ["zoom"],
+  9, ["case", isSel, 7.5, isHover, 6.5, 3.6], 14, ["case", isSel, 12.5, isHover, 11, 7.5]];
+const HALO_RADIUS = ["interpolate", ["linear"], ["zoom"], 9, 14, 14, 22];
+// Yumuşak kamera: yavaş başlar, yavaş durur.
+const EASE_IO = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 // Kategoriler: CARTOColors "Safe" (renk körlüğüne uygun nitel palet).
 const CAT_COLORS = ["#88CCEE", "#CC6677", "#DDCC77", "#117733", "#332288", "#AA4499", "#44AA99", "#999933"];
 const OTHER = cssVar("--gray-400");
@@ -530,16 +559,19 @@ map.once("style.load", () => {
   map.addLayer({ id: "res-line", type: "line", source: "res", filter: ["any", isPoly, isLine],
     paint: { "line-color": "#ffffff", "line-width": 0.6 } });
   map.addLayer({ id: "res-hover", type: "line", source: "res", filter: isPoly,
-    paint: { "line-color": INK, "line-width": 2.5, "line-opacity": ["case", isHover, 1, 0] } });
+    paint: { "line-color": INK, "line-width": ["case", isSel, 3, 2.5], "line-opacity": ["case", isHot, 1, 0] } });
   // Rota: sonuç poligonlarının üstünde, sonuç noktalarının altında; hedef noktası en üstte.
   map.addSource("route", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "route-casing", type: "line", source: "route", filter: isLine,
     layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#ffffff", "line-width": 9 } });
   map.addLayer({ id: "route-line", type: "line", source: "route", filter: isLine,
     layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": ROUTE, "line-width": 5 } });
+  map.addLayer({ id: "res-sel", type: "circle", source: "res", filter: isPoint,
+    paint: { "circle-radius": HALO_RADIUS, "circle-color": ACCENT, "circle-opacity": ["case", isSel, 0.18, 0],
+             "circle-stroke-color": ACCENT, "circle-stroke-width": 1.5, "circle-stroke-opacity": ["case", isSel, 0.7, 0] } });
   map.addLayer({ id: "res-point", type: "circle", source: "res", filter: isPoint,
     paint: { "circle-radius": POINT_RADIUS, "circle-color": ACCENT,
-             "circle-stroke-color": "#ffffff", "circle-stroke-width": ["case", isHover, 2.5, 1.5] } });
+             "circle-stroke-color": "#ffffff", "circle-stroke-width": ["case", isSel, 3, isHover, 2.5, 1.5] } });
   map.addLayer({ id: "route-end", type: "circle", source: "route", filter: isPoint,
     paint: { "circle-radius": 6, "circle-color": "#ffffff", "circle-stroke-color": ROUTE, "circle-stroke-width": 3.5 } });
 
@@ -557,12 +589,22 @@ const tipPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false,
 const pinPopup = new maplibregl.Popup({ closeButton: true, closeOnClick: false, offset: 12, maxWidth: "none",
                                          className: "pin" });
 let hoverId = null, pinnedId = null;
-pinPopup.on("close", () => { pinnedId = null; });
+pinPopup.on("close", () => { pinnedId = null; setSelected(null); });
 
 function pin(f, lngLat) {
   tipPopup.remove();
   pinnedId = f.id;
   pinPopup.setLngLat(lngLat).setDOMContent(tipFor(f, true)).addTo(map);
+  setSelected(f.id);
+}
+
+// Seçili obje (feature-state "sel"): sabit kart açık olduğu sürece haritada belirgin kalır.
+let selId = null;
+function setSelected(id) {
+  if (!mapReady || id === selId) return;
+  if (selId !== null) map.setFeatureState({ source: "res", id: selId }, { sel: false });
+  selId = id;
+  if (id !== null) map.setFeatureState({ source: "res", id }, { sel: true });
 }
 
 // Haritada ve listede aynı objeyi vurgular (feature-state "hover").
@@ -711,6 +753,7 @@ function clearRoute() {
   pendingRoute = null;
   $("route").hidden = true;
   if (mapReady) map.getSource("route").setData(EMPTY);
+  if (pinnedId === null) setSelected(null);  // rotanın hedefi artık seçili değil
 }
 // Rota kapatılınca harita tekrar tüm sonuçlara sığar.
 $("rt-close").onclick = () => { clearRoute(); fitResults(current); };
@@ -833,8 +876,10 @@ async function routeTo(f, cb, st) {
     showRoute({ main: `${to} · ${fmtKm(rt.distance)} · ${fmtMin(rt.duration)} ${mode === "car" ? "araç" : "yaya"}`,
                 sub: mode === "car" ? "Trafik hariç" : "" });
     const b = bbox({ features: [{ geometry: rt.geometry }, { geometry: { type: "Point", coordinates: from } }] });
-    map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: mapPadding(), maxZoom: 16.5, duration: 900 });
+    map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: mapPadding(), maxZoom: 16.5, duration: 1100, easing: EASE_IO });
     route.done = true;
+    // Hedef obje haritada seçili görünsün (halesi ve büyük noktası rotanın ucunda).
+    if (f && current && current.fc.features[f.id] === f) setSelected(f.id);
     if (cb) cb({ ok: true, f, distance: rt.distance, duration: rt.duration, mode });
   } catch (e) {
     if (seq !== routeSeq) return;
@@ -1069,18 +1114,39 @@ function draw(st) {
   if (!mapReady) { pending = st; return; }
   unhover();
   pinPopup.remove();
+  setSelected(null);
   clearRoute();  // rota eski sonucun objesine aitti
+  setResultOpacity(0, 0, 0);   // yeni sonuç görünmez başlar, yüklenince yumuşakça belirir
   map.getSource("res").setData(st.fc);
 
   const color = colorExpr(st);
   st.color = color;
   map.setPaintProperty("res-fill", "fill-color", color);
-  map.setPaintProperty("res-fill", "fill-opacity", st.metric || st.multiCat ? 0.82 : 0.38);
   map.setPaintProperty("res-line", "line-color", st.metric || st.multiCat ? "#ffffff" : ACCENT_STRONG);
   map.setPaintProperty("res-line", "line-width", st.metric || st.multiCat ? 0.6 : 1.2);
-  map.setPaintProperty("res-point", "circle-color", ["case", isHover, ACCENT_STRONG, color]);
+  map.setPaintProperty("res-point", "circle-color", ["case", isHot, ACCENT_STRONG, color]);
+  fadeInResults(st.metric || st.multiCat ? 0.82 : 0.38);
   renderCard(st);
   fitResults(st);
+}
+
+// Sonuç katmanlarının saydamlığı; dur > 0 ise MapLibre geçişiyle.
+function setResultOpacity(fill, other, dur) {
+  const tr = { duration: dur, delay: 0 };
+  [["res-fill", "fill-opacity", fill], ["res-line", "line-opacity", other],
+   ["res-point", "circle-opacity", other], ["res-point", "circle-stroke-opacity", other]].forEach(([l, p, v]) => {
+    map.setPaintProperty(l, p + "-transition", tr);
+    map.setPaintProperty(l, p, v);
+  });
+}
+let fadeSeq = 0;
+function fadeInResults(fill) {
+  const seq = ++fadeSeq;
+  const go = () => { if (seq === fadeSeq) requestAnimationFrame(() => setResultOpacity(fill, 1, 450)); };
+  // Veri işçide işlenip ilk kez çizilince başla; olay kaçarsa kısa bir süre sonra yine de görünür olsun.
+  const onData = (e) => { if (e.sourceId === "res" && map.isSourceLoaded("res")) { map.off("sourcedata", onData); go(); } };
+  map.on("sourcedata", onData);
+  setTimeout(() => { map.off("sourcedata", onData); go(); }, 700);
 }
 
 // Haritayı sonucun tamamına sığdırır ("bana en yakın ..." sonuçlarında başlangıç noktası da görünür).
@@ -1089,12 +1155,12 @@ function fitResults(st) {
   let b = bbox(st.fc);
   const k = st.data._konum;
   if (b && k) b = [Math.min(b[0], k.lon), Math.min(b[1], k.lat), Math.max(b[2], k.lon), Math.max(b[3], k.lat)];
-  if (b) map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: mapPadding(), maxZoom: 15.5, duration: 900 });
+  if (b) map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: mapPadding(), maxZoom: 15.5, duration: 1100, easing: EASE_IO });
 }
 
 function mapPadding() {
-  // sol: sonuç kartı, üst: konum düğmeleri, mobilde alt: açılır kart
-  return isMobile() ? { top: 90, bottom: 80, left: 30, right: 30 } : { top: 110, bottom: 50, left: 300, right: 50 };
+  // sol: sonuç paneli (sol alt), üst: araç çubuğu, mobilde alt: açılır kart
+  return isMobile() ? { top: 70, bottom: 80, left: 30, right: 30 } : { top: 80, bottom: 50, left: 340, right: 60 };
 }
 
 function bbox(fc) {
@@ -1130,6 +1196,9 @@ function renderCard(st) {
   const card = $("card");
   if (!st.fc.features.length) { card.classList.remove("show"); return; }
   card.classList.add("show");
+  card.classList.remove("enter");   // yeni sonuç: panel hafifçe yukarı kayarak belirir
+  void card.offsetWidth;
+  card.classList.add("enter");
   card.classList.toggle("collapsed", isMobile());
   $("card-head").setAttribute("aria-expanded", String(!isMobile()));
   listOpen = false;
@@ -1274,25 +1343,33 @@ function renderLegend(st) {
   const box = $("legend");
   box.textContent = "";
   if (st.metric) {
+    // tek satır: en düşük ▬▬▬▬ en yüksek (harita ile aynı CARTO Teal sınıfları)
     box.appendChild(el("div", "lg-label", colLabel("deger", st)));
-    const bar = el("div", "lg-bar");
-    st.classes.forEach((c) => { const i = el("i"); i.style.background = c.color; bar.appendChild(i); });
-    box.appendChild(bar);
-    const ends = el("div", "lg-ends");
+    const scale = el("div", "lg-scale");
     const lo = Math.min(...st.vals), hi = Math.max(...st.vals);
-    ends.appendChild(el("span", null, fmt0(lo)));
-    if (hi !== lo) ends.appendChild(el("span", null, fmt0(hi)));
-    box.appendChild(ends);
+    scale.appendChild(el("span", null, fmt0(lo)));
+    const bar = el("div", "lg-bar");
+    st.classes.forEach((c) => {
+      const i = el("i");
+      i.style.background = c.color;
+      i.title = `${fmt0(c.from)} – ${fmt0(c.to)}`;
+      bar.appendChild(i);
+    });
+    scale.appendChild(bar);
+    if (hi !== lo) scale.appendChild(el("span", null, fmt0(hi)));
+    box.appendChild(scale);
   } else if (st.multiCat) {
+    const cats = el("div", "lg-cats");
     st.cats.forEach(([k, count]) => {
-      const r = el("div", "lg-row");
+      const r = el("span", "lg-row");
       const sw = el("i", st.polys ? "sq" : "");
       sw.style.background = st.catColor.get(k);
       r.appendChild(sw);
       r.appendChild(el("span", null, katAd(k)));
       r.appendChild(el("span", null, fmt(count)));
-      box.appendChild(r);
+      cats.appendChild(r);
     });
+    box.appendChild(cats);
   }
 }
 
