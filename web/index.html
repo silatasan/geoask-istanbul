@@ -403,6 +403,19 @@
   .pin .maplibregl-popup-close-button { color: #fff; font-size: 18px; padding: 2px var(--sp-2); }
   .pin .maplibregl-popup-close-button:hover { background: rgba(255, 255, 255, .12); }
   .fine a { color: inherit; }
+  /* CBS yazılımında aç: OGC API – Features servis adresi */
+  .gis { font-size: var(--fs-meta); color: var(--text-3); margin-top: var(--sp-1); text-align: center; }
+  .gis summary { cursor: pointer; display: inline; list-style: none; text-decoration: underline;
+    text-decoration-color: var(--border-strong); text-underline-offset: 2px; }
+  .gis summary::-webkit-details-marker { display: none; }
+  .gis summary:hover { color: var(--text); }
+  .gis-box { margin-top: var(--sp-2); text-align: left; background: var(--surface-2); border: 1px solid var(--border-soft);
+    border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3); line-height: 1.5; }
+  .gis-url { display: flex; align-items: center; gap: var(--sp-2); }
+  .gis-url code { flex: 1; min-width: 0; font: var(--fs-xs)/1.4 var(--mono); color: var(--text); overflow-wrap: anywhere; }
+  .gis-url .mini { margin-top: 0; flex: none; }
+  .gis-box p { margin: var(--sp-1) 0 0; }
+  .gis-box a { color: var(--accent); }
   .summary { font-size: var(--fs-body); font-weight: var(--fw-semi); color: var(--text); margin: 0 0 var(--sp-1);
     line-height: 1.4; font-variant-numeric: tabular-nums; }
   .summary + .prose { margin-top: 0; }
@@ -484,7 +497,7 @@
       border-left: 0; border-top: 1px solid var(--border); border-radius: 16px 16px 0 0;
       box-shadow: 0 -6px 24px rgba(16, 24, 40, .14); overflow: hidden; }
     #side.collapsed { height: auto; }
-    #side.collapsed #thread, #side.collapsed .fine { display: none; }
+    #side.collapsed #thread, #side.collapsed .fine, #side.collapsed .gis { display: none; }
     .sheet-grip { display: flex; justify-content: center; width: 100%; padding: var(--sp-2) 0 2px; background: none;
       border: 0; cursor: pointer; flex: none; }
     .sheet-grip span { width: 36px; height: 4px; border-radius: 2px; background: var(--gray-300); }
@@ -606,6 +619,14 @@
       </form>
       <div class="fine">Veri © OpenStreetMap katkıcıları · sorgu mesafeleri kuş uçuşu · sonuçları SQL'den doğrula<br />
         Yol tarifi: <a href="https://routing.openstreetmap.de/" target="_blank" rel="noopener">OSRM / FOSSGIS sunucusu</a>, © OpenStreetMap katkıcıları</div>
+      <details class="gis" id="gis">
+        <summary>CBS yazılımında aç</summary>
+        <div class="gis-box">
+          <div class="gis-url"><code id="gis-url"></code><button class="mini" id="gis-copy" type="button">Adresi kopyala</button></div>
+          <p><b>QGIS:</b> Katman → Katman Ekle → WFS / OGC API – Features → Yeni; adresi yapıştır, sürüm: OGC API – Features.</p>
+          <p><b>ArcGIS Pro:</b> Insert → Connections → Server → New OGC API Server; adresi yapıştır. <a id="gis-doc" target="_blank" rel="noopener">Katmanlar</a></p>
+        </div>
+      </details>
     </div>
   </section>
 </div>
@@ -2550,6 +2571,17 @@ $("share").onclick = () => {
   navigator.clipboard.writeText(location.href);
   $("share").title = "Kopyalandı";
   setTimeout(() => ($("share").title = "Bağlantıyı kopyala"), 1200);
+};
+
+// CBS yazılımında aç: OGC API – Features servisinin adresi (bu sunucu, /ogc)
+const OGC_URL = new URL("ogc", location.origin + location.pathname.replace(/[^/]*$/, "")).href;
+$("gis-url").textContent = OGC_URL;
+$("gis-doc").href = OGC_URL + "/collections?f=html";
+$("gis-copy").onclick = () => {
+  navigator.clipboard.writeText(OGC_URL).then(() => {
+    $("gis-copy").textContent = "Kopyalandı";
+    setTimeout(() => ($("gis-copy").textContent = "Adresi kopyala"), 1200);
+  }, () => { $("gis-copy").textContent = "Kopyalanamadı"; });
 };
 
 // Boş durumdaki 4 örnek: uygulamanın farklı yeteneklerini gösterir (nüfus oranı, mesafe, çevre, rota).
