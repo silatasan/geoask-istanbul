@@ -88,13 +88,21 @@ share the middle percentile of their group), and `erisim_skoru` (0–100) is the
 percentiles. The table also has the İstanbul rank (out of 961) and the rank within the district. The weights
 live in one place, [`app/scorecard.py`](app/scorecard.py).
 
+**Small-population correction.** The per-10,000 ratios are empirical-Bayes smoothed:
+`corrected = (count + k × district_rate) / (population + k)`, with `k = 5,000` residents (`EB_K` in
+`app/scorecard.py`). Without it, a single pharmacy in a 142-resident neighbourhood is a ratio of 70 per 10,000
+and dominates the ranking; with it, small neighbourhoods are pulled towards their district's rate, while large
+ones keep almost their raw ratio. The raw ratio (`*_ham_10b`) and the count (`*_sayisi`) stay in the table and
+on the card.
+
 **The score is an indicator, not an official measure.** Limitations:
 - Distances are straight-line metres from one point per neighbourhood (`ST_PointOnSurface`, a point guaranteed
   to lie inside the polygon), not from where people live and not along roads. Large rural neighbourhoods are
   measured from a single interior point.
 - Counts come from OpenStreetMap, which is incomplete in places; a missing school in OSM lowers the score.
-- Per-person ratios are unstable for very small populations: one park in a 150-resident historic-centre
-  neighbourhood is a huge ratio, so a few such neighbourhoods rank near the top.
+- Per-person ratios are unstable for very small populations. The correction above damps them, but the small
+  historic-centre neighbourhoods of Fatih still rank near the top: they are close to everything (distances are
+  60% of the score) and Fatih's own district rate, which they are pulled towards, is the highest in İstanbul.
 - Assembly areas (*toplanma alanı*) are not used: OSM coverage is far too sparse (129 in all of İstanbul).
 
 ## Export

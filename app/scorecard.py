@@ -4,9 +4,10 @@ Mahalle karnesi: her mahalle için temel hizmetlere erişim göstergeleri ve bun
 Metrikler ve ağırlıklar YALNIZCA burada tanımlanır; build betiği (scripts/04_build_scorecard.py), API
 (/api/karne) ve testler buradan okur. README'deki tablo da bu listeyle aynı tutulmalıdır.
 
-Hesap iki adımdır:
-  1. ham_sql(): mahalle başına sayılar, oranlar ve en yakın mesafeler (DuckDB spatial gerekir)
-  2. skor_sql(): her metrik için İstanbul geneline göre yüzdelik dilim (0–100, yüksek = iyi), ağırlıklı
+Hesap üç adımdır:
+  1. ham_sql(): mahalle başına sayılar ve en yakın mesafeler (DuckDB spatial gerekir)
+  2. oran_sql(): 10 bin kişiye düşen oranlar, küçük nüfus için ampirik Bayes düzeltmesiyle (saf SQL)
+  3. skor_sql(): her metrik için İstanbul geneline göre yüzdelik dilim (0–100, yüksek = iyi), ağırlıklı
      ortalama (erisim_skoru) ve sıralamalar. Saf SQL'dir; spatial eklenti olmadan test edilebilir.
 
 Skor bir göstergedir, resmi bir ölçü değildir: OSM verisinin eksikleri ve mesafelerin kuş uçuşu olması
@@ -25,6 +26,15 @@ class Metrik:
     yon: str            # "dusuk" (küçük değer iyi, uzaklıklar) ya da "yuksek" (büyük değer iyi, oranlar)
     agirlik: float      # erisim_skoru içindeki ağırlık
     kategoriler: tuple  # poi.kategori değerleri
+    sayi_ad: str = ""   # oranlarda sayılan şeyin adı, kartta "3 eczane · 598 kişi"
+
+    @property
+    def sayi_kolonu(self) -> str:   # oranlarda ham sayının kolonu, ör. eczane_sayisi
+        return self.kod.removesuffix("_10b") + "_sayisi"
+
+    @property
+    def ham_kolonu(self) -> str:    # düzeltilmemiş oran, ör. eczane_ham_10b
+        return self.kod.removesuffix("_10b") + "_ham_10b"
 
 
 # Ağırlıklar: toplam 1.0. Mesafeler %60 (hastane ve raylı ulaşım en ağır), kişi başı oranlar %40.
@@ -35,12 +45,18 @@ METRIKLER: tuple[Metrik, ...] = (
     Metrik("eczane_m", "En yakın eczane", "m", "dusuk", 0.10, ("eczane",)),
     Metrik("okul_m", "En yakın okul", "m", "dusuk", 0.10, ("okul",)),
     Metrik("park_m", "En yakın park", "m", "dusuk", 0.10, ("park",)),
-    Metrik("eczane_10b", "Eczane", "/ 10 bin kişi", "yuksek", 0.10, ("eczane",)),
-    Metrik("okul_10b", "Okul", "/ 10 bin kişi", "yuksek", 0.10, ("okul",)),
-    Metrik("park_10b", "Park", "/ 10 bin kişi", "yuksek", 0.10, ("park",)),
+    Metrik("eczane_10b", "Eczane", "/ 10 bin kişi", "yuksek", 0.10, ("eczane",), "eczane"),
+    Metrik("okul_10b", "Okul", "/ 10 bin kişi", "yuksek", 0.10, ("okul",), "okul"),
+    Metrik("park_10b", "Park", "/ 10 bin kişi", "yuksek", 0.10, ("park",), "park"),
     Metrik("saglik_10b", "Sağlık (hastane + sağlık merkezi)", "/ 10 bin kişi", "yuksek", 0.10,
-           ("hastane", "saglik_merkezi")),
+           ("hastane", "saglik_merkezi"), "sağlık tesisi"),
 )
+ORANLAR = tuple(m for m in METRIKLER if m.yon == "yuksek")
+
+# Küçük nüfus düzeltmesi (ampirik Bayes): düzeltilmiş oran = (sayı + k × ilçe oranı) / (nüfus + k).
+# k "önsel" nüfustur: nüfusu k olan mahallede kendi sayısı ile ilçe oranı eşit ağırlık taşır; çok küçük
+# mahalleler ilçe oranına yaklaşır, büyük mahallelerde oran ham değere çok yakın kalır.
+EB_K = 5000
 
 # Yüzdelik dilime göre karne sınıfı (kartta renk + metin)
 SINIF_SINIRLARI = ((200 / 3, "iyi"), (100 / 3, "orta"), (0.0, "zayif"))
@@ -56,25 +72,23 @@ def _q(values) -> str:
     return ", ".join("'" + v.replace("'", "''") + "'" for v in values)
 
 
-def ham_sql() -> str:
-    """mahalleler + poi → TEMP TABLE karne_ham (mahalle başına ham değerler). Spatial eklenti gerekir.
+def ham_sql(hedef: str = "karne_sayim") -> str:
+    """mahalleler + poi → TEMP TABLE karne_sayim (mahalle başına sayılar ve mesafeler). Spatial eklenti gerekir.
 
     Mesafeler mahallenin ST_PointOnSurface noktasından (her zaman poligonun içinde kalan bir nokta) en yakın
     nesnenin geometrisine (alan nesnelerinde kenarına) kuş uçuşu metredir. Sayılar, nesnenin mahalleye
     atanmış olmasına (poi.mahalle_id) dayanır.
     """
-    sayim, oran, mesafe = [], [], []
+    sayim, sayi, mesafe = [], [], []
     for m in METRIKLER:
         if m.yon == "yuksek":
-            ad = m.kod.removesuffix("_10b")
-            sayim.append(f"count(*) FILTER (WHERE kategori IN ({_q(m.kategoriler)})) AS {ad}_sayisi")
-            oran.append(f"COALESCE(s.{ad}_sayisi, 0) AS {ad}_sayisi")
-            oran.append(f"ROUND(COALESCE(s.{ad}_sayisi, 0) * 10000.0 / NULLIF(m.nufus, 0), 2) AS {m.kod}")
+            sayim.append(f"count(*) FILTER (WHERE kategori IN ({_q(m.kategoriler)})) AS {m.sayi_kolonu}")
+            sayi.append(f"COALESCE(s.{m.sayi_kolonu}, 0) AS {m.sayi_kolonu}")
         else:
             mesafe.append(f"(SELECT ROUND(MIN(ST_Distance(m.pt, p.geom_m))) FROM poi p "
                           f"WHERE p.kategori IN ({_q(m.kategoriler)})) AS {m.kod}")
     return f"""
-    CREATE OR REPLACE TEMP TABLE karne_ham AS
+    CREATE OR REPLACE TEMP TABLE {hedef} AS
     WITH m AS (
         SELECT id, ad, ad_norm, ilce, ilce_id, ilce_norm, nufus, alan_km2, geom,
                ST_PointOnSurface(geom_m) AS pt
@@ -86,10 +100,34 @@ def ham_sql() -> str:
     )
     SELECT m.id AS mahalle_id, m.ad, m.ad_norm, m.ilce, m.ilce_id, m.ilce_norm, m.nufus, m.alan_km2,
            ROUND(m.nufus / NULLIF(m.alan_km2, 0)) AS yogunluk,
-           {", ".join(oran)},
+           {", ".join(sayi)},
            {", ".join(mesafe)},
            m.geom
     FROM m LEFT JOIN s ON s.mahalle_id = m.id
+    """
+
+
+def oran_sql(kaynak: str = "karne_sayim", hedef: str = "karne_ham", k: float = EB_K) -> str:
+    """karne_sayim → karne_ham: her oran için ham (*_ham_10b) ve düzeltilmiş (*_10b) değer. Saf SQL.
+
+    Düzeltilmiş oran = (sayı + k × ilçe oranı) / (nüfus + k), 10 bin kişiye. İlçe oranı = ilçedeki nüfuslu
+    mahallelerin toplam sayısı / toplam nüfusu; ilçede hiç nüfus yoksa İstanbul oranı kullanılır. Skor ve
+    yüzdelikler düzeltilmiş değerden hesaplanır. Nüfusu olmayan mahallede iki oran da NULL'dır.
+    """
+    toplam = ", ".join(f"sum({m.sayi_kolonu}) * 1.0 / NULLIF(sum(nufus), 0) AS {m.kod}" for m in ORANLAR)
+    kolonlar = []
+    for m in ORANLAR:
+        on = f"COALESCE(i.{m.kod}, t.{m.kod}, 0)"
+        kolonlar.append(f"CASE WHEN x.nufus > 0 THEN ROUND(x.{m.sayi_kolonu} * 10000.0 / x.nufus, 2) END "
+                        f"AS {m.ham_kolonu}")
+        kolonlar.append(f"CASE WHEN x.nufus > 0 THEN ROUND(10000.0 * (x.{m.sayi_kolonu} + {k!r} * {on}) "
+                        f"/ (x.nufus + {k!r}), 2) END AS {m.kod}")
+    return f"""
+    CREATE OR REPLACE TEMP TABLE {hedef} AS
+    WITH i AS (SELECT ilce_id, {toplam} FROM {kaynak} WHERE nufus > 0 GROUP BY ilce_id),
+         t AS (SELECT {toplam} FROM {kaynak} WHERE nufus > 0)
+    SELECT x.* EXCLUDE (geom), {", ".join(kolonlar)}, x.geom
+    FROM {kaynak} x LEFT JOIN i ON i.ilce_id = x.ilce_id CROSS JOIN t
     """
 
 
@@ -142,7 +180,9 @@ def build_scorecard(con, verbose: bool = True) -> dict:
             print("→ mahalle_karnesi: nüfus verisi yok, atlandı")
         return {"atlandi": True}
     con.execute(ham_sql())
+    con.execute(oran_sql())
     con.execute(skor_sql())
+    con.execute("DROP TABLE karne_sayim")
     con.execute("DROP TABLE karne_ham")
     n, ok = con.execute("SELECT count(*), count(erisim_skoru) FROM mahalle_karnesi").fetchone()
     eksik = con.execute("SELECT ilce, ad FROM mahalle_karnesi WHERE erisim_skoru IS NULL ORDER BY ilce, ad").fetchall()
@@ -152,6 +192,7 @@ def build_scorecard(con, verbose: bool = True) -> dict:
             print(f"  ✗ hesaplanamadı: {ilce} / {ad}")
         agirliklar = ", ".join(f"{m.kod} {m.agirlik:g}" for m in METRIKLER)
         print(f"  ağırlıklar: {agirliklar}")
+        print(f"  oranlar: ampirik Bayes düzeltmesi, k = {EB_K} kişi")
         lo, med, hi = con.execute("SELECT min(erisim_skoru), median(erisim_skoru), max(erisim_skoru) "
                                   "FROM mahalle_karnesi").fetchone()
         print(f"  erisim_skoru: en düşük {lo}, ortanca {med}, en yüksek {hi}")
@@ -184,11 +225,15 @@ def karne(con, mahalle_id: int) -> dict | None:
     metrikler = []
     for i, m in enumerate(METRIKLER):
         p = num(r.get(f"p_{m.kod}"))
-        metrikler.append({
+        d = {
             "kod": m.kod, "ad": m.ad, "birim": m.birim, "yon": m.yon, "agirlik": m.agirlik,
             "deger": num(r.get(m.kod)), "yuzdelik": p, "sinif": sinif(p),
             "istanbul_medyan": num(ist[i]), "ilce_medyan": num(ilc[i]),
-        })
+        }
+        if m.yon == "yuksek":  # kartta ham sayı: "3 eczane · 598 kişi"
+            sayi = r.get(m.sayi_kolonu)
+            d.update(sayi=None if sayi is None else int(sayi), sayi_ad=m.sayi_ad, ham_deger=num(r.get(m.ham_kolonu)))
+        metrikler.append(d)
     satir = {k: (float(v) if isinstance(v, decimal.Decimal) else v) for k, v in r.items()}  # dışa aktarma satırı
     return {
         "mahalle_id": r["mahalle_id"], "ad": r["ad"], "ilce": r["ilce"], "nufus": r["nufus"],
@@ -197,6 +242,7 @@ def karne(con, mahalle_id: int) -> dict | None:
         "istanbul_sira": r.get("istanbul_sira"), "istanbul_toplam": r.get("istanbul_toplam"),
         "ilce_sira": r.get("ilce_sira"), "ilce_toplam": r.get("ilce_toplam"),
         "metrikler": metrikler,
+        "eb_k": EB_K,
         "satir": satir,
         "geometry": json.loads(geometry) if geometry else None,
     }

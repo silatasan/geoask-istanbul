@@ -9,7 +9,9 @@ TABLE_NOTES = {
               "Tek nokta geometrisi; ilce/mahalle mekânsal olarak atanmıştır.",
     "mahalle_karnesi": "Mahalle karnesi (erişim göstergeleri), mahalle başına bir satır; mahalle_id → mahalleler.id, "
                        "geom = mahalle poligonu (EPSG:4326). *_m: mahallenin iç noktasından en yakın hastane / raylı "
-                       "ulaşım / eczane / okul / parka kuş uçuşu metre. *_10b: 10 bin kişiye düşen sayı. "
+                       "ulaşım / eczane / okul / parka kuş uçuşu metre. *_sayisi: mahalledeki sayı. *_10b: 10 bin "
+                       "kişiye düşen sayı, küçük nüfus için ilçe oranına doğru düzeltilmiş (skor bunu kullanır); "
+                       "*_ham_10b: düzeltilmemiş oran. "
                        "p_*: o metriğin İstanbul geneli yüzdeliği (0–100, yüksek = iyi). erisim_skoru: p_* ağırlıklı "
                        "ortalaması (0–100). istanbul_sira (1 = en iyi, istanbul_toplam içinde), ilce_sira / ilce_toplam.",
 }

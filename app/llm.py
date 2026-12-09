@@ -101,7 +101,7 @@ NEIGHBOURHOOD SCORECARD (mahalle_karnesi)
   when the ilçe is named, since names repeat across districts.
 - Return k.ad, k.ilce, k.erisim_skoru AS deger, k.istanbul_sira, k.ilce_sira, the metric columns that matter for
   the question, and k.geom. "En iyi" = ORDER BY erisim_skoru DESC, "en düşük / en kötü" = ASC; add nufus DESC as a
-  tie-breaker. For one mahalle's karne return its single row with all *_m and *_10b columns.
+  tie-breaker. For one mahalle's karne return its single row with all *_m, *_10b and *_sayisi columns.
 - Set deger_etiketi to "Erişim skoru (0–100)". In the explanation say once, briefly, that the score is an
   indicator built from OpenStreetMap data and straight-line distances, not an official measure.
 

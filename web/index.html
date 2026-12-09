@@ -433,6 +433,7 @@
   .kr-rows { margin-top: var(--sp-2); }
   .kr-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px var(--sp-3); padding: 5px 0; }
   .kr-row .nm { font-size: var(--fs-xs); color: var(--text-2); min-width: 0; }
+  .kr-row .nm small { display: block; font-size: var(--fs-meta); color: var(--text-3); font-variant-numeric: tabular-nums; }
   .kr-row .val { font-size: var(--fs-xs); font-weight: var(--fw-semi); text-align: right; font-variant-numeric: tabular-nums; }
   .kr-row .cls { font-size: var(--fs-meta); font-weight: var(--fw-semi); width: 34px; text-align: right; }
   .kr-bar { position: relative; height: 6px; border-radius: 3px; background: var(--gray-100); }
@@ -1548,8 +1549,12 @@ function renderKarne(k) {
     const row = el("div", "kr-row");
     row.title = `İstanbul medyanı: ${fmtMedian(m.istanbul_medyan, m)} · ${k.ilce} medyanı: ${fmtMedian(m.ilce_medyan, m)}`
       + (m.yuzdelik != null ? ` · yüzdelik: ${fmt0(m.yuzdelik)}` : "")
+      + (m.ham_deger != null ? ` · düzeltmesiz oran: ${fmt(m.ham_deger)}` : "")
       + ` · ağırlık: %${Math.round(m.agirlik * 100)}`;
-    row.appendChild(el("span", "nm", m.ad + (m.birim === "m" ? "" : " " + m.birim)));
+    const nm = el("span", "nm", m.ad + (m.birim === "m" ? "" : " " + m.birim));
+    // oranlarda ham sayı: "3 eczane · 598 kişi"
+    if (m.sayi != null && k.nufus != null) nm.appendChild(el("small", null, `${fmt(m.sayi)} ${m.sayi_ad} · ${fmt(k.nufus)} kişi`));
+    row.appendChild(nm);
     row.appendChild(el("span", "val", fmtMetric(m)));
     const bar = el("div", "kr-bar");
     bar.setAttribute("aria-hidden", "true");
@@ -1585,7 +1590,8 @@ function renderKarne(k) {
   foot.appendChild(exportMenu(karneData(k), { server: false }));
   foot.appendChild(el("div", "kr-note",
     "OpenStreetMap verisinden türetilmiş bir göstergedir, resmî bir ölçü değildir. Mesafeler mahallenin içindeki "
-    + "bir temsil noktasından kuş uçuşu ölçülür."));
+    + "bir temsil noktasından kuş uçuşu ölçülür. 10 bin kişiye düşen oranlar küçük nüfus için ilçe oranına doğru "
+    + `düzeltilmiştir (ampirik Bayes, k = ${fmt(k.eb_k || 5000)} kişi).`));
   body.appendChild(foot);
   body.scrollTop = 0;
 }

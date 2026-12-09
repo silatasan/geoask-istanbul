@@ -6,27 +6,60 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from app.scorecard import METRIKLER, karne, sinif, skor_sql
+from app.scorecard import EB_K, METRIKLER, ORANLAR, karne, oran_sql, sinif, skor_sql
 
 KODLAR = [m.kod for m in METRIKLER]
+SAYI_KOLONLARI = [m.sayi_kolonu for m in ORANLAR]
 IYI = {m.kod: (100 if m.yon == "dusuk" else 50) for m in METRIKLER}    # kısa mesafe, yüksek oran
 ORTA = {m.kod: (800 if m.yon == "dusuk" else 5) for m in METRIKLER}
 KOTU = {m.kod: (9000 if m.yon == "dusuk" else 0) for m in METRIKLER}
 
 
 def make_db(rows):
-    """rows: [(mahalle_id, ilce_id, nufus, {metrik: değer})] → mahalle_karnesi tablosu olan bellek içi DB."""
+    """rows: [(mahalle_id, ilce_id, nufus, {metrik: değer})] → mahalle_karnesi tablosu olan bellek içi DB.
+    Oranlar doğrudan verilir (düzeltme adımı atlanır); ham sayı, oranın tamsayıya yuvarlanmışıdır."""
     con = duckdb.connect()
-    metric_cols = ", ".join(f"{k} DOUBLE" for k in KODLAR)
+    metric_cols = ", ".join(f"{k} DOUBLE" for k in KODLAR + SAYI_KOLONLARI)
+    cols = KODLAR + SAYI_KOLONLARI
     con.execute(f"""CREATE TEMP TABLE karne_ham (mahalle_id INTEGER, ad VARCHAR, ad_norm VARCHAR, ilce VARCHAR,
                     ilce_id INTEGER, ilce_norm VARCHAR, nufus BIGINT, alan_km2 DOUBLE, yogunluk DOUBLE,
                     {metric_cols}, geom VARCHAR)""")
     for mid, ilce_id, nufus, vals in rows:
-        con.execute(f"INSERT INTO karne_ham VALUES (?, ?, ?, ?, ?, ?, ?, 1.0, ?, {', '.join('?' * len(KODLAR))}, NULL)",
+        sayilar = [None if vals.get(m.kod) is None else round(vals[m.kod]) for m in ORANLAR]
+        con.execute(f"INSERT INTO karne_ham VALUES (?, ?, ?, ?, ?, ?, ?, 1.0, ?, {', '.join('?' * len(cols))}, NULL)",
                     [mid, f"M{mid}", f"m{mid}", f"İlçe{ilce_id}", ilce_id, f"ilce{ilce_id}", nufus, nufus,
-                     *[vals.get(k) for k in KODLAR]])
+                     *[vals.get(k) for k in KODLAR], *sayilar])
     con.execute(skor_sql())
     return con
+
+
+def make_sayim(rows):
+    """rows: [(mahalle_id, ilce_id, nufus, eczane_sayisi)] → oran_sql uygulanmış karne_ham (diğer sayılar 0)."""
+    con = duckdb.connect()
+    sayi_cols = ", ".join(f"{c} BIGINT" for c in SAYI_KOLONLARI)
+    con.execute(f"CREATE TEMP TABLE karne_sayim (mahalle_id INTEGER, ilce_id INTEGER, nufus BIGINT, {sayi_cols}, "
+                "geom VARCHAR)")
+    for mid, ilce_id, nufus, eczane in rows:
+        con.execute(f"INSERT INTO karne_sayim VALUES (?, ?, ?, {', '.join('?' * len(SAYI_KOLONLARI))}, NULL)",
+                    [mid, ilce_id, nufus, *[eczane if c == "eczane_sayisi" else 0 for c in SAYI_KOLONLARI]])
+    con.execute(oran_sql())
+    return {r[0]: r[1:] for r in con.execute(
+        "SELECT mahalle_id, eczane_ham_10b, eczane_10b FROM karne_ham").fetchall()}
+
+
+def test_small_population_ratio_is_pulled_to_district_rate():
+    # ilçe 1: 100 bin kişi, 23 eczane → ilçe oranı 2,3 / 10 bin. Küçük mahallede 3 eczane = ham 60 / 10 bin.
+    out = make_sayim([(1, 1, 500, 3), (2, 1, 99_500, 20), (3, 2, 0, 1), (4, 2, 10_000, 10)])
+    ilce = 23 / 100_000
+    ham, duz = out[1]
+    assert ham == 60.0
+    assert duz == pytest.approx(round(10_000 * (3 + EB_K * ilce) / (500 + EB_K), 2))
+    assert 2.3 < duz < 10  # ilçe oranına doğru çekildi
+    ham2, duz2 = out[2]
+    assert abs(duz2 - ham2) < 0.05  # büyük nüfus: ham değere çok yakın
+    assert out[3] == (None, None)  # nüfusu 0: oran yok
+    assert out[4][1] == pytest.approx(10.0)  # ilçe 2'nin oranı yalnızca nüfuslu mahalleden: 10 / 10 bin
+    assert out[4][0] == 10.0
 
 
 def row(con, mid):
@@ -101,6 +134,9 @@ def test_karne_includes_medians():
     assert k["istanbul_sira"] == 1 and k["istanbul_toplam"] == 3 and k["ilce_toplam"] == 2
     h = next(m for m in k["metrikler"] if m["kod"] == "hastane_m")
     assert h["deger"] == 100 and h["istanbul_medyan"] == 800 and h["ilce_medyan"] == 450 and h["sinif"] == "iyi"
+    e = next(m for m in k["metrikler"] if m["kod"] == "eczane_10b")
+    assert e["sayi"] == 50 and e["sayi_ad"] == "eczane" and "sayi" not in h
+    assert k["eb_k"] == EB_K
     assert k["geometry"] is None and k["satir"]["ad"] == "M1"
     assert karne(con, 12345) is None
 
