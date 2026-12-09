@@ -291,6 +291,8 @@
   .item .dot.sq { border-radius: 2px; }
   .item .ico { width: 18px; height: 18px; flex: none; }
   .lg-row .ico { width: 16px; height: 16px; flex: none; }
+  table.res td.kat .kat-in { display: inline-flex; align-items: flex-start; gap: 6px; }
+  table.res td.kat .ico { width: 16px; height: 16px; flex: none; margin-top: 2px; }
   .list-foot { display: flex; justify-content: space-between; align-items: center; padding: var(--sp-2) var(--sp-4);
     border-top: 1px solid var(--border-soft); font-size: var(--fs-xs); }
   .list-foot button { background: none; border: 0; padding: 0; color: var(--accent); font-weight: var(--fw-medium);
@@ -2352,6 +2354,16 @@ function resultTable(st, res) {
         const num = typeof v === "number";
         if (c === "ad" && !filled(v)) {  // adsız kayıt: "Adsız eczane", gri/italik
           tr.appendChild(el("td", "unnamed", displayName(r.props).text));
+          return;
+        }
+        if (c === "kategori" && filled(v) && !num) {  // okunur ad ("Tramvay durağı") + varsa ikon
+          const td = el("td", "kat");
+          const box = el("span", "kat-in");   // uzun ad ikonun yanında kırılır, altına kaymaz
+          const ad = katAd(v);
+          if (ikonURL[v]) box.appendChild(ikonImg(v));
+          box.appendChild(el("span", null, ad.charAt(0).toLocaleUpperCase("tr") + ad.slice(1)));
+          td.appendChild(box);
+          tr.appendChild(td);
           return;
         }
         const txt = v === null || v === undefined ? "—" : c === "mesafe_m" && num ? fmtDist(v) : num ? fmt(v) : String(v);
