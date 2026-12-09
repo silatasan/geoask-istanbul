@@ -8,17 +8,22 @@ Ham GeoJSON'ları DuckDB (spatial) veritabanına yükler.
 - Türkçe karakterlerden bağımsız eşleşme için norm() makrosu ve *_norm kolonları
 - (Opsiyonel) data/raw/mahalle_nufus.csv varsa TÜİK nüfusu eklenir (bkz. scripts/03_prepare_population.py);
   yazım farkları için data/raw/mahalle_eslestirme.csv elle düzeltme tablosu kullanılır
+- Nüfus yüklüyse mahalle_karnesi tablosu da üretilir (metrikler ve ağırlıklar: app/scorecard.py)
 
 Çalıştırma:  python scripts/02_build_db.py
              (DB_PATH ortam değişkeni verilirse veritabanı oraya yazılır; uygulama aynı değişkeni okur)
 """
 import csv
 import os
+import sys
 from pathlib import Path
 
 import duckdb
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from app.scorecard import build_scorecard  # noqa: E402
+
 RAW = ROOT / "data" / "raw"
 DB = Path(os.getenv("DB_PATH", str(ROOT / "data" / "istanbul.duckdb")))
 
@@ -151,6 +156,9 @@ def main():
     print("→ R-tree indeksleri")
     for t in ("ilceler", "mahalleler", "poi", "yerler"):
         con.execute(f"CREATE INDEX {t}_geom_m_idx ON {t} USING RTREE (geom_m)")
+
+    # Mahalle karnesi (nüfus gerekir; yoksa atlanır). Metrikler ve ağırlıklar: app/scorecard.py
+    build_scorecard(con)
 
     print("\nÖzet")
     for t in ("ilceler", "mahalleler", "poi", "yerler"):

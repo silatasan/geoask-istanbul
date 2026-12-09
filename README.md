@@ -66,6 +66,37 @@ robust (`İ/ı/ş/ğ/ç/ö/ü`).
   (*"Moda'daki kafelerden en yakınına yürüyerek yol tarifi"*), the model returns `"rota": true` and the map routes
   to the first result automatically.
 
+## Neighbourhood scorecard (mahalle karnesi)
+With population loaded, `02_build_db.py` also builds the table `mahalle_karnesi` (rebuild only the scorecard
+with `python scripts/04_build_scorecard.py`; the app must not hold the database open). For each of the 961
+neighbourhoods: population, area, density, and
+
+| Metric | Better when | Weight |
+|---|---|---:|
+| Distance to the nearest hospital | smaller | 0.15 |
+| Distance to the nearest rail / rapid transit stop (metro, metrobüs, tram, train, funicular) | smaller | 0.15 |
+| Distance to the nearest pharmacy | smaller | 0.10 |
+| Distance to the nearest school | smaller | 0.10 |
+| Distance to the nearest park | smaller | 0.10 |
+| Pharmacies per 10,000 residents | larger | 0.10 |
+| Schools per 10,000 residents | larger | 0.10 |
+| Parks per 10,000 residents | larger | 0.10 |
+| Health facilities (hospital + health centre) per 10,000 residents | larger | 0.10 |
+
+Each metric is turned into a percentile against all of İstanbul (0–100, higher is always better; tied values
+share the middle percentile of their group), and `erisim_skoru` (0–100) is the weighted mean of those
+percentiles. The table also has the İstanbul rank (out of 961) and the rank within the district. The weights
+live in one place, [`app/scorecard.py`](app/scorecard.py).
+
+**The score is an indicator, not an official measure.** Limitations:
+- Distances are straight-line metres from one point per neighbourhood (`ST_PointOnSurface`, a point guaranteed
+  to lie inside the polygon), not from where people live and not along roads. Large rural neighbourhoods are
+  measured from a single interior point.
+- Counts come from OpenStreetMap, which is incomplete in places; a missing school in OSM lowers the score.
+- Per-person ratios are unstable for very small populations: one park in a 150-resident historic-centre
+  neighbourhood is a huge ratio, so a few such neighbourhoods rank near the top.
+- Assembly areas (*toplanma alanı*) are not used: OSM coverage is far too sparse (129 in all of İstanbul).
+
 ## Export
 
 Every answer and the result card have an **İndir** menu. Results open directly in ArcGIS Pro, QGIS or Excel:
