@@ -739,6 +739,11 @@ map.once("style.load", () => {
     paint: { "line-color": "#ffffff", "line-width": 0.6 } });
   map.addLayer({ id: "res-hover", type: "line", source: "res", filter: isPoly,
     paint: { "line-color": INK, "line-width": ["case", isSel, 3, 2.5], "line-opacity": ["case", isHot, 1, 0] } });
+  // Referans yer (sorgunun dayandığı iskele / yer) ve mesafe dairesi: daire sonuç poligonlarının üstünde,
+  // noktaların altında ince kesikli çizgi; işaretçi ikonlar yüklenince en üste eklenir.
+  map.addSource("ref", { type: "geojson", data: EMPTY });
+  map.addLayer({ id: "ref-circle", type: "line", source: "ref", filter: isPoly,
+    paint: { "line-color": INK, "line-width": 1.4, "line-opacity": 0.7, "line-dasharray": [3, 2.5] } });
   // Rota: sonuç poligonlarının üstünde, sonuç noktalarının altında; hedef noktası en üstte.
   map.addSource("route", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "route-casing", type: "line", source: "route", filter: isLine,
@@ -774,6 +779,20 @@ map.once("style.load", () => {
       map.on("mousemove", "res-icon", (e) => hover(e));
       map.on("mouseleave", "res-icon", () => unhover());
     }
+    // Referans yer işaretçisi: her zoomda görünür, sonuç ikonlarından büyük, koyu halkalı.
+    const refIcon = map.hasImage("ref-yer");
+    map.addLayer({ id: "ref-halo", type: "circle", source: "ref", filter: isPoint,
+      paint: { "circle-radius": REF_R, "circle-color": refIcon ? "#ffffff" : INK,
+               "circle-stroke-color": INK, "circle-stroke-width": 2.5 } });
+    if (refIcon) {
+      map.addLayer({ id: "ref-icon", type: "symbol", source: "ref", filter: isPoint,
+        layout: { "icon-image": ["get", "img"], "icon-size": REF_SIZE, "icon-allow-overlap": true,
+                  "icon-ignore-placement": true } });
+    }
+    for (const id of refLayers()) {
+      map.on("mousemove", id, (e) => refHover(e));
+      map.on("mouseleave", id, () => { if (hoverId === null) tipPopup.remove(); });
+    }
     mapReady = true;
     resolveMapReady();
     if (pending) { draw(pending); pending = null; }
@@ -796,6 +815,53 @@ async function loadIcons() {
     map.addImage(`kat-${kat}`, data, { pixelRatio: 2 });
     ikonURL[kat] = url;
   }));
+  // Referans yer (yerler tablosu: Moda, Taksim...): koyu daire içinde konum işareti.
+  const r = await fetch("icons/marker.svg");
+  if (r.ok) map.addImage("ref-yer", (await rasterIcon(await r.text(), { renk: INK })).data, { pixelRatio: 2 });
+}
+
+/* ---------------- referans yer ---------------- */
+const REF_SIZE = 1.25;                              // işaretçi, sonuç ikonlarından büyük
+const REF_R = (ICON_CSS * REF_SIZE) / 2 + 3;         // beyaz zemin + koyu halka yarıçapı
+const refLayers = () => ["ref-halo", "ref-icon"].filter((id) => map.getLayer(id));
+const refImg = (tur) => (map.hasImage(`kat-${tur}`) ? `kat-${tur}` : "ref-yer");
+
+// Yaklaşık daire (64 köşe): küçük yarıçaplarda düzlem yaklaşımı yeterli.
+function circlePoly(lon, lat, r) {
+  const ring = [];
+  const dLat = r / 111320, dLon = r / (111320 * Math.cos((lat * Math.PI) / 180));
+  for (let i = 0; i <= 64; i++) {
+    const a = (i / 64) * 2 * Math.PI;
+    ring.push([lon + dLon * Math.cos(a), lat + dLat * Math.sin(a)]);
+  }
+  return { type: "Polygon", coordinates: [ring] };
+}
+
+// Cevaptaki referans yerler (sunucu SQL'den çıkarır): işaretçi + varsa mesafe dairesi.
+function refFeatures(data) {
+  const features = [];
+  for (const r of (data && data.referans) || []) {
+    if (!r.geometry || r.geometry.type !== "Point") continue;
+    const [lon, lat] = r.geometry.coordinates;
+    const props = { ad: r.ad, tur: r.tur, mesafe: r.mesafe_m || null };
+    features.push({ type: "Feature", properties: { ...props, img: refImg(r.tur) }, geometry: r.geometry });
+    if (r.mesafe_m > 0) features.push({ type: "Feature", properties: props, geometry: circlePoly(lon, lat, r.mesafe_m) });
+  }
+  return { type: "FeatureCollection", features };
+}
+
+function refHover(e) {
+  const f = e.features[0];
+  if (!f || hoverId !== null) return;   // üst üste binerse sonuç objesinin kartı öncelikli
+  const p = f.properties;
+  const box = el("div", "tip");
+  const h = el("div", "tip-h");
+  h.appendChild(el("b", null, p.ad));
+  const tur = p.tur === "yer" ? "yer" : katAd(p.tur);
+  h.appendChild(el("div", null, `Referans ${tur}${p.mesafe ? ` · ${fmtDist(Number(p.mesafe))} çevresi` : ""}`));
+  box.appendChild(h);
+  map.getCanvas().style.cursor = "default";
+  tipPopup.setLngLat(f.geometry.coordinates).setDOMContent(box).addTo(map);
 }
 
 function rasterIcon(svgText, grup) {
@@ -960,6 +1026,7 @@ map.on("click", (e) => {
   }
   if (!mapReady) return;
   // Önce sonuç objeleri; boş yere tıklanınca (yakın zoomda) altındaki mahallenin karnesi.
+  const onRef = map.queryRenderedFeatures(e.point, { layers: refLayers() }).length;
   const hit = current ? map.queryRenderedFeatures(e.point, { layers: resLayers() })[0] : null;
   if (hit) {
     const f = current.fc.features[hit.id];  // kırpılmamış özgün geometri
@@ -967,6 +1034,7 @@ map.on("click", (e) => {
     return;
   }
   pinPopup.remove();
+  if (onRef) return;   // referans yer işaretçisi: adı üzerine gelince görünür, karne açılmaz
   const m = mahAt(e.point);
   if (m) openKarne(m.id);
 });
@@ -1423,6 +1491,8 @@ function draw(st) {
   setResultOpacity(0, 0, 0);   // yeni sonuç görünmez başlar, yüklenince yumuşakça belirir
   map.getSource("res").setData(st.fc);
   map.getSource("res-icon").setData(iconFeatures(st));
+  st.refFc = refFeatures(st.data);
+  map.getSource("ref").setData(st.refFc);
 
   const color = colorExpr(st);
   st.color = color;
@@ -1467,6 +1537,8 @@ function fadeInResults(fill) {
 function fitResults(st) {
   if (!mapReady || !st) return;
   let b = bbox(st.fc);
+  const rb = st.refFc ? bbox(st.refFc) : null;   // referans yer ve mesafe dairesi de görünsün
+  if (b && rb) b = [Math.min(b[0], rb[0]), Math.min(b[1], rb[1]), Math.max(b[2], rb[2]), Math.max(b[3], rb[3])];
   const k = st.data._konum;
   if (b && k) b = [Math.min(b[0], k.lon), Math.min(b[1], k.lat), Math.max(b[2], k.lon), Math.max(b[3], k.lat)];
   if (b) map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: mapPadding(), maxZoom: 15.5, duration: 1100, easing: EASE_IO });
@@ -1645,7 +1717,7 @@ function setMahSel(id) {
 // Üzerine gelince mahalle adı; sonuç objeleri ve konum seçimi önceliklidir.
 map.on("mousemove", (e) => {
   if (!mapReady || mahState !== "ok") return;
-  const onRes = current && map.queryRenderedFeatures(e.point, { layers: resLayers() }).length;
+  const onRes = current && map.queryRenderedFeatures(e.point, { layers: [...resLayers(), ...refLayers()] }).length;
   const m = picking || onRes ? null : mahAt(e.point);
   setMahHover(m ? m.id : null);
   if (!m) { mahTip.remove(); if (!onRes && !picking) map.getCanvas().style.cursor = ""; return; }
@@ -2405,7 +2477,7 @@ $("new").onclick = () => {
   unhover();
   pinPopup.remove();
   clearRoute();
-  if (mapReady) { map.getSource("res").setData(EMPTY); map.getSource("res-icon").setData(EMPTY); }
+  if (mapReady) ["res", "res-icon", "ref"].forEach((s) => map.getSource(s).setData(EMPTY));
   $("card").classList.remove("show");
   history.replaceState(null, "", location.pathname);
   map.flyTo({ center: [29.0, 41.04], zoom: 9.4, duration: 700 });

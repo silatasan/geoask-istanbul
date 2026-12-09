@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from app.sqlinfo import outer_categories, result_poi_alias
+from app.sqlinfo import outer_categories, reference_specs, result_poi_alias
 
 ISKELE = ("SELECT p.ad, p.mahalle, p.geom FROM poi p WHERE p.kategori = 'eczane' AND EXISTS (SELECT 1 FROM poi r "
           "WHERE r.kategori = 'iskele' AND r.ad_norm IN (norm('Kadıköy'), norm('Kadıköy İskelesi')) "
@@ -30,6 +30,16 @@ def test_outer_categories_ignore_exists():
     assert outer_categories(TAKSIM) == ["metro_istasyonu", "tramvay_duragi"]
     assert outer_categories(ILCE) == ["eczane"]
     assert outer_categories(MAHALLE) == []
+
+
+def test_reference_specs():
+    (r,) = reference_specs(ISKELE)
+    assert r["tablo"] == "poi" and r["mesafe_m"] == 500 and "ad_norm IN" in r["kosul"] and "kategori = 'iskele'" in r["kosul"]
+    (r,) = reference_specs(TAKSIM)
+    assert r["tablo"] == "yerler" and r["mesafe_m"] == 1000
+    (r,) = reference_specs(JOIN)
+    assert r["tablo"] == "yerler" and r["mesafe_m"] == 400 and "geom_m" not in r["kosul"]
+    assert reference_specs(ILCE) == [] and reference_specs(MAHALLE) == [] and reference_specs(KONUM) == []
 
 
 DB = Path(__file__).resolve().parents[1] / "data" / "istanbul.duckdb"
@@ -81,3 +91,13 @@ def test_existing_category_and_non_poi_untouched(db):
     assert add_poi_category(res, sql, db.con) is None and res["columns"].count("kategori") == 1
     res = db.run(MAHALLE)
     assert add_poi_category(res, MAHALLE, db.con) is None and "kategori" not in res["columns"]
+
+
+@needs_db
+def test_reference_places(db):
+    from app.sqlinfo import reference_places
+    (r,) = reference_places(ISKELE, db.con)
+    assert r["ad"] == "Kadıköy" and r["tur"] == "iskele" and r["mesafe_m"] == 500 and r["geometry"]["type"] == "Point"
+    refs = reference_places(TAKSIM, db.con)
+    assert refs and all(x["tur"] == "yer" and x["mesafe_m"] == 1000 for x in refs)
+    assert reference_places(ILCE, db.con) == []

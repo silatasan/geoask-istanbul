@@ -1,6 +1,6 @@
 """
 Doğrulanmış SQL'in yapısından sonuç hakkında bilgi: sonuç poi'den mi geliyor, hangi kategoriye süzülmüş,
-kategori kolonu yoksa hangi kategoriye süzülmüş.
+hangi referans yere (ör. "Kadıköy iskelesi", "Moda") ve hangi mesafeye dayanıyor.
 
 Yalnızca DIŞ sorgunun FROM/WHERE'i sonucu tanımlar: EXISTS ve alt sorgulardaki kategori filtreleri
 (ör. "iskeleye 500 m içindeki eczaneler"deki 'iskele') referans yere aittir, sonucun kategorisi değildir.
@@ -9,6 +9,9 @@ import json
 
 import sqlglot
 from sqlglot import exp
+
+REF_TABLES = ("yerler", "poi")
+
 
 def _parse(sql: str):
     try:
@@ -168,3 +171,74 @@ def add_poi_category(result: dict, sql: str, con) -> str | None:
     at = cols.index("ad") + 1 if "ad" in cols else len(cols)
     cols.insert(at, "kategori")
     return how
+
+
+def _number(node):
+    if isinstance(node, exp.Literal) and not node.is_string:
+        try:
+            return float(node.this)
+        except ValueError:
+            return None
+    return None
+
+
+def _distance(conjuncts, alias: str):
+    """ST_DWithin(x, <alias>.geom_m, N) ya da ST_Distance(..., <alias>.geom_m ...) <= N içindeki N (metre)."""
+    for c in conjuncts:
+        for fn in [c] + list(c.find_all(exp.Anonymous, exp.StDistance)):
+            if isinstance(fn, exp.Anonymous) and str(fn.this).lower() == "st_dwithin" and len(fn.expressions) == 3:
+                a, b, n = fn.expressions
+                if any(_is_col(x, alias, "geom_m") for x in (a, b)) and _number(n) is not None:
+                    return _number(n)
+        if isinstance(c, (exp.LTE, exp.LT)) and isinstance(c.this, exp.StDistance):
+            d = c.this
+            if any(_is_col(x, alias, "geom_m") for x in d.find_all(exp.Column)) and _number(c.expression) is not None:
+                return _number(c.expression)
+    return None
+
+
+def reference_specs(sql: str) -> list[dict]:
+    """SQL'deki referans yerler: yerler/poi alias'ı + yalnızca o alias'a ait ve ad_norm içeren WHERE parçaları.
+
+    Dönüş: [{tablo, kosul (DuckDB SQL), mesafe_m}]. Sonucun kendisi (dış sorgunun poi alias'ı) referans sayılmaz.
+    """
+    tree = _parse(sql)
+    if tree is None:
+        return []
+    result_alias = result_poi_alias(sql)
+    specs = []
+    for sel in tree.find_all(exp.Select):
+        tables = _tables(sel)
+        conj = _conjuncts(sel)
+        for alias, table in tables.items():
+            if table not in REF_TABLES or (sel is tree and alias == result_alias):
+                continue
+            own = [c for c in conj if not c.find(exp.Select)
+                   and (cols := list(c.find_all(exp.Column)))
+                   and all(col.table.lower() == alias for col in cols)]
+            if not any(_is_col(col, alias, "ad_norm") for c in own for col in c.find_all(exp.Column)):
+                continue
+            cond = " AND ".join(c.sql(dialect="duckdb") for c in own)
+            specs.append({"tablo": table, "alias": alias, "kosul": cond, "mesafe_m": _distance(conj, alias)})
+    return specs
+
+
+def reference_places(sql: str, con, limit: int = 10) -> list[dict]:
+    """Referans yerleri veritabanından okur: [{ad, tur, mesafe_m, geometry}] (geometry: GeoJSON, EPSG:4326)."""
+    out, seen = [], set()
+    cur = con.cursor()
+    try:
+        for s in reference_specs(sql):
+            a = s["alias"]
+            tur = f"{a}.kategori" if s["tablo"] == "poi" else "'yer'"
+            q = (f"SELECT {a}.ad, {tur}, ST_AsGeoJSON(ST_PointOnSurface({a}.geom)) "
+                 f"FROM {s['tablo']} AS {a} WHERE {s['kosul']} LIMIT {int(limit)}")
+            for ad, t, g in cur.execute(q).fetchall():
+                key = (ad, t, g)
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append({"ad": ad, "tur": t, "mesafe_m": s["mesafe_m"], "geometry": json.loads(g)})
+    finally:
+        cur.close()
+    return out[:limit]

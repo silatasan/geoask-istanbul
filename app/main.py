@@ -19,7 +19,7 @@ from .db import Database
 from .errors import LocationError, RecoverableError
 from .export import ExportError, safe_stem, to_geopackage, to_shapefile_zip
 from .guard import validate
-from .sqlinfo import add_poi_category
+from .sqlinfo import add_poi_category, reference_places
 from .llm import (HISTORY_LIMITS, HISTORY_MAX_TURNS, SIMILAR_MIN, AskFailed, LLMProviderError, SqlGenerator,
                   build_system_prompt, create_backend)
 from .schema import build_schema_text
@@ -245,8 +245,16 @@ def ask(body: AskIn, request: Request):
           "rows": out.result["row_count"] if out.result else 0, "gecmis": len(history), "konum": konum is not None,
           "llm": llm_calls})
 
+    referans = []
+    if out.sql and out.result and out.result["row_count"] > 0:
+        try:  # sorgunun dayandığı yer (iskele, Moda, Taksim...): haritada ayrı işaretçi + mesafe dairesi
+            referans = reference_places(out.sql, db.con)
+        except Exception as e:  # noqa: BLE001
+            print(f"  ! referans yer okunamadı: {e}")
+
     answer = {
         "soru": body.soru,
+        "referans": referans,
         "sql": out.sql,
         "aciklama": out.explanation,
         "oneri": out.oneri,
