@@ -31,6 +31,8 @@ class Settings:
     query_timeout_s: float = float(os.getenv("QUERY_TIMEOUT_S", "15"))
     max_attempts: int = int(os.getenv("MAX_ATTEMPTS", "3"))
     rate_limit_per_hour: int = int(os.getenv("RATE_LIMIT_PER_HOUR", "30"))
+    # OGC API – Features (/ogc): CBS yazılımları sayfa sayfa çok istek atar; LLM'siz olduğu için ayrı, geniş sınır.
+    ogc_rate_limit_per_hour: int = int(os.getenv("OGC_RATE_LIMIT_PER_HOUR", "3600"))
     log_path: str = os.getenv("LOG_PATH", str(ROOT / "data" / "query_log.jsonl"))
     # Örnek soruların cevapları diskte saklanır (veritabanı değişince kendiliğinden geçersiz olur).
     answer_cache: bool = os.getenv("ANSWER_CACHE", "1").strip().lower() not in ("0", "false", "no", "off")

@@ -4,3 +4,4 @@ osmnx>=2.0             # scripts/01_download_osm.py (Overpass)
 osmium>=3.6            # scripts/01b_from_pbf.py (Geofabrik PBF)
 xlrd>=2.0              # scripts/03_prepare_population.py (TÜİK .xls)
 pytest>=8.0
+owslib>=0.31           # tests/test_ogc.py (OGC API – Features istemcisi)

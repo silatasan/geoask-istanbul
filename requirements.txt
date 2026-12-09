@@ -12,3 +12,4 @@ anthropic>=0.40        # yalnızca LLM_PROVIDER=anthropic
 geopandas>=1.0
 pyogrio>=0.7
 shapely>=2.0
+pyproj>=3.6            # CRS dönüşümleri (dışa aktarma ve /ogc crs=EPSG:5254 vb.)

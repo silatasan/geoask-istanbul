@@ -19,6 +19,7 @@ from .db import Database
 from .errors import LocationError, RecoverableError
 from .export import ExportError, crs_stem, safe_stem, to_csv, to_geopackage, to_shapefile_zip
 from .guard import validate
+from .ogc import make_router as make_ogc_router
 from .sqlinfo import add_poi_category, reference_places
 from .llm import (HISTORY_LIMITS, HISTORY_MAX_TURNS, SIMILAR_MIN, AskFailed, LLMProviderError, SqlGenerator,
                   build_system_prompt, create_backend)
@@ -70,8 +71,9 @@ app = FastAPI(title="GeoAsk İstanbul", lifespan=lifespan)
 
 
 class RateLimiter:
-    def __init__(self, per_hour: int):
+    def __init__(self, per_hour: int, message: str = "Saatlik soru limitine ulaştın. Biraz sonra tekrar dene."):
         self.per_hour = per_hour
+        self.message = message
         self.hits: dict[str, deque] = defaultdict(deque)
 
     def check(self, key: str):
@@ -82,7 +84,7 @@ class RateLimiter:
         while q and now - q[0] > 3600:
             q.popleft()
         if len(q) >= self.per_hour:
-            raise HTTPException(429, "Saatlik soru limitine ulaştın. Biraz sonra tekrar dene.")
+            raise HTTPException(429, self.message)
         q.append(now)
 
 
@@ -365,5 +367,10 @@ def export(body: ExportIn, request: Request):
         "X-Kesildi": "1" if res["truncated"] else "0",
     })
 
+
+# OGC API – Features (salt okunur; QGIS / ArcGIS Pro bağlanır). LLM kullanmaz: ayrı ve daha geniş istek sınırı.
+ogc_limiter = RateLimiter(settings.ogc_rate_limit_per_hour,
+                          "OGC servisi için saatlik istek sınırına ulaşıldı. Biraz sonra tekrar dene.")
+app.include_router(make_ogc_router(lambda: state["db"], ogc_limiter))
 
 app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")

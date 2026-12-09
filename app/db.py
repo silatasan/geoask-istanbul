@@ -47,6 +47,21 @@ class Database:
     def cursor(self):
         return self.con.cursor()
 
+    def query(self, sql: str, params: list | tuple = ()) -> tuple[list[str], list[tuple]]:
+        """Parametreli sorgu (sunucunun kendi SQL şablonları için; kullanıcı değerleri yalnızca ? ile girer).
+        Zaman aşımı run() ile aynı. Dönüş: (kolon adları, satırlar)."""
+        cur = self.con.cursor()
+        timer = threading.Timer(self.timeout_s, cur.interrupt)
+        timer.start()
+        try:
+            cur.execute(sql, list(params))
+            return [d[0] for d in cur.description], cur.fetchall()
+        except duckdb.InterruptException as e:
+            raise QueryError(f"Sorgu {self.timeout_s:.0f} sn içinde bitmedi.") from e
+        finally:
+            timer.cancel()
+            cur.close()
+
     def similar_places(self, names: list[str], limit: int = 3, min_sim: float = 0.88) -> list[dict]:
         """Bulunamayan yer adlarına en benzer gerçek adlar: yerler + adlı ulaşım durakları, jaro_winkler_similarity
         (norm() edilmiş adlar üzerinde). Eşiğin altındakiler dönmez. Her öğe: ad, tur, ilce, benzerlik."""
