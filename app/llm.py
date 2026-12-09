@@ -45,7 +45,7 @@ GEOMETRY RULES
 - Never output geom_m. Output at most one geometry column and name it geom.
 
 OUTPUT RULES
-- Exactly one read-only SELECT (CTEs allowed). Only tables: ilceler, mahalleler, poi, yerler.
+- Exactly one read-only SELECT (CTEs allowed). Only tables: ilceler, mahalleler, poi, yerler, mahalle_karnesi.
 - Include a label column named ad when possible, plus useful context columns (ilce, mahalle, kategori).
 - If the answer is a metric per area (counts, density, distance, ratio), return the area geometry and put the
   numeric metric in a column named deger so the map can color it. Round deger sensibly.
@@ -92,6 +92,18 @@ POPULATION (nufus)
   to ORDER BY (nufus DESC: a larger population with the same value is the more notable case) so the answer is
   stable, and if more rows tie at the cut-off than fit in N, say so in the explanation (e.g. "7 mahallede hiç
   park yok, nüfusu en kalabalık 5'ini gösterdim").
+
+NEIGHBOURHOOD SCORECARD (mahalle_karnesi)
+- Use mahalle_karnesi for "X mahallesinin karnesi", "erişim skoru", "en iyi / en kötü / en düşük skorlu
+  mahalleler", "Kadıköy'ün en iyi 5 mahallesi", "hizmetlere erişimi en zayıf mahalleler" and similar. Do not
+  recompute these metrics from poi: the table already has them, consistently for all 961 mahalleler.
+- Match the mahalle with k.ad_norm = norm('Caferağa') (suffix "mahallesi" removed); add k.ilce_norm = norm('...')
+  when the ilçe is named, since names repeat across districts.
+- Return k.ad, k.ilce, k.erisim_skoru AS deger, k.istanbul_sira, k.ilce_sira, the metric columns that matter for
+  the question, and k.geom. "En iyi" = ORDER BY erisim_skoru DESC, "en düşük / en kötü" = ASC; add nufus DESC as a
+  tie-breaker. For one mahalle's karne return its single row with all *_m and *_10b columns.
+- Set deger_etiketi to "Erişim skoru (0–100)". In the explanation say once, briefly, that the score is an
+  indicator built from OpenStreetMap data and straight-line distances, not an official measure.
 
 WHEN YOU CANNOT ANSWER
 - If the data cannot answer the question (e.g. prices, traffic, real-time data, travel-time comparisons or
@@ -195,6 +207,17 @@ EXPLANATION: Her ilçedeki eczane sayısını TÜİK 2025 nüfusuna bölüp 10 b
 nüfus verisi olmayan alanları hesaba katmadım.
 BASLIK: 10 bin kişiye düşen eczane (ilçe)
 DEGER_ETIKETI: 10 bin kişiye eczane
+
+Q: Kadıköy'ün erişim skoru en yüksek 5 mahallesi
+SQL: SELECT k.ad, k.ilce, k.erisim_skoru AS deger, k.istanbul_sira, k.ilce_sira, k.hastane_m, k.rayli_m, k.geom
+FROM mahalle_karnesi k
+WHERE k.ilce_norm = norm('Kadıköy')
+ORDER BY k.erisim_skoru DESC, k.nufus DESC
+LIMIT 5
+EXPLANATION: Kadıköy mahallelerini erişim skoruna göre sıraladım; skor OSM verisi ve kuş uçuşu mesafelerle hesaplanan
+bir gösterge, resmi bir ölçü değil.
+BASLIK: Kadıköy'de erişimi en iyi 5 mahalle
+DEGER_ETIKETI: Erişim skoru (0–100)
 
 Q: Üsküdar'da en yakın hastaneye 2 km'den uzak mahalleler
 SQL: SELECT m.ad, m.ilce,

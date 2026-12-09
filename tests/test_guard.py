@@ -12,6 +12,8 @@ OK = [
     "SELECT ad FROM mahalleler UNION ALL SELECT ad FROM ilceler",
     "SELECT ST_Transform(ST_Buffer(ST_Transform(ST_Point(29,41),'EPSG:4326','EPSG:32635', always_xy := true),1000),'EPSG:32635','EPSG:4326', always_xy := true) AS geom",
     "SELECT r.range AS i FROM range(10) r",
+    "SELECT k.ad, k.erisim_skoru AS deger, k.geom FROM mahalle_karnesi k WHERE k.ilce_norm = norm('Kadıköy') "
+    "ORDER BY k.erisim_skoru DESC LIMIT 5",
 ]
 
 BAD = [

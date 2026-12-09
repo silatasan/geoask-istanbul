@@ -105,6 +105,37 @@ def test_karne_includes_medians():
     assert karne(con, 12345) is None
 
 
+# ---- /api/karne ----
+def _client(con):
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from app import main
+    main.state["db"] = SimpleNamespace(cursor=con.cursor)
+    return TestClient(main.app)
+
+
+def test_api_karne_returns_scorecard_with_medians():
+    con = make_db([(1, 1, 1000, IYI), (2, 1, 1000, ORTA), (3, 2, 1000, KOTU)])
+    r = _client(con).get("/api/karne/2")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["mahalle_id"] == 2 and d["ad"] == "M2" and d["istanbul_sira"] == 2 and d["ilce_sira"] == 2
+    assert [m["kod"] for m in d["metrikler"]] == KODLAR
+    rayli = next(m for m in d["metrikler"] if m["kod"] == "rayli_m")
+    assert rayli["deger"] == 800 and rayli["istanbul_medyan"] == 800 and rayli["yon"] == "dusuk"
+    assert rayli["agirlik"] == 0.15 and rayli["sinif"] in ("iyi", "orta", "zayif")
+    assert d["satir"]["erisim_skoru"] == d["erisim_skoru"]
+
+
+def test_api_karne_unknown_and_missing_table():
+    con = make_db([(1, 1, 1000, IYI)])
+    assert _client(con).get("/api/karne/999").status_code == 404
+    assert _client(con).get("/api/karne/abc").status_code == 422
+    assert _client(duckdb.connect()).get("/api/karne/1").status_code == 503
+
+
 # ---- gerçek veritabanı (varsa): 961 mahallenin hepsi hesaplanmış ve yön mantıklı ----
 REAL_DB = Path(os.getenv("DB_PATH", Path(__file__).resolve().parents[1] / "data" / "istanbul.duckdb"))
 

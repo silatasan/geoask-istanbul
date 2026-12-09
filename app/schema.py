@@ -7,12 +7,20 @@ TABLE_NOTES = {
            "mahalle_id → mahalleler.id, ilce_id → ilceler.id.",
     "yerler": "İlçe veya mahalle olmayan yer adları (OSM place noktaları: semt, meydan, mevki), ör. Moda, Taksim. "
               "Tek nokta geometrisi; ilce/mahalle mekânsal olarak atanmıştır.",
+    "mahalle_karnesi": "Mahalle karnesi (erişim göstergeleri), mahalle başına bir satır; mahalle_id → mahalleler.id, "
+                       "geom = mahalle poligonu (EPSG:4326). *_m: mahallenin iç noktasından en yakın hastane / raylı "
+                       "ulaşım / eczane / okul / parka kuş uçuşu metre. *_10b: 10 bin kişiye düşen sayı. "
+                       "p_*: o metriğin İstanbul geneli yüzdeliği (0–100, yüksek = iyi). erisim_skoru: p_* ağırlıklı "
+                       "ortalaması (0–100). istanbul_sira (1 = en iyi, istanbul_toplam içinde), ilce_sira / ilce_toplam.",
 }
 
 
 def build_schema_text(con) -> str:
     lines = []
+    existing = {r[0] for r in con.execute("SELECT table_name FROM information_schema.tables").fetchall()}
     for table, note in TABLE_NOTES.items():
+        if table not in existing:  # ör. nüfus yüklenmediyse mahalle_karnesi yok
+            continue
         cols = con.execute(f"DESCRIBE {table}").fetchall()
         col_txt = ", ".join(f"{c[0]} {c[1]}" for c in cols)
         lines.append(f"TABLE {table} -- {note}\n  columns: {col_txt}")

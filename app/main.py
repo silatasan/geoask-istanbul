@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
 
+import duckdb
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -21,6 +22,7 @@ from .guard import validate
 from .llm import (HISTORY_LIMITS, HISTORY_MAX_TURNS, AskFailed, LLMProviderError, SqlGenerator,
                   build_system_prompt, create_backend)
 from .schema import build_schema_text
+from .scorecard import karne
 
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 
@@ -253,6 +255,54 @@ def ask(body: AskIn, request: Request):
     if cacheable and out.sql and out.result and out.result["row_count"] > 0:
         cache.put(body.soru, answer)
     return answer
+
+
+@app.get("/api/karne/{mahalle_id}")
+def karne_api(mahalle_id: int):
+    """Tek mahallenin karnesi, ilçe ve İstanbul medyanlarıyla. LLM yok: hazır tablodan okunur."""
+    cur = state["db"].cursor()
+    try:
+        k = karne(cur, mahalle_id)
+    except duckdb.CatalogException as e:
+        raise HTTPException(503, "Mahalle karnesi tablosu yok; scripts/04_build_scorecard.py ile üret.") from e
+    finally:
+        cur.close()
+    if k is None:
+        raise HTTPException(404, "Bu numarada bir mahalle yok.")
+    return k
+
+
+def _round_coords(c, nd=5):
+    return [_round_coords(x, nd) for x in c] if isinstance(c[0], list) else [round(c[0], nd), round(c[1], nd)]
+
+
+@app.get("/api/mahalleler")
+def mahalle_sinirlari():
+    """Haritadaki ince mahalle sınırları (sadeleştirilmiş, ~1 m hassasiyet). Bir kez üretilip bellekte tutulur."""
+    if "mahalle_geojson" not in state:
+        cur = state["db"].cursor()
+        try:
+            tables = {r[0] for r in cur.execute("SELECT table_name FROM information_schema.tables").fetchall()}
+            skor = ("k.erisim_skoru", "LEFT JOIN mahalle_karnesi k ON k.mahalle_id = m.id") \
+                if "mahalle_karnesi" in tables else ("NULL", "")
+            rows = cur.execute(f"""
+                SELECT m.id, m.ad, m.ilce, {skor[0]},
+                       ST_AsGeoJSON(ST_Transform(ST_SimplifyPreserveTopology(m.geom_m, 8),
+                                                 'EPSG:32635', 'EPSG:4326', always_xy := true))
+                FROM mahalleler m {skor[1]} ORDER BY m.id""").fetchall()
+        finally:
+            cur.close()
+        features = []
+        for mid, ad, ilce, puan, gj in rows:
+            g = json.loads(gj)
+            g["coordinates"] = _round_coords(g["coordinates"])
+            features.append({"type": "Feature", "id": mid, "geometry": g,
+                             "properties": {"id": mid, "ad": ad, "ilce": ilce,
+                                            "skor": None if puan is None else float(puan)}})
+        state["mahalle_geojson"] = json.dumps({"type": "FeatureCollection", "features": features},
+                                              ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return Response(state["mahalle_geojson"], media_type="application/geo+json",
+                     headers={"Cache-Control": "public, max-age=3600"})
 
 
 class ExportIn(BaseModel):
