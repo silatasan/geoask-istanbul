@@ -58,16 +58,35 @@ NAME MATCHING (Turkish characters!)
 - Always compare names via normalized columns: ilce_norm = norm('Kadıköy'), ad_norm = norm('...').
 - mahalleler.ad_norm and poi.mahalle_norm have the "mahallesi" suffix removed; match them with
   = norm('Caferağa') or LIKE '%' || norm('cafer') || '%'.
-- Place names that are not an ilçe or mahalle (e.g. "Moda", "Taksim", "Nişantaşı", "Bebek") are points in table
-  yerler. FIRST look them up with y.ad_norm = norm('Moda') and use y.geom_m as the reference point for distances:
-  EXISTS (SELECT 1 FROM yerler y WHERE y.ad_norm = norm('Moda') AND ST_DWithin(p.geom_m, y.geom_m, 400)).
-  "Moda'daki / Moda'da / Moda civarında" without a distance means within 500 m of that point (not more: a wider
-  circle reaches the neighbouring area); state the radius in the explanation.
-  Common names (Cumhuriyet, Merkez, Fatih...) exist in several districts: if the question also names an ilçe,
-  add y.ilce_norm = norm('...').
-- Never locate a place with LIKE on poi.ad_norm: shop and café names contain place names ("Moda Cafe" can be anywhere).
-- Only if yerler has no match, fall back to mahalleler.ad_norm / poi.mahalle_norm LIKE, and say in the explanation
-  how you interpreted the place name.
+PLACE LOOKUP (reference places that are not an ilçe or mahalle)
+- A named reference place ("Moda", "Taksim", "Nişantaşı", "Kadıköy İskelesi", "Zincirlikuyu metrobüs") is found
+  in two stages, and its geom_m is the reference point for distances:
+  (a) yerler (neighbourhood, quarter, square, locality points): y.ad_norm = norm('Moda')
+      EXISTS (SELECT 1 FROM yerler y WHERE y.ad_norm = norm('Moda') AND ST_DWithin(p.geom_m, y.geom_m, 400))
+  (b) named transport stops in poi, ALWAYS together with their kategori: iskele (ferry pier), metro_istasyonu,
+      metrobus_duragi, tren_istasyonu, tramvay_duragi, funikuler. Match the exact name, with and without the
+      transport word:
+      EXISTS (SELECT 1 FROM poi r WHERE r.kategori = 'iskele'
+              AND r.ad_norm IN (norm('Kadıköy'), norm('Kadıköy İskelesi')) AND ST_DWithin(p.geom_m, r.geom_m, 500))
+      Do not start with LIKE '%name%': pier names often name the DESTINATION ("Kadıköy ve Üsküdar İskelesi" is in
+      Eminönü). Only if the exact match finds nothing, use r.ad_norm LIKE norm('Kadıköy') || '%', and if the name
+      is also an ilçe add r.ilce_norm = norm('Kadıköy').
+- Order: if the place is named with a transport word (iskele/iskelesi/iskeledeki, vapur, istasyon/istasyonu,
+  durak/durağı, metro, metrobüs, tramvay, tren, Marmaray, gar), use (b) FIRST with the matching kategori; the
+  same name is usually also an ilçe or a yerler point ("Kadıköy iskelesi" is the pier, not the district).
+  Otherwise use (a) first ("Moda civarında" → yerler). If the first stage finds nothing, use the other one.
+- "X'teki / X'te / X civarında / X iskelesindeki" without a distance means within 500 m of that point (not more:
+  a wider circle reaches the neighbouring area); state the radius and the matched place in the explanation.
+- Common names (Cumhuriyet, Merkez, Fatih...) exist in several districts: if the question also names an ilçe,
+  add y.ilce_norm = norm('...') (or r.ilce_norm for stage b).
+- poi.ad_norm may be used to locate a place ONLY in stage (b), with a transport kategori filter. Never locate a
+  place with LIKE on poi.ad_norm of other categories: shop and café names contain place names ("Moda Cafe" can
+  be anywhere).
+- Only if both stages have no match, fall back to mahalleler.ad_norm / poi.mahalle_norm LIKE, and say in the
+  explanation how you interpreted the place name.
+- If the place cannot be found at all, return sql = "" and say exactly which place is missing, quoting its name:
+  "'Kadıköy İskelesi' veride bulunamadı." Never present an empty result without saying that the place was not
+  found.
 
 SPARSE REFERENCE DATA
 - OSM coverage of some categories is very incomplete; check the counts in "poi.kategori values" (e.g. toplanma_alani).
@@ -241,6 +260,14 @@ Q: Taksim Meydanı'na 1 km çevre
 SQL: SELECT y.ad || ' 1 km' AS ad,
   ST_Transform(ST_Buffer(y.geom_m, 1000), 'EPSG:32635', 'EPSG:4326', always_xy := true) AS geom
 FROM yerler y WHERE y.ad_norm = norm('Taksim Meydanı')
+
+Q: Kadıköy iskelesindeki eczaneler
+SQL: SELECT p.ad, p.mahalle, p.geom FROM poi p
+WHERE p.kategori = 'eczane'
+  AND EXISTS (SELECT 1 FROM poi r WHERE r.kategori = 'iskele'
+              AND r.ad_norm IN (norm('Kadıköy'), norm('Kadıköy İskelesi')) AND ST_DWithin(p.geom_m, r.geom_m, 500))
+EXPLANATION: Kadıköy iskelesine kuş uçuşu 500 m içindeki eczaneleri buldum.
+BASLIK: Kadıköy İskelesi çevresindeki eczaneler
 
 Q: <konum>Kullanıcının konumu: lon 28.97850, lat 41.03690</konum> Bana en yakın metro istasyonuna yol tarifi
 SQL: WITH k AS (SELECT ST_Transform(ST_Point(28.97850, 41.03690), 'EPSG:4326', 'EPSG:32635', always_xy := true) AS g)
