@@ -493,8 +493,9 @@ class OpenAICompatBackend:
                 wait = _retry_after_s(r)
                 if r.status_code == 429 and wait is not None and wait > self.LONG_WAIT_S:
                     # ör. günlük ücretsiz kota doldu ("retry in 18h"): beklemek anlamsız, sıradaki modele geç
-                    self.cooldown[model] = now + min(wait, self.MAX_COOLDOWN_S)
-                    print(f"  ! {model}: kota dolu, {wait / 60:.0f} dk atlanacak")
+                    skip = min(wait, self.MAX_COOLDOWN_S)
+                    self.cooldown[model] = now + skip
+                    print(f"  ! {model}: kota dolu ({wait / 3600:.1f} sa bekle diyor), {skip / 60:.0f} dk atlanacak")
                     break
                 if attempt < self.retries_per_model:
                     time.sleep(self.backoff_s * (2 ** attempt))
