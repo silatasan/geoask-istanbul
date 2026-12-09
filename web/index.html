@@ -2060,8 +2060,15 @@ function historyPayload() {
     aciklama: (t.data.aciklama || "").slice(0, 500),
     sql: (t.data.sql || "").slice(0, 1500),
     satir_sayisi: t.data.sonuc ? t.data.sonuc.row_count : null,
-    oneri: (t.data.oneri || "").slice(0, 300) || null,
+    oneri: (shownOneri(t.data) || "").slice(0, 300) || null,
   }));
+}
+
+// Kullanıcıya gösterilen öneri: 0 sonuçta yol tarifi önerisi atılır (hedefi sonucun ilk satırıdır, o satır yok).
+// Gösterilmeyen öneri geçmişe de gitmez; "olur" cevabı onu kabul etmiş sayılmasın.
+function shownOneri(data) {
+  const empty = !!(data.sonuc && data.sonuc.row_count === 0);
+  return data.oneri && !(empty && isRouteText(data.oneri)) ? data.oneri : null;
 }
 
 function renderSuccess(t, data) {
@@ -2108,14 +2115,15 @@ function renderSuccess(t, data) {
   t.qn.onclick = () => activate(t);
   keyActivate(t.qn);
   draw(st);
-  if (data.oneri) {
+  const oneri = shownOneri(data);
+  if (oneri) {
     const chip = el("button", "oneri");
     chip.type = "button";
     chip.title = "Bu soruyu sor";
     chip.appendChild(el("span", "ar", "↳"));
-    chip.appendChild(el("span", null, data.oneri));
+    chip.appendChild(el("span", null, oneri));
     // Yol tarifi önerisi: sonuç zaten elimizde, LLM'e sormadan en yakın isimli kayda rota çizilir.
-    chip.onclick = () => (isRouteText(data.oneri) && hasResults(t) ? routeWithNote(t, data.oneri) : ask(data.oneri));
+    chip.onclick = () => (isRouteText(oneri) && hasResults(t) ? routeWithNote(t, oneri) : ask(oneri));
     node.appendChild(chip);
   }
   if (res && res.rows.length) node.appendChild(exportMenu(data));
@@ -2342,7 +2350,7 @@ async function ask(q) {
     data._konum = konum;              // harita sonucu konumla birlikte sığdırsın
     renderSuccess(t, data);
     // Model açıkça yol tarifi istendiğini söylediyse ilk sonuca rota çiz (konum yoksa önce konum istenir).
-    if (data.rota && hasResults(t)) routeWithNote(t, q);
+    if (data.rota && data.sonuc && data.sonuc.row_count > 0 && hasResults(t)) routeWithNote(t, q);
   } catch (e) {
     renderError(t, null, null);
   } finally {
