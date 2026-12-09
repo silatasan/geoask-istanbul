@@ -59,17 +59,22 @@
   :focus-visible { outline: none; box-shadow: var(--focus); border-radius: var(--r-sm); }
 
   /* ---- yerleşim ---- */
-  #app { display: flex; height: 100%; padding: var(--sp-3); gap: 0; }
-  #stage { position: relative; flex: 1; min-width: 0; border: 1px solid var(--border); border-right: 0;
-    border-radius: var(--r-lg) 0 0 var(--r-lg); overflow: hidden; background: var(--gray-100); }
+  /* harita tam ekran; sohbet paneli sağda sabit genişlikte, kendi içinde kayar */
+  #app { display: flex; height: 100%; }
+  #stage { position: relative; flex: 1; min-width: 0; overflow: hidden; background: var(--gray-100); }
   #map { position: absolute; inset: 0; }
   #side { width: 400px; flex: none; display: flex; flex-direction: column; background: var(--surface);
-    border: 1px solid var(--border); border-radius: 0 var(--r-lg) var(--r-lg) 0; min-height: 0; }
+    border-left: 1px solid var(--border); box-shadow: -6px 0 18px rgba(16, 24, 40, .05); min-height: 0;
+    position: relative; z-index: 3; }
 
   /* ---- sağ panel başlığı ---- */
-  .head { display: flex; align-items: center; gap: var(--sp-1); padding: var(--sp-3) var(--sp-3) var(--sp-2) var(--sp-4); }
+  .head { display: flex; align-items: center; gap: var(--sp-1); padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-4);
+    border-bottom: 1px solid var(--border-soft); }
   .head .title { font-size: var(--fs-sm); font-weight: var(--fw-semi); flex: 1; display: flex; align-items: center;
     gap: var(--sp-2); }
+  .mark { width: 18px; height: 18px; border-radius: 5px; background: var(--accent); flex: none; display: grid;
+    place-items: center; color: var(--on-accent); }
+  .mark svg { width: 11px; height: 11px; }
   .head .title small { color: var(--text-3); font-weight: var(--fw-regular); }
   .icon-btn { width: 32px; height: 32px; border: 0; background: transparent; border-radius: var(--r-sm); cursor: pointer;
     display: grid; place-items: center; color: var(--text-2); transition: background var(--dur) var(--ease); }
@@ -77,14 +82,29 @@
   .icon-btn svg { width: 16px; height: 16px; }
 
   /* ---- sohbet akışı ---- */
-  #thread { flex: 1; overflow-y: auto; padding: var(--sp-1) var(--sp-4) var(--sp-4); scroll-behavior: smooth; }
-  .turn { padding-bottom: var(--sp-4); margin-bottom: var(--sp-4); border-bottom: 1px solid var(--border-soft); }
-  .turn:last-child { border-bottom: 0; margin-bottom: 0; }
-  .turn.inactive { opacity: .62; }
-  .turn.inactive:hover { opacity: .9; }
-  .q { font-size: var(--fs-title); font-weight: var(--fw-semi); line-height: var(--lh-tight); margin: var(--sp-3) 0 var(--sp-2);
-    letter-spacing: -0.2px; }
+  #thread { flex: 1; overflow-y: auto; padding: var(--sp-1) var(--sp-4) var(--sp-4); scroll-behavior: smooth;
+    background: var(--gray-25); }
+  .turn { padding: var(--sp-4) 0 0; }
+  .turn.inactive .ans { opacity: .62; }
+  .turn.inactive:hover .ans { opacity: .9; }
+  /* kullanıcı mesajı: sağa yaslı gri balon */
+  .q { width: fit-content; max-width: 88%; margin: 0 0 var(--sp-3) auto; padding: var(--sp-2) var(--sp-3);
+    background: var(--gray-100); color: var(--text); border-radius: var(--r-lg) var(--r-lg) var(--r-sm) var(--r-lg);
+    font-size: var(--fs-body); font-weight: var(--fw-medium); line-height: var(--lh-tight); overflow-wrap: anywhere;
+    transition: background var(--dur) var(--ease); }
   .q.clickable { cursor: pointer; }
+  .q.clickable:hover { background: var(--gray-200); }
+  /* sistem cevabı: beyaz kart */
+  .ans { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg);
+    padding: var(--sp-3) var(--sp-4) var(--sp-4); box-shadow: var(--shadow-sm); transition: opacity var(--dur) var(--ease); }
+  .ans-by { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); font-weight: var(--fw-semi);
+    color: var(--text-2); margin-bottom: var(--sp-2); }
+  .ans-by .mark { width: 16px; height: 16px; border-radius: 4px; }
+  .ans-by .mark svg { width: 10px; height: 10px; }
+  .ans > :last-child { margin-bottom: 0; }
+  .ans-meta { font-size: var(--fs-meta); color: var(--text-3); margin: var(--sp-2) 0 var(--sp-1);
+    font-variant-numeric: tabular-nums; }
+  .ans.err { border-color: var(--error-line); }
   .step { color: var(--text-3); font-size: var(--fs-sm); padding: var(--sp-1) 0; display: flex; align-items: center;
     gap: var(--sp-1); background: none; border: 0; text-align: left; width: 100%; }
   button.step { cursor: pointer; }
@@ -147,20 +167,30 @@
   #card-dl .dl { margin: 0; }
 
   /* ---- boş durum ---- */
+  .intro { padding-top: var(--sp-6); }
   .intro h2 { font-size: var(--fs-display); font-weight: var(--fw-semi); letter-spacing: -0.4px; line-height: var(--lh-tight);
-    margin: var(--sp-4) 0 var(--sp-2); }
-  .intro p { font-size: var(--fs-body); line-height: var(--lh); color: var(--text-2); margin: 0 0 var(--sp-4); }
+    margin: 0 0 var(--sp-2); }
+  .intro p { font-size: var(--fs-sm); line-height: var(--lh); color: var(--text-2); margin: 0 0 var(--sp-6); }
   .meta, .intro .label { font-size: var(--fs-meta); font-weight: var(--fw-semi); color: var(--text-3);
     text-transform: uppercase; letter-spacing: .06em; }
-  .intro .label { margin-bottom: var(--sp-1); }
-  .ex { display: flex; justify-content: space-between; gap: var(--sp-3); width: 100%; text-align: left; background: none;
-    border: 0; border-bottom: 1px solid var(--border-soft); padding: var(--sp-3) 0; cursor: pointer;
-    font-size: var(--fs-body); color: var(--text); }
-  .ex:hover { color: var(--accent-strong); }
-  .ex span:last-child { color: var(--text-4); }
+  .intro .label { margin-bottom: var(--sp-2); }
+  #examples { display: grid; gap: var(--sp-2); }
+  .ex { display: grid; grid-template-columns: 1fr auto; align-items: end; column-gap: var(--sp-3); row-gap: var(--sp-1);
+    width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
+    padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-4); cursor: pointer; color: var(--text); box-shadow: var(--shadow-sm);
+    transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease), transform var(--dur) var(--ease); }
+  .ex:hover { border-color: var(--accent-line); background: var(--accent-soft); }
+  .ex:active { transform: translateY(1px); }
+  .ex .k { grid-column: 1 / -1; font-size: var(--fs-meta); font-weight: var(--fw-semi); color: var(--accent);
+    text-transform: uppercase; letter-spacing: .06em; }
+  .ex .t { font-size: var(--fs-sm); font-weight: var(--fw-medium); line-height: 1.4; }
+  .ex .go { color: var(--text-4); font-size: var(--fs-body); transition: color var(--dur) var(--ease), transform var(--dur) var(--ease); }
+  .ex:hover .go { color: var(--accent); transform: translateX(2px); }
 
   /* ---- soru kutusu ---- */
-  .composer { padding: var(--sp-3) var(--sp-4) var(--sp-4); }
+  .composer { flex: none; padding: var(--sp-3) var(--sp-4) var(--sp-3); border-top: 1px solid var(--border-soft);
+    background: var(--surface); }
+  #q:disabled { cursor: wait; color: var(--text-3); }
   .composer form { display: flex; align-items: center; gap: var(--sp-2); border: 1px solid var(--border);
     border-radius: var(--r-md); padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-3); background: var(--surface);
     box-shadow: var(--shadow-sm); transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
@@ -303,9 +333,10 @@
   .pin .maplibregl-popup-close-button { color: #fff; font-size: 18px; padding: 2px var(--sp-2); }
   .pin .maplibregl-popup-close-button:hover { background: rgba(255, 255, 255, .12); }
   .fine a { color: inherit; }
-  .summary { font-size: var(--fs-body); font-weight: var(--fw-semi); color: var(--text); margin: var(--sp-3) 0 calc(-1 * var(--sp-1));
+  .summary { font-size: var(--fs-body); font-weight: var(--fw-semi); color: var(--text); margin: 0 0 var(--sp-1);
     line-height: 1.4; font-variant-numeric: tabular-nums; }
-  .route-note { display: flex; align-items: flex-start; gap: var(--sp-2); margin: 0 0 var(--sp-4); padding: var(--sp-2) var(--sp-3);
+  .summary + .prose { margin-top: 0; }
+  .route-note { display: flex; align-items: flex-start; gap: var(--sp-2); margin: var(--sp-3) 0 0; padding: var(--sp-2) var(--sp-3);
     border: 1px solid var(--accent-line); border-radius: var(--r-md); background: var(--accent-soft); color: var(--accent-strong);
     font-size: var(--fs-sm); font-weight: var(--fw-medium); line-height: 1.4; }
   .route-note svg { width: 16px; height: 16px; flex: none; margin-top: 1px; }
@@ -313,9 +344,9 @@
   .route-note.err { color: var(--error); border-color: var(--error-line); background: var(--error-bg); }
 
   @media (max-width: 760px) {
-    #app { flex-direction: column; padding: 0; }
-    #stage { flex: none; height: 52vh; border-radius: 0; border: 0; }
-    #side { width: 100%; flex: 1; border-radius: 0; border: 0; border-top: 1px solid var(--border); }
+    #app { flex-direction: column; }
+    #stage { flex: none; height: 52vh; }
+    #side { width: 100%; flex: 1; border-left: 0; border-top: 1px solid var(--border); box-shadow: none; }
     /* kart: haritanın altına yapışık, başlığa dokununca açılır/kapanır */
     #card { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 72%;
       border-radius: var(--r-lg) var(--r-lg) 0 0; border-bottom: 0; box-shadow: 0 -4px 16px rgba(16, 24, 40, .10); }
@@ -378,7 +409,7 @@
 
   <section id="side">
     <div class="head">
-      <div class="title">GeoAsk İstanbul <small>· harita asistanı</small></div>
+      <div class="title"><span class="mark" aria-hidden="true"><svg viewBox="0 0 12 12" fill="currentColor"><circle cx="6" cy="6" r="2.6"/></svg></span>GeoAsk İstanbul <small>· harita asistanı</small></div>
       <button class="icon-btn" id="new" type="button" title="Yeni sohbet" aria-label="Yeni sohbet">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 3v10M3 8h10"/></svg>
       </button>
@@ -390,15 +421,15 @@
     <div id="thread">
       <div class="intro" id="intro">
         <h2>İstanbul'a soru sor.</h2>
-        <p>Türkçe sor; soru DuckDB Spatial SQL'e çevrilir, OpenStreetMap verisinde çalıştırılır ve sonuç haritaya çizilir. Üretilen SQL her zaman görünür.</p>
-        <div class="label">Örnek sorular</div>
+        <p>Türkçe sor; soru SQL'e çevrilir, OpenStreetMap verisinde çalışır ve haritaya çizilir.</p>
+        <div class="label">Buradan başla</div>
         <div id="examples"></div>
       </div>
     </div>
 
     <div class="composer">
       <form id="form">
-        <input id="q" type="text" maxlength="300" autocomplete="off" placeholder="Bir soru yaz…" aria-label="Soru" />
+        <input id="q" type="text" maxlength="300" autocomplete="off" placeholder="İstanbul hakkında bir soru sor…" aria-label="Soru" />
         <button id="go" type="submit" aria-label="Sor">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"/></svg>
         </button>
@@ -1249,18 +1280,23 @@ function shortTitle(data) {
 /* ---------------- sohbet akışı ---------------- */
 const turns = [];
 
-function stepButton(text, drawer) {
+// Kapalı gelen açılır düğme; openText verilirse açıkken o yazılır ("SQL'i göster" ↔ "SQL'i gizle").
+function stepButton(text, drawer, openText = text) {
   const b = el("button", "step");
   b.type = "button";
   b.setAttribute("aria-expanded", "false");
-  b.appendChild(el("span", null, text));
+  const label = el("span", null, text);
+  b.appendChild(label);
   b.appendChild(el("span", "chev", "›"));
   b.onclick = () => {
     const open = drawer.classList.toggle("open");
     b.setAttribute("aria-expanded", String(open));
+    label.textContent = open ? openText : text;
   };
   return b;
 }
+
+const MARK_SVG = '<svg viewBox="0 0 12 12" fill="currentColor"><circle cx="6" cy="6" r="2.6"/></svg>';
 
 function sqlDrawer(sql) {
   const d = el("div", "drawer");
@@ -1278,13 +1314,22 @@ function newTurn(q) {
   const node = el("div", "turn");
   const qn = el("div", "q", q);
   node.appendChild(qn);
+  // Sistem cevabı ayrı bir kartta; kullanıcı mesajı üstte gri balon.
+  const ans = el("div", "ans");
+  const by = el("div", "ans-by");
+  const mark = el("span", "mark");
+  mark.innerHTML = MARK_SVG;
+  by.appendChild(mark);
+  by.appendChild(el("span", null, "GeoAsk"));
+  ans.appendChild(by);
   const wait = el("div", "step");
   wait.appendChild(el("span", "dot"));
   wait.appendChild(el("span", null, "SQL üretiliyor ve çalıştırılıyor…"));
-  node.appendChild(wait);
+  ans.appendChild(wait);
+  node.appendChild(ans);
   $("thread").appendChild(node);
   node.scrollIntoView({ block: "end" });
-  const t = { q, node, qn, wait, state: null };
+  const t = { q, node, qn, ans, wait, state: null };
   turns.push(t);
   return t;
 }
@@ -1310,33 +1355,30 @@ function historyPayload() {
 function renderSuccess(t, data) {
   t.data = data;
   t.wait.remove();
-  const node = t.node, res = data.sonuc;
+  const node = t.ans, res = data.sonuc;
   const sec = fmt(data.sure_ms / 1000);
-
-  if (data.sql) {
-    const d = sqlDrawer(data.sql);
-    node.appendChild(stepButton(`SQL üretildi · ${data.deneme} deneme`, d));
-    node.appendChild(d);
-  }
-  if (res) {
-    node.appendChild(el("div", "step", `Sorgu çalıştı · ${fmt(res.row_count)}${res.truncated ? "+" : ""} satır · ${sec} sn`));
-  } else {
-    node.appendChild(el("div", "step", `Mevcut veriyle cevaplanamıyor · ${sec} sn`));
-  }
   const st = prepare(data);
   t.state = st;
+
+  // Sıra: özet (kalın) → açıklama → meta → SQL (kapalı) → tablo → öneri → İndir
   if (res && res.rows.length) {
     const sum = summaryText(st, res);
     if (sum) node.appendChild(el("p", "summary", sum));
   }
   if (data.aciklama) node.appendChild(el("p", "prose", data.aciklama));
-
   if (res && res.row_count === 0) {
     node.appendChild(el("p", "prose", "Sorgu çalıştı ama hiçbir sonuç dönmedi."));
   }
+  const meta = [`${sec} sn`, `${data.deneme} deneme`];
+  meta.push(res ? `${fmt(res.row_count)}${res.truncated ? "+" : ""} satır` : "mevcut veriyle cevaplanamıyor");
+  node.appendChild(el("div", "ans-meta", meta.join(" · ")));
+  if (data.sql) {
+    const d = sqlDrawer(data.sql);
+    node.appendChild(stepButton("SQL'i göster", d, "SQL'i gizle"));
+    node.appendChild(d);
+  }
   if (res && res.rows.length) {
     node.appendChild(resultTable(st, res));
-    node.appendChild(exportMenu(data));
     t.qn.title = "Bu sonucu haritada göster";
   }
   t.qn.classList.add("clickable");
@@ -1352,7 +1394,8 @@ function renderSuccess(t, data) {
     chip.onclick = () => (isRouteText(data.oneri) && hasResults(t) ? routeWithNote(t, data.oneri) : ask(data.oneri));
     node.appendChild(chip);
   }
-  node.scrollIntoView({ block: "end" });
+  if (res && res.rows.length) node.appendChild(exportMenu(data));
+  t.node.scrollIntoView({ block: "end" });
 }
 
 // Cevabın üstündeki özet satırı: yalnızca sonuçtan türetilir (LLM yok).
@@ -1512,7 +1555,8 @@ function renderError(t, status, data) {
   t.wait.remove();
   const d = (data && data.detail) || {};
   const msg = typeof d === "string" ? d : (d.mesaj || (status ? `Bir hata oluştu (${status}).` : "Sunucuya ulaşılamadı."));
-  const node = t.node;
+  const node = t.ans;
+  node.classList.add("err");
   if (d.son_sql) {
     const dr = el("div", "drawer");
     dr.appendChild(el("pre", null, d.son_sql));
@@ -1527,7 +1571,7 @@ function renderError(t, status, data) {
     node.appendChild(dr);
   }
   node.appendChild(el("p", "prose err", msg));
-  node.scrollIntoView({ block: "end" });
+  t.node.scrollIntoView({ block: "end" });
 }
 
 /* ---------------- soru gönderme ---------------- */
@@ -1537,6 +1581,7 @@ async function ask(q) {
   if (busy) return;
   busy = true;
   $("go").disabled = true;
+  $("q").disabled = true;
   const gecmis = historyPayload();  // yeni tur eklenmeden önce
   // Konum yalnızca kullanıcı açtıysa ve İstanbul çevresindeyse gönderilir.
   const konum = inIstanbul(userLoc) ? { lon: userLoc.lon, lat: userLoc.lat } : null;
@@ -1572,6 +1617,7 @@ async function ask(q) {
   } finally {
     busy = false;
     $("go").disabled = false;
+    $("q").disabled = false;
     $("q").focus();
   }
 }
@@ -1606,16 +1652,22 @@ $("share").onclick = () => {
   setTimeout(() => ($("share").title = "Bağlantıyı kopyala"), 1200);
 };
 
-fetch("api/ornekler").then((r) => r.json()).then((list) => {
-  list.forEach((q) => {
-    const b = el("button", "ex");
-    b.type = "button";
-    b.appendChild(el("span", null, q));
-    b.appendChild(el("span", null, "›"));
-    b.onclick = () => ask(q);
-    $("examples").appendChild(b);
-  });
-}).catch(() => {});
+// Boş durumdaki 4 örnek: uygulamanın farklı yeteneklerini gösterir (nüfus oranı, mesafe, çevre, rota).
+const EXAMPLES = [
+  ["Nüfusa oranla", "İlçelere göre 10 bin kişiye düşen eczane sayısı"],
+  ["Mesafe filtresi", "Beşiktaş'ta metro istasyonuna 500 metreden yakın okullar"],
+  ["Çevre taraması", "Taksim'e 1 km içindeki metro ve tramvay durakları"],
+  ["Yol tarifi", "Kadıköy iskelesine yürüyerek yol tarifi"],
+];
+EXAMPLES.forEach(([k, q]) => {
+  const b = el("button", "ex");
+  b.type = "button";
+  b.appendChild(el("span", "k", k));
+  b.appendChild(el("span", "t", q));
+  b.appendChild(el("span", "go", "→"));
+  b.onclick = () => ask(q);
+  $("examples").appendChild(b);
+});
 
 // Paylaşılan bağlantı (?q=...): soru harita yüklenmeyi beklemeden gönderilir; çizim harita hazır olunca yapılır.
 const initialQ = new URLSearchParams(location.search).get("q");
