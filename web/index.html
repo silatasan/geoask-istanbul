@@ -199,9 +199,9 @@
   .dl-opts button:hover:not(:disabled) { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-strong); }
   .dl-opts button:disabled { opacity: .45; cursor: default; }
   .dl-note { color: var(--text-3); font-size: var(--fs-meta); }
-  .dl-crs { flex-basis: 100%; display: flex; align-items: center; gap: var(--sp-2); color: var(--text-2); }
+  .dl-crs { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--sp-1); color: var(--text-2); }
   .dl-crs select { font: inherit; color: var(--text); border: 1px solid var(--border); border-radius: var(--r-sm);
-                   background: var(--surface); padding: 3px 6px; max-width: 100%; }
+                   background: var(--surface); padding: 3px 6px; width: 100%; min-width: 0; }
   .dl-info { flex-basis: 100%; color: var(--text-3); font-size: var(--fs-meta); line-height: 1.4; }
   .dl-info:empty { display: none; }
   .dl-info.warn { color: var(--text-2); }
@@ -1701,7 +1701,7 @@ function exportMenu(data, { server = true } = {}) {
   };
   const gjBtn = add("GeoJSON", "Haritadaki sonuç, olduğu gibi. GeoJSON (RFC 7946) her zaman WGS84 (EPSG:4326)", geo, () =>
     saveBlob(new Blob([GeoExport.toGeoJSON(res.geojson)], { type: "application/geo+json" }),
-             `${GeoExport.fileStem(data)}.geojson`));
+             `${GeoExport.fileStem(data)}-wgs84.geojson`));
   const hasRows = !!(res && res.row_count);
   add("CSV", "Excel için: noktalı virgül ayraç, ondalık virgül; nokta için lon/lat (projeksiyonda x/y), alan için WKT",
       hasRows, (b) => (crs === "EPSG:4326"
