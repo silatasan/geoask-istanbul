@@ -87,8 +87,18 @@ Each metric is turned into a percentile against all of İstanbul (0–100, highe
 `erisim_skoru` (0–100) is the weighted mean of those percentiles. Tied distances share the middle percentile of
 their group; tied ratios get the lowest one, and a neighbourhood with none of the thing counts as 0, so a zero is
 always in the bottom band. Labels follow the percentile: ≥ 67 *iyi*, 33–67 *orta*, < 33 *zayıf*. On the card
-each bar marks the İstanbul median, or the İstanbul mean (dashed, with a note) where the median is 0. The table also has the İstanbul rank (out of 961) and the rank within the district. The weights
-live in one place, [`app/scorecard.py`](app/scorecard.py).
+each bar marks the İstanbul median, or the İstanbul mean (dashed, with a note) where the median is 0. The table
+also has the İstanbul rank (out of 961) and the rank within the district. The weights live in one place,
+[`app/scorecard.py`](app/scorecard.py).
+
+**Distances.** A regular grid of points every 150 m (`IZGARA_ADIM`) is laid over the city and the points that
+fall inside each neighbourhood are kept; a neighbourhood too small to catch any grid point gets one point from
+`ST_PointOnSurface`. For each metric, every point's straight-line distance to the nearest target is measured
+(to the edge of area targets such as parks, 0 inside them) with a shapely STRtree. The table stores the mean
+(`hastane_m`, …, used for the score) and the farthest point (`hastane_m_maks`, …) per neighbourhood, plus the
+point count (`nokta_sayisi`). The whole city is about 240,000 points and takes roughly 12 seconds; the build
+prints both. A single representative point was too arbitrary: one that happened to fall next to a pharmacy or
+inside a park decided the value for the whole neighbourhood.
 
 **Small-population correction.** The per-10,000 ratios are empirical-Bayes smoothed:
 `corrected = (count + k × district_rate) / (population + k)`, with `k = 5,000` residents (`EB_K` in
@@ -98,9 +108,11 @@ ones keep almost their raw ratio. The raw ratio (`*_ham_10b`) and the count (`*_
 on the card.
 
 **The score is an indicator, not an official measure.** Limitations:
-- Distances are straight-line metres from one point per neighbourhood (`ST_PointOnSurface`, a point guaranteed
-  to lie inside the polygon), not from where people live and not along roads. Large rural neighbourhoods are
-  measured from a single interior point.
+- Distances are straight-line (*kuş uçuşu*), not along roads, so rivers, motorways and hills that lengthen
+  the real walk are ignored.
+- The grid samples area, not people: every 150 m cell counts the same whether it holds apartment blocks,
+  a forest or a lake shore. In large rural neighbourhoods the mean is dominated by empty land, and in small ones
+  the 2–4 points that fit can still miss part of the built-up area.
 - Counts come from OpenStreetMap, which is incomplete in places; a missing school in OSM lowers the score.
 - Per-person ratios are unstable for very small populations. The correction above damps them, but the small
   historic-centre neighbourhoods of Fatih still rank near the top: they are close to everything (distances are
