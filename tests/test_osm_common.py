@@ -29,7 +29,18 @@ def test_metrobus_classification():
     assert classify({"public_transport": "platform", "name": "Kadıköy"}) is None
 
 
+def test_ferry_classification():
+    assert classify({"amenity": "ferry_terminal", "name": "Kadıköy İskelesi"}) == "iskele"
+    assert classify({"public_transport": "station", "ferry": "yes", "name": "Karaköy"}) == "iskele"
+    assert classify({"public_transport": "platform", "ferry": "yes", "name": "Eminönü"}) == "iskele"
+    # ferry etiketi olmayan peron / ferry=no iskele değildir
+    assert classify({"public_transport": "platform", "ferry": "no", "name": "Kadıköy"}) is None
+    # demiryolu istasyonu ferry=yes taşısa da raylı istasyon kalır
+    assert classify({"public_transport": "station", "railway": "station", "ferry": "yes"}) == "tren_istasyonu"
+
+
 def test_station_key_ignores_transit_words():
+    assert station_key("Kadıköy İskelesi") == station_key("Kadıköy Vapur İskelesi") == "kadikoy"
     assert station_key("Acıbadem") == station_key("Metrobüs Acıbadem") == station_key("Acıbadem Metrobüs")
     assert station_key("Zincirlikuyu Metrobüs (SG-2)") == "zincirlikuyu"
     assert station_key("Ayvansaray-Eyüpsultan") == station_key("Ayvansaray Eyüpsultan")
@@ -54,11 +65,14 @@ def test_dedupe_merges_close_same_name_stations():
         ("node/6", "Acıbadem Eczanesi", "eczane", 0.0),
         ("node/7", None, "tramvay_duragi", 0.0),                    # adsız → dokunulmaz
         ("node/8", None, "tramvay_duragi", 0.0),
+        ("node/9", "Kadıköy İskelesi", "iskele", 0.0),               # iskele de tekilleştirilir
+        ("way/10", "Kadıköy", "iskele", 0.001),
     ])
     out = dedupe_stations(g)
     counts = out["kategori"].value_counts()
     assert counts["metrobus_duragi"] == 2
     assert counts["metro_istasyonu"] == 1 and counts["eczane"] == 2 and counts["tramvay_duragi"] == 2
+    assert counts["iskele"] == 1
 
     merged = out[(out["kategori"] == "metrobus_duragi") & (out["osm_id"] == "node/1")].iloc[0]
     assert merged["ad"] == "Metrobüs Acıbadem"          # osm_id sırasına göre ilk kayıt

@@ -32,7 +32,7 @@ AMENITY_MAP = {
 # OSM'den okunacak etiketler (anahtar → değerler).
 POI_TAGS = {
     # bus_station: bazı metrobüs istasyonları bu etiketle işaretlenir
-    "amenity": list(AMENITY_MAP) + ["place_of_worship", "bus_station"],
+    "amenity": list(AMENITY_MAP) + ["place_of_worship", "bus_station", "ferry_terminal"],
     "railway": ["station", "halt", "tram_stop"],
     "highway": ["bus_stop"],
     "leisure": ["park"],
@@ -50,7 +50,8 @@ PLACE_PAIRS = [("place", t) for t in PLACE_TYPES]
 
 METROBUS_KEYS = ("network", "name", "operator")
 
-STATION_CATEGORIES = ("metro_istasyonu", "metrobus_duragi", "tren_istasyonu", "tramvay_duragi", "funikuler")
+STATION_CATEGORIES = ("metro_istasyonu", "metrobus_duragi", "tren_istasyonu", "tramvay_duragi", "funikuler",
+                      "iskele")
 STATION_MERGE_M = 300
 METRIC_CRS = 32635  # UTM 35N
 
@@ -58,7 +59,7 @@ _TR_FOLD = str.maketrans({"İ": "i", "I": "i", "ı": "i"})
 _PAREN = re.compile(r"\([^)]*\)")
 # İstasyon adındaki ulaşım ekleri: "Acıbadem", "Acıbadem Metrobüs" ve "Metrobüs Acıbadem" aynı istasyondur.
 _STATION_NOISE = {"metrobus", "istasyonu", "istasyon", "duragi", "durak", "peronlari", "peronu", "peron",
-                  "iett", "aktarma", "metro"}
+                  "iett", "aktarma", "metro", "iskele", "iskelesi", "vapur"}
 
 
 def is_metrobus(tags: dict) -> bool:
@@ -78,6 +79,11 @@ def classify(tags: dict):
     if amenity in AMENITY_MAP:
         return AMENITY_MAP[amenity]
     railway = tags.get("railway")
+    # Vapur/motor iskeleleri: amenity=ferry_terminal ya da ferry=yes taşıyan istasyon/peron objeleri.
+    if amenity == "ferry_terminal" or (
+        tags.get("public_transport") in ("station", "platform") and tags.get("ferry") == "yes" and not railway
+    ):
+        return "iskele"
     # Yalnızca durak/istasyon objeleri: adında "Metrobüs" geçen bir kafe metrobüs durağı sayılmaz.
     is_stop = (
         tags.get("highway") == "bus_stop"

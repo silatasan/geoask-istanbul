@@ -153,6 +153,8 @@ def main():
         add_population(con)
         drop_unmatched_mahalleler(con)
 
+    assign_coastal_piers(con)
+
     print("→ R-tree indeksleri")
     for t in ("ilceler", "mahalleler", "poi", "yerler"):
         con.execute(f"CREATE INDEX {t}_geom_m_idx ON {t} USING RTREE (geom_m)")
@@ -167,6 +169,30 @@ def main():
     print(f"  mahalleye atanamayan POI: {unassigned}")
     con.close()
     print("✓ Veritabanı hazır:", DB)
+
+
+PIER_SNAP_M = 300
+
+
+def assign_coastal_piers(con):
+    """İskele noktaları çoğunlukla kıyı çizgisinin dışında, denizde durur ve hiçbir mahalleye düşmez.
+    İlçesi bulunamayan iskeleler PIER_SNAP_M içindeki en yakın mahalleye (ve onun ilçesine) atanır."""
+    before = con.execute("SELECT count(*) FROM poi WHERE kategori = 'iskele' AND ilce_id IS NULL").fetchone()[0]
+    con.execute(f"""
+        UPDATE poi SET mahalle_id = n.mahalle_id, mahalle = n.mahalle, mahalle_norm = n.mahalle_norm,
+                       ilce_id = n.ilce_id, ilce = n.ilce, ilce_norm = n.ilce_norm
+        FROM (
+            SELECT p.id, m.id AS mahalle_id, m.ad AS mahalle, m.ad_norm AS mahalle_norm,
+                   m.ilce_id, m.ilce, m.ilce_norm
+            FROM poi p JOIN mahalleler m ON ST_DWithin(p.geom_m, m.geom_m, {PIER_SNAP_M})
+            WHERE p.kategori = 'iskele' AND p.ilce_id IS NULL
+            QUALIFY row_number() OVER (PARTITION BY p.id ORDER BY ST_Distance(p.geom_m, m.geom_m), m.id) = 1
+        ) n
+        WHERE poi.id = n.id
+    """)
+    after = con.execute("SELECT count(*) FROM poi WHERE kategori = 'iskele' AND ilce_id IS NULL").fetchone()[0]
+    print(f"→ kıyıdaki iskeleler: {before - after}/{before} iskele {PIER_SNAP_M} m içindeki mahalleye atandı"
+          + (f", {after} iskele açıkta kaldı" if after else ""))
 
 
 def _fmt(n) -> str:
