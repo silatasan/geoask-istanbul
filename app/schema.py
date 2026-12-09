@@ -8,8 +8,9 @@ TABLE_NOTES = {
     "yerler": "İlçe veya mahalle olmayan yer adları (OSM place noktaları: semt, meydan, mevki), ör. Moda, Taksim. "
               "Tek nokta geometrisi; ilce/mahalle mekânsal olarak atanmıştır.",
     "mahalle_karnesi": "Mahalle karnesi (erişim göstergeleri), mahalle başına bir satır; mahalle_id → mahalleler.id, "
-                       "geom = mahalle poligonu (EPSG:4326). *_m: mahallenin iç noktasından en yakın hastane / raylı "
-                       "ulaşım / eczane / okul / parka kuş uçuşu metre. *_sayisi: mahalledeki sayı. *_10b: 10 bin "
+                       "geom = mahalle poligonu (EPSG:4326). *_m: mahallenin içine 150 m aralıkla serpilen "
+                       "noktalardan en yakın hastane / raylı ulaşım / eczane / okul / parka kuş uçuşu uzaklığın "
+                       "ortalaması (metre); *_m_maks: en uzak noktanınki; nokta_sayisi: nokta sayısı.*_sayisi: mahalledeki sayı. *_10b: 10 bin "
                        "kişiye düşen sayı, küçük nüfus için ilçe oranına doğru düzeltilmiş (skor bunu kullanır); "
                        "*_ham_10b: düzeltilmemiş oran. "
                        "p_*: o metriğin İstanbul geneli yüzdeliği (0–100, yüksek = iyi). erisim_skoru: p_* ağırlıklı "
