@@ -672,8 +672,14 @@ map.once("style.load", () => {
     paint: { "fill-color": ACCENT, "fill-opacity": ["case", isSel, 0.10, isHover, 0.06, 0] } });
   map.addLayer({ id: "mah-line", type: "line", source: "mah", minzoom: MAH_MINZOOM,
     paint: { "line-color": cssVar("--gray-500"), "line-width": 0.7, "line-opacity": 0.55 } });
-  map.addLayer({ id: "mah-sel", type: "line", source: "mah", minzoom: MAH_MINZOOM,
-    paint: { "line-color": ACCENT_STRONG, "line-width": 2.5, "line-opacity": ["case", isSel, 1, 0] } });
+  // Açık karnenin mahallesi: karnenin kendi (sadeleştirilmemiş) geometrisinden, her zoomda görünür.
+  map.addSource("karne-sel", { type: "geojson", data: EMPTY });
+  map.addLayer({ id: "karne-sel-fill", type: "fill", source: "karne-sel",
+    paint: { "fill-color": ACCENT, "fill-opacity": 0.08 } });
+  map.addLayer({ id: "karne-sel-casing", type: "line", source: "karne-sel",
+    layout: { "line-join": "round" }, paint: { "line-color": "#ffffff", "line-width": 5, "line-opacity": 0.9 } });
+  map.addLayer({ id: "karne-sel-line", type: "line", source: "karne-sel",
+    layout: { "line-join": "round" }, paint: { "line-color": ACCENT_STRONG, "line-width": 2.5 } });
   map.addSource("res", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "res-fill", type: "fill", source: "res", filter: isPoly,
     paint: { "fill-color": ACCENT, "fill-opacity": 0.3 } });
@@ -1512,11 +1518,20 @@ function closeKarne() {
   karneSeq++;
   karneId = null;
   setMahSel(null);
+  setKarneSinir(null);
   $("karne").classList.remove("show");
+}
+
+// Karne açıkken mahalle sınırı haritada vurgulanır.
+function setKarneSinir(geometry) {
+  if (!mapReady) return;
+  map.getSource("karne-sel").setData(geometry
+    ? { type: "FeatureCollection", features: [{ type: "Feature", properties: {}, geometry }] } : EMPTY);
 }
 $("kr-close").onclick = () => closeKarne();
 
 function renderKarne(k) {
+  setKarneSinir(k.geometry);
   $("kr-name").textContent = k.ad;
   const sub = [k.ilce];
   if (k.nufus != null) sub.push(`${fmt(k.nufus)} kişi`);
@@ -1552,7 +1567,8 @@ function renderKarne(k) {
     const row = el("div", "kr-row");
     const istRef = m.istanbul_referans !== undefined ? m.istanbul_referans : m.istanbul_medyan;
     const ilcRef = m.ilce_referans !== undefined ? m.ilce_referans : m.ilce_medyan;
-    row.title = `İstanbul ${m.istanbul_referans_tur === "ortalama" ? "ortalaması" : "medyanı"}: ${fmtMedian(istRef, m)}`
+    row.title = (m.maks != null ? `En uzak nokta: ${fmtDist(m.maks)} · ` : "")
+      + `İstanbul ${m.istanbul_referans_tur === "ortalama" ? "ortalaması" : "medyanı"}: ${fmtMedian(istRef, m)}`
       + ` · ${k.ilce} ${m.ilce_referans_tur === "ortalama" ? "ortalaması" : "medyanı"}: ${fmtMedian(ilcRef, m)}`
       + (m.yuzdelik != null ? ` · yüzdelik: ${fmt0(m.yuzdelik)}` : "")
       // sayı 0: kartta 0, düzeltilmiş oran yalnızca burada; sayı > 0: kartta düzeltilmiş, burada ham oran
@@ -1562,6 +1578,8 @@ function renderKarne(k) {
     const nm = el("span", "nm", m.ad + (m.birim === "m" ? "" : " " + m.birim));
     // oranlarda ham sayı: "3 eczane · 598 kişi"
     if (m.sayi != null && k.nufus != null) nm.appendChild(el("small", null, `${fmt(m.sayi)} ${m.sayi_ad} · ${fmt(k.nufus)} kişi`));
+    // mesafelerde: mahallenin içine serpilen noktaların ortalaması (en uzak nokta ipucunda)
+    if (m.birim === "m") nm.appendChild(el("small", null, "ortalama, kuş uçuşu"));
     row.appendChild(nm);
     row.appendChild(el("span", "val", m.sayi === 0 ? fmt(0) : fmtMetric(m)));
     const bar = el("div", "kr-bar");
@@ -1608,8 +1626,9 @@ function renderKarne(k) {
   foot.appendChild(ask);
   foot.appendChild(exportMenu(karneData(k), { server: false }));
   foot.appendChild(el("div", "kr-note",
-    "OpenStreetMap verisinden türetilmiş bir göstergedir, resmî bir ölçü değildir. Mesafeler mahallenin içindeki "
-    + "bir temsil noktasından kuş uçuşu ölçülür. 10 bin kişiye düşen oranlar küçük nüfus için ilçe oranına doğru "
+    "OpenStreetMap verisinden türetilmiş bir göstergedir, resmî bir ölçü değildir. Mesafeler, mahallenin içine "
+    + `${fmt(k.izgara_adim || 150)} m aralıkla serpilen ${k.nokta_sayisi ? fmt(k.nokta_sayisi) + " " : ""}noktadan en yakın `
+    + "hedefe kuş uçuşu uzaklıkların ortalamasıdır; yol üzerinden değildir. 10 bin kişiye düşen oranlar küçük nüfus için ilçe oranına doğru "
     + `düzeltilmiştir (ampirik Bayes, k = ${fmt(k.eb_k || 5000)} kişi).`));
   body.appendChild(foot);
   body.scrollTop = 0;
