@@ -148,6 +148,13 @@ model, one request each (no retries or self-correction), 5 s apart, 27 requests 
 at this sample size, so the default stays `low`. Hence the default order is `gemini-flash-lite-latest`, with
 `gemini-flash-latest` only as a fallback.
 
+**Example answer cache.** Answers to the example questions (the four cards on the empty screen and
+`/api/ornekler`) are stored in `data/cache/` after the first successful run, keyed by the normalised question
+text, and served instantly afterwards; the answer shows an *önbellekten* tag with the time it was computed.
+Requests with a location or conversation history never use the cache. Entries carry a fingerprint of the
+database file (size and modification time) and of the system prompt, so rebuilding the database invalidates
+them. Disable with `ANSWER_CACHE=0`.
+
 ## Limitations
 - Distances in query results are straight-line (`mesafe_m` included); only the directions feature uses the road
   network, one destination at a time. Driving times ignore traffic.

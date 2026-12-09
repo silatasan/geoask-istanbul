@@ -12,6 +12,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from .cache import AnswerCache
 from .config import settings
 from .db import Database
 from .errors import LocationError, RecoverableError
@@ -34,6 +35,14 @@ EXAMPLES = [
     "Moda civarında 400 metre içindeki kafeler",
 ]
 
+# Arayüzün boş durumundaki örnek kartlar (web/index.html → EXAMPLES). Bir test ikisinin aynı kaldığını denetler.
+UI_EXAMPLES = [
+    "İlçelere göre 10 bin kişiye düşen eczane sayısı",
+    "Beşiktaş'ta metro istasyonuna 500 metreden yakın okullar",
+    "Taksim'e 1 km içindeki metro ve tramvay durakları",
+    "Kadıköy iskelesine yürüyerek yol tarifi",
+]
+
 state: dict = {}
 
 
@@ -42,8 +51,12 @@ async def lifespan(app: FastAPI):
     db = Database(settings.db_path, settings.max_rows, settings.query_timeout_s)
     schema_text = build_schema_text(db.con)
     state["db"] = db
-    backend = create_backend(settings, build_system_prompt(schema_text))
+    system = build_system_prompt(schema_text)
+    backend = create_backend(settings, system)
     state["gen"] = SqlGenerator(backend, settings.max_attempts)
+    # Prompt (şema dahil) değişirse de eski cevaplar kullanılmasın: özeti parmak izine girer.
+    state["cache"] = (AnswerCache(settings.answer_cache_dir, settings.db_path, system, UI_EXAMPLES + EXAMPLES)
+                      if settings.answer_cache else None)
     print(f"LLM: {settings.llm_provider} / {settings.llm_model}")
     yield
     db.con.close()
@@ -174,21 +187,34 @@ def ornekler():
 
 @app.post("/api/ask")
 def ask(body: AskIn, request: Request):
+    t0 = time.perf_counter()
+    history = [t.model_dump() for t in body.gecmis]
+    konum = body.konum.model_dump() if body.konum else None
+
+    # Örnek soru, konumsuz ve geçmişsiz: önbellekte varsa LLM'e gitmeden döner (rate limit'e de sayılmaz).
+    cache: AnswerCache | None = state.get("cache")
+    cacheable = cache is not None and cache.eligible(body.soru, history, konum)
+    if cacheable:
+        hit = cache.get(body.soru)
+        if hit:
+            ms = round((time.perf_counter() - t0) * 1000)
+            ans = hit["cevap"]
+            _log({"soru": body.soru, "ok": True, "onbellek": True, "ms": ms,
+                  "rows": ans["sonuc"]["row_count"] if ans.get("sonuc") else 0, "gecmis": 0, "konum": False})
+            return {**ans, "soru": body.soru, "sure_ms": ms, "onbellek": True,
+                    "onbellek_tarihi": hit["tarih"], "ilk_sure_ms": ans.get("sure_ms")}
+
     client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?")
     limiter.check(client_ip.split(",")[0].strip())
 
     db: Database = state["db"]
     gen: SqlGenerator = state["gen"]
 
-    history = [t.model_dump() for t in body.gecmis]
-    konum = body.konum.model_dump() if body.konum else None
-
     def execute(sql: str):
         safe = validate(sql)
         _konum_kontrol(safe, konum, body.soru)
         return safe, db.run(safe)
 
-    t0 = time.perf_counter()
     llm_calls: list[dict] = []  # her LLM denemesi: model, süre (ms), sonuç (ok / timeout / 429 / 503 / 404 ...)
     try:
         out = gen.ask(body.soru, execute, history, konum, llm_calls=llm_calls)
@@ -210,7 +236,7 @@ def ask(body: AskIn, request: Request):
           "rows": out.result["row_count"] if out.result else 0, "gecmis": len(history), "konum": konum is not None,
           "llm": llm_calls})
 
-    return {
+    answer = {
         "soru": body.soru,
         "sql": out.sql,
         "aciklama": out.explanation,
@@ -221,7 +247,12 @@ def ask(body: AskIn, request: Request):
         "deneme": out.attempts,
         "sure_ms": ms,
         "sonuc": out.result,
+        "onbellek": False,
     }
+    # Yalnızca gerçekten sonuç üreten cevaplar saklanır ("cevaplanamıyor" cevabı bir dahakine düzelebilir).
+    if cacheable and out.sql and out.result and out.result["row_count"] > 0:
+        cache.put(body.soru, answer)
+    return answer
 
 
 class ExportIn(BaseModel):

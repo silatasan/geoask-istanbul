@@ -105,6 +105,9 @@
   .ans-meta { font-size: var(--fs-meta); color: var(--text-3); margin: var(--sp-2) 0 var(--sp-1);
     font-variant-numeric: tabular-nums; }
   .ans.err { border-color: var(--error-line); }
+  .cache-tag { display: inline-block; margin-left: var(--sp-2); padding: 0 6px; border-radius: var(--r-full);
+    background: var(--gray-100); color: var(--text-2); font-size: var(--fs-meta); font-weight: var(--fw-medium);
+    line-height: 18px; cursor: help; }
   .step { color: var(--text-3); font-size: var(--fs-sm); padding: var(--sp-1) 0; display: flex; align-items: center;
     gap: var(--sp-1); background: none; border: 0; text-align: left; width: 100%; }
   button.step { cursor: pointer; }
@@ -1593,9 +1596,20 @@ function renderSuccess(t, data) {
   if (res && res.row_count === 0) {
     node.appendChild(el("p", "prose", "Sorgu çalıştı ama hiçbir sonuç dönmedi."));
   }
-  const meta = [`${sec} sn`, `${data.deneme} deneme`];
+  const meta = [`${sec} sn`];
+  if (!data.onbellek) meta.push(`${data.deneme} deneme`);
   meta.push(res ? `${fmt(res.row_count)}${res.truncated ? "+" : ""} satır` : "mevcut veriyle cevaplanamıyor");
-  node.appendChild(el("div", "ans-meta", meta.join(" · ")));
+  const metaEl = el("div", "ans-meta", meta.join(" · "));
+  if (data.onbellek) {
+    // Örnek soru önceden hesaplanmış cevaptan geldi: kullanıcı süreyi gerçek LLM süresi sanmasın.
+    const tag = el("span", "cache-tag", "önbellekten");
+    const when = data.onbellek_tarihi ? new Date(data.onbellek_tarihi) : null;
+    const whenTxt = when && !isNaN(when) ? when.toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" }) : "";
+    tag.title = `Bu örnek sorunun cevabı ${whenTxt ? whenTxt + " tarihinde " : ""}hesaplanıp saklandı; veritabanı o zamandan `
+      + `beri değişmedi.${data.ilk_sure_ms ? ` İlk hesaplama ${fmt(data.ilk_sure_ms / 1000)} sn sürmüştü.` : ""}`;
+    metaEl.appendChild(tag);
+  }
+  node.appendChild(metaEl);
   if (data.sql) {
     const d = sqlDrawer(data.sql);
     node.appendChild(stepButton("SQL'i göster", d, "SQL'i gizle"));
