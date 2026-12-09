@@ -350,6 +350,22 @@ def test_openai_compat_feedback_is_a_tool_message():
     assert state[-1] == {"role": "user", "content": "metin"}
 
 
+def test_prompt_requires_poi_kategori_in_every_poi_example():
+    import re
+    from app.llm import SYSTEM_TEMPLATE
+    assert "MUST include its category: SELECT p.kategori" in SYSTEM_TEMPLATE
+    examples = SYSTEM_TEMPLATE.split("EXAMPLES", 1)[1]
+    # sonucu poi'den gelen her örnek sorgu (FROM poi <alias> dış sorguda) <alias>.kategori seçer
+    checked = 0
+    for m in re.finditer(r"SELECT ((?:(?!FROM|SELECT).)*?)\bFROM poi (\w+)", examples, re.S):
+        select, alias = m.group(1), m.group(2)
+        if not re.search(rf"\b{alias}\.geom\b", select):   # EXISTS (SELECT 1 ...) / sayı döndüren alt sorgu: sonuç satırı değil
+            continue
+        checked += 1
+        assert f"{alias}.kategori" in select, select
+    assert checked >= 6
+
+
 def test_prompt_place_lookup_rules():
     from app.llm import SYSTEM_TEMPLATE
     assert "(a) yerler" in SYSTEM_TEMPLATE and "(b) named transport stops in poi" in SYSTEM_TEMPLATE

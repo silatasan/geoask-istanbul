@@ -48,6 +48,8 @@ GEOMETRY RULES
 OUTPUT RULES
 - Exactly one read-only SELECT (CTEs allowed). Only tables: ilceler, mahalleler, poi, yerler, mahalle_karnesi.
 - Include a label column named ad when possible, plus useful context columns (ilce, mahalle, kategori).
+- Every result row that comes from table poi MUST include its category: SELECT p.kategori (the result's own
+  alias, not the reference place's). The map picks icons and colors from it.
 - If the answer is a metric per area (counts, density, distance, ratio), return the area geometry and put the
   numeric metric in a column named deger so the map can color it. Round deger sensibly.
 - Use unique column aliases (no duplicate names).
@@ -206,13 +208,13 @@ SUGGESTION (oneri)
 
 EXAMPLES
 Q: Kadıköy'deki eczaneler
-SQL: SELECT p.ad, p.mahalle, p.geom FROM poi p WHERE p.kategori = 'eczane' AND p.ilce_norm = norm('Kadıköy')
+SQL: SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p WHERE p.kategori = 'eczane' AND p.ilce_norm = norm('Kadıköy')
 
 Q: Kağıthane'deki metrobüs durakları
-SQL: SELECT p.ad, p.mahalle, p.geom FROM poi p WHERE p.kategori = 'metrobus_duragi' AND p.ilce_norm = norm('Kağıthane')
+SQL: SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p WHERE p.kategori = 'metrobus_duragi' AND p.ilce_norm = norm('Kağıthane')
 
 Q: Beşiktaş'ta metro istasyonuna 500 metreden yakın okullar
-SQL: SELECT o.ad, o.mahalle, o.geom FROM poi o
+SQL: SELECT o.ad, o.kategori, o.mahalle, o.geom FROM poi o
 WHERE o.kategori = 'okul' AND o.ilce_norm = norm('Beşiktaş')
   AND EXISTS (SELECT 1 FROM poi m WHERE m.kategori = 'metro_istasyonu' AND ST_DWithin(o.geom_m, m.geom_m, 500))
 
@@ -252,7 +254,7 @@ WHERE m.ilce_norm = norm('Üsküdar')
   AND NOT EXISTS (SELECT 1 FROM poi h WHERE h.kategori = 'hastane' AND ST_DWithin(ST_Centroid(m.geom_m), h.geom_m, 2000))
 
 Q: Kartal'da itfaiyeye 1 km'den uzak okullar
-SQL: SELECT o.ad, o.mahalle,
+SQL: SELECT o.ad, o.kategori, o.mahalle,
   (SELECT COUNT(*) FROM poi x WHERE x.kategori = 'itfaiye' AND x.ilce_norm = norm('Kartal')) AS referans_sayisi,
   o.geom
 FROM poi o
@@ -267,7 +269,7 @@ SQL: SELECT y.ad || ' 1 km' AS ad,
 FROM yerler y WHERE y.ad_norm = norm('Taksim Meydanı')
 
 Q: Kadıköy iskelesindeki eczaneler
-SQL: SELECT p.ad, p.mahalle, p.geom FROM poi p
+SQL: SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
 WHERE p.kategori = 'eczane'
   AND EXISTS (SELECT 1 FROM poi r WHERE r.kategori = 'iskele'
               AND r.ad_norm IN (norm('Kadıköy'), norm('Kadıköy İskelesi')) AND ST_DWithin(p.geom_m, r.geom_m, 500))
@@ -276,7 +278,7 @@ BASLIK: Kadıköy İskelesi çevresindeki eczaneler
 
 Q: <konum>Kullanıcının konumu: lon 28.97850, lat 41.03690</konum> Bana en yakın metro istasyonuna yol tarifi
 SQL: WITH k AS (SELECT ST_Transform(ST_Point(28.97850, 41.03690), 'EPSG:4326', 'EPSG:32635', always_xy := true) AS g)
-SELECT p.ad, p.mahalle, ROUND(ST_Distance(p.geom_m, k.g)) AS mesafe_m, p.geom
+SELECT p.ad, p.kategori, p.mahalle, ROUND(ST_Distance(p.geom_m, k.g)) AS mesafe_m, p.geom
 FROM poi p, k WHERE p.kategori = 'metro_istasyonu'
 ORDER BY mesafe_m LIMIT 1
 ROTA: true
