@@ -8,7 +8,10 @@ ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
 
 _PROVIDER = os.getenv("LLM_PROVIDER", "gemini").strip().lower()
-_DEFAULT_MODEL = {"gemini": "gemini-flash-latest", "anthropic": "claude-sonnet-5-5"}.get(_PROVIDER, "")
+# Gemini: en hızlı ve güvenilir model önce (scripts/bench_models.py, README). flash-latest ücretsiz katmanda
+# günde 20 istekle sınırlı olduğu için yalnızca yedek.
+_DEFAULT_MODEL = {"gemini": "gemini-flash-lite-latest,gemini-flash-latest",
+                  "anthropic": "claude-sonnet-5-5"}.get(_PROVIDER, "")
 
 
 @dataclass(frozen=True)
@@ -21,12 +24,13 @@ class Settings:
     llm_api_key: str = os.getenv("LLM_API_KEY") or os.getenv("GEMINI_API_KEY", "")
     llm_base_url: str = os.getenv("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/")
     llm_reasoning_effort: str = os.getenv("LLM_REASONING_EFFORT", "low")
+    # Model başına bekleme: aşılırsa sıradaki modele geçilir (yoğun bir model tüm isteği bekletmesin).
+    llm_timeout_s: float = float(os.getenv("LLM_TIMEOUT_S", "20"))
 
     max_rows: int = int(os.getenv("MAX_ROWS", "5000"))
     query_timeout_s: float = float(os.getenv("QUERY_TIMEOUT_S", "15"))
     max_attempts: int = int(os.getenv("MAX_ATTEMPTS", "3"))
     rate_limit_per_hour: int = int(os.getenv("RATE_LIMIT_PER_HOUR", "30"))
     log_path: str = os.getenv("LOG_PATH", str(ROOT / "data" / "query_log.jsonl"))
-
 
 settings = Settings()

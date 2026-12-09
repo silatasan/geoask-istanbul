@@ -129,6 +129,25 @@ Set `LLM_PROVIDER` in `.env`:
 - `anthropic`: Claude models
 - `openai_compat`: any OpenAI-compatible server (Ollama, Groq, vLLM…) via `LLM_BASE_URL` + `LLM_API_KEY`
 
+`LLM_MODEL` takes a comma-separated fallback list; `LLM_TIMEOUT_S` (default 20) is the wait per model before
+moving on. A model whose free quota is used up for hours (429 with a long retry delay) or that is no longer
+offered (404) is skipped for up to an hour instead of being retried on every question. Every LLM attempt is
+logged to `data/query_log.jsonl` as `{model, ms, sonuc}` (`ok`, `timeout`, `429`, `503`, `404`, …).
+
+**Gemini model comparison** (`python scripts/bench_models.py`, free tier, 9 Dec 2026). Five fixed questions per
+model, one request each (no retries or self-correction), 5 s apart, 27 requests in total:
+
+| Model | Median | Worst | Success | Valid SQL on first try | Note |
+|---|---:|---:|---:|---:|---|
+| `gemini-flash-lite-latest` | 2.3 s | 2.9 s | 5/5 | 5/5 | |
+| `gemini-flash-latest` | – | – | 0/5 | 0/5 | 429: free tier allows 20 requests/day for this model (now `gemini-3.8-flash`) |
+| `gemini-2.5-flash` | – | – | 0/5 | 0/5 | 404: no longer available to new API keys |
+
+`reasoning_effort`: on the same 4 questions, `gemini-flash-lite-latest` took a median of 2.6 s with `low` and
+1.8 s without it (worst 2.9 s vs 3.7 s), with all answers valid either way. The difference is within noise
+at this sample size, so the default stays `low`. Hence the default order is `gemini-flash-lite-latest`, with
+`gemini-flash-latest` only as a fallback.
+
 ## Limitations
 - Distances in query results are straight-line (`mesafe_m` included); only the directions feature uses the road
   network, one destination at a time. Driving times ignore traffic.

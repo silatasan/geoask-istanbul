@@ -166,6 +166,69 @@ def test_llm_calls_record_fallback_and_self_correction():
     assert [(c["model"], c["sonuc"]) for c in calls] == [("a", "429"), ("b", "ok"), ("a", "ok")]
 
 
+DAILY_QUOTA = [{"error": {"code": 429, "status": "RESOURCE_EXHAUSTED",
+                          "message": "Quota exceeded ... per day ... Please retry in 18h27m43.8s.",
+                          "details": [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "66463s"}]}}]
+
+
+def _counting_backend(responses_by_model, model="a,b", retries=2):
+    seen = []
+
+    def handler(request):
+        m = json.loads(request.content)["model"]
+        seen.append(m)
+        status, body = responses_by_model[m]
+        return httpx.Response(status, json=body)
+
+    be = OpenAICompatBackend("sys", model, "KEY", "https://x.test/", "low", transport=httpx.MockTransport(handler),
+                             retries_per_model=retries, backoff_s=0)
+    return be, seen
+
+
+def test_daily_quota_429_skips_model_without_retrying_and_remembers_it():
+    be, seen = _counting_backend({"a": (429, DAILY_QUOTA), "b": (200, tool_msg("SELECT 1", "x", "c1"))})
+    gen = SqlGenerator(be)
+    assert gen.ask("q", lambda s: (s, {"row_count": 1})).sql == "SELECT 1"
+    assert seen == ["a", "b"]  # a yeniden denenmedi
+    gen.ask("q2", lambda s: (s, {"row_count": 1}))
+    assert seen == ["a", "b", "b"]  # sonraki istekte a hiç denenmedi
+
+
+def test_short_429_is_still_retried():
+    short = [{"error": {"code": 429, "message": "rate", "details": [{"retryDelay": "2s"}]}}]
+    be, seen = _counting_backend({"a": (429, short), "b": (200, tool_msg("SELECT 1", "x", "c1"))})
+    SqlGenerator(be).ask("q", lambda s: (s, {"row_count": 1}))
+    assert seen == ["a", "a", "a", "b"]
+
+
+def test_unavailable_model_404_is_skipped_on_later_requests():
+    gone = [{"error": {"code": 404, "message": "no longer available to new users"}}]
+    be, seen = _counting_backend({"a": (404, gone), "b": (200, tool_msg("SELECT 1", "x", "c1"))})
+    gen = SqlGenerator(be)
+    gen.ask("q", lambda s: (s, {"row_count": 1}))
+    gen.ask("q2", lambda s: (s, {"row_count": 1}))
+    assert seen == ["a", "b", "b"]
+
+
+def test_all_models_on_cooldown_are_tried_again():
+    be, seen = _counting_backend({"a": (429, DAILY_QUOTA)}, model="a")
+    gen = SqlGenerator(be)
+    for _ in range(2):
+        with pytest.raises(LLMProviderError, match="kota"):
+            gen.ask("q", lambda s: (s, {}))
+    assert seen == ["a", "a"]  # tek model: atlanacak başka model yok, yine denenir (ama beklemeden)
+
+
+def test_timeout_comes_from_settings():
+    from types import SimpleNamespace
+
+    from app.llm import create_backend
+    s = SimpleNamespace(llm_provider="gemini", llm_model="a,b", llm_api_key="KEY", llm_base_url="https://x.test/",
+                        llm_reasoning_effort="low", llm_timeout_s=7.5)
+    be = create_backend(s, "sys")
+    assert be.http.timeout.read == 7.5 and be.http.timeout.connect == 7.5 and be.models == ["a", "b"]
+
+
 def test_llm_calls_are_optional():
     be = _backend(lambda r: httpx.Response(200, json=tool_msg("SELECT 1", "x", "c1")), "a")
     assert SqlGenerator(be).ask("q", lambda s: (s, {"row_count": 1})).sql == "SELECT 1"

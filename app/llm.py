@@ -366,6 +366,36 @@ def _json_from_text(text: str) -> dict:
         return {}
 
 
+_RETRY_IN = re.compile(r"retry in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?", re.I)
+
+
+def _retry_after_s(r) -> float | None:
+    """429 cevabındaki önerilen bekleme (sn): Retry-After başlığı, google.rpc.RetryInfo ya da mesajdaki
+    "Please retry in 18h27m43s". Bulunamazsa None."""
+    if r.headers.get("retry-after", "").strip().isdigit():
+        return float(r.headers["retry-after"])
+    try:
+        body = r.json()
+    except ValueError:
+        return None
+    first = body[0] if isinstance(body, list) and body else body
+    err = first.get("error") if isinstance(first, dict) else None
+    if not isinstance(err, dict):
+        return None
+    for d in err.get("details") or []:
+        delay = str(d.get("retryDelay") or "") if isinstance(d, dict) else ""
+        if delay.endswith("s"):
+            try:
+                return float(delay[:-1])
+            except ValueError:
+                pass
+    m = _RETRY_IN.search(str(err.get("message") or ""))
+    if m and any(m.groups()):
+        h, mi, s = m.groups()
+        return int(h or 0) * 3600 + int(mi or 0) * 60 + float(s or 0)
+    return None
+
+
 class AnthropicBackend:
     def __init__(self, system: str, model: str, client=None):
         if client is None:
@@ -407,6 +437,8 @@ class OpenAICompatBackend:
     """OpenAI uyumlu /chat/completions uç noktası (Gemini, Ollama, Groq...)."""
 
     RETRYABLE = (429, 500, 502, 503, 504)
+    LONG_WAIT_S = 60        # 429'da bundan uzun bekleme istenirse (günlük kota) aynı model yeniden denenmez
+    MAX_COOLDOWN_S = 3600   # atlanan model en geç bu kadar sonra yeniden denenir
 
     def __init__(self, system: str, model, api_key: str, base_url: str,
                  reasoning_effort: str | None = None, transport=None,
@@ -423,6 +455,7 @@ class OpenAICompatBackend:
             timeout=httpx.Timeout(timeout_s, connect=min(10.0, timeout_s)),  # model başına bekleme
             transport=transport,
         )
+        self.cooldown: dict[str, float] = {}  # model → time.monotonic() değeri; o zamana kadar atlanır
         self.tool = {"type": "function", "function": {
             "name": TOOL["name"], "description": TOOL["description"], "parameters": TOOL["input_schema"],
         }}
@@ -449,15 +482,26 @@ class OpenAICompatBackend:
 
     def call(self, state: list):
         r = None
-        for model in self.models:
+        now = time.monotonic()
+        # Kotası günlerce dolu ya da artık sunulmayan modeller bir süre atlanır; hepsi atlanacaksa yine denenir.
+        models = [m for m in self.models if self.cooldown.get(m, 0) <= now] or self.models
+        for model in models:
             for attempt in range(self.retries_per_model + 1):
                 r = self._post(state, model)
                 if r is None or r.status_code not in self.RETRYABLE:
                     break  # zaman aşımında aynı modeli tekrar bekleme
+                wait = _retry_after_s(r)
+                if r.status_code == 429 and wait is not None and wait > self.LONG_WAIT_S:
+                    # ör. günlük ücretsiz kota doldu ("retry in 18h"): beklemek anlamsız, sıradaki modele geç
+                    self.cooldown[model] = now + min(wait, self.MAX_COOLDOWN_S)
+                    print(f"  ! {model}: kota dolu, {wait / 60:.0f} dk atlanacak")
+                    break
                 if attempt < self.retries_per_model:
                     time.sleep(self.backoff_s * (2 ** attempt))
-            if r is None or r.status_code == 404:
-                continue  # cevap yok / model adı yok → sıradaki model
+            if r is not None and r.status_code == 404:
+                self.cooldown[model] = now + self.MAX_COOLDOWN_S  # model adı yok / artık sunulmuyor
+            if r is None or r.status_code == 404 or model in self.cooldown and self.cooldown[model] > now:
+                continue  # cevap yok / model yok / kota dolu → sıradaki model
             if r.status_code not in self.RETRYABLE:
                 self.model = model
                 break
@@ -495,15 +539,19 @@ class OpenAICompatBackend:
 
 
 def create_backend(settings, system: str):
+    timeout_s = getattr(settings, "llm_timeout_s", 20.0)
     if settings.llm_provider == "anthropic":
-        return AnthropicBackend(system, settings.llm_model)
+        import anthropic
+
+        return AnthropicBackend(system, settings.llm_model, client=anthropic.Anthropic(timeout=timeout_s))
     if settings.llm_provider in ("gemini", "openai_compat"):
         if not settings.llm_api_key:
             raise RuntimeError(
                 "API anahtarı bulunamadı. .env dosyasına GEMINI_API_KEY=... satırını ekle."
             )
         return OpenAICompatBackend(system, settings.llm_model, settings.llm_api_key,
-                                   settings.llm_base_url, settings.llm_reasoning_effort or None)
+                                   settings.llm_base_url, settings.llm_reasoning_effort or None,
+                                   timeout_s=timeout_s)
     raise RuntimeError(f"Bilinmeyen LLM_PROVIDER: {settings.llm_provider}")
 
 
