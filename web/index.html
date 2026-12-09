@@ -169,7 +169,7 @@
   table.res td { padding: var(--sp-2); border-bottom: 1px solid var(--border-soft); vertical-align: top; line-height: 1.4; }
   table.res tr:last-child td { border-bottom: 0; }
   table.res .n { text-align: right; white-space: nowrap; }
-  table.res .rk { color: var(--text-4); width: 28px; }
+  table.res .rk { color: var(--text-3); width: 28px; }
   table.res tbody tr { cursor: pointer; }
   table.res tbody tr:hover td { background: var(--surface-hover); }
   .oneri { display: inline-flex; align-items: center; gap: var(--sp-2); margin: var(--sp-3) 0 0;
@@ -221,6 +221,16 @@
   .ex .t { font-size: var(--fs-sm); font-weight: var(--fw-medium); line-height: 1.4; }
   .ex .go { color: var(--text-4); font-size: var(--fs-body); transition: color var(--dur) var(--ease), transform var(--dur) var(--ease); }
   .ex:hover .go { color: var(--accent); transform: translateX(2px); }
+  .ex:hover .k { color: var(--accent-strong); }   /* açık turkuaz zeminde 4.5:1 üstü */
+
+  /* ---- klavye odağı: kırpılan kutularda içe doğru halka ---- */
+  .item:focus-visible, .card-head:focus-visible {
+    outline: none; box-shadow: inset 0 0 0 2px var(--accent); border-radius: 0; }
+  table.res tbody tr:focus-visible { outline: none; box-shadow: none; }
+  table.res tbody tr:focus-visible td { background: var(--accent-soft); }
+  table.res tbody tr:focus-visible td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+  .q.clickable:focus-visible { box-shadow: var(--focus); }
+  .ex:focus-visible { border-color: var(--accent); }
 
   /* ---- soru kutusu ---- */
   .composer { flex: none; padding: var(--sp-3) var(--sp-4) var(--sp-3); border-top: 1px solid var(--border-soft);
@@ -233,7 +243,7 @@
   #q { flex: 1; border: 0; outline: 0; font-size: var(--fs-body); background: transparent; color: var(--text);
     padding: var(--sp-2) 0; min-width: 0; }
   #q:focus-visible { box-shadow: none; }
-  #q::placeholder { color: var(--text-4); }
+  #q::placeholder { color: var(--text-3); }
   #go { width: 32px; height: 32px; border: 0; border-radius: var(--r-sm); background: var(--accent); color: var(--on-accent);
     cursor: pointer; display: grid; place-items: center; flex: none; transition: background var(--dur) var(--ease); }
   #go:hover { background: var(--accent-strong); }
@@ -281,7 +291,7 @@
   .list-foot button { background: none; border: 0; padding: 0; color: var(--accent); font-weight: var(--fw-medium);
     cursor: pointer; font-size: var(--fs-xs); }
   .list-foot button:hover { color: var(--accent-strong); text-decoration: underline; }
-  .list-foot span { color: var(--text-4); font-size: var(--fs-meta); }
+  .list-foot span { color: var(--text-3); font-size: var(--fs-meta); }
 
   /* lejant: başlığın altında ince yatay skala */
   #legend { padding: 0 var(--sp-4) var(--sp-3); }
@@ -365,7 +375,7 @@
     color: var(--text-3); font-size: 16px; line-height: 1; }
   #rt-close:hover { background: rgba(0, 0, 0, .06); color: var(--text); }
   .item .go { flex: none; width: 28px; height: 28px; border: 0; border-radius: var(--r-sm); background: none; cursor: pointer;
-    color: var(--text-4); display: grid; place-items: center; padding: 0; }
+    color: var(--text-3); display: grid; place-items: center; padding: 0; }
   .item:hover .go, .item.on .go { color: var(--text-2); }
   .item .go:hover { background: var(--accent-soft); color: var(--accent-strong); }
   .item .go svg { width: 16px; height: 16px; }
@@ -390,19 +400,33 @@
   .route-note.loading { color: var(--text-2); }
   .route-note.err { color: var(--error); border-color: var(--error-line); background: var(--error-bg); }
 
+  .sheet-grip { display: none; }
   @media (max-width: 760px) {
-    #app { flex-direction: column; }
-    #stage { flex: none; height: 52vh; }
-    #side { width: 100%; flex: 1; border-left: 0; border-top: 1px solid var(--border); box-shadow: none; }
-    /* kart: haritanın altına yapışık, başlığa dokununca açılır/kapanır */
-    #card { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 72%;
-      border-radius: var(--r-lg) var(--r-lg) 0 0; border-bottom: 0; box-shadow: 0 -4px 16px rgba(16, 24, 40, .10); }
+    /* harita tam ekran; sohbet alttan açılan sayfa (bottom sheet) */
+    #app { display: block; position: relative; }
+    #stage { position: absolute; inset: 0; }
+    #side { position: absolute; left: 0; right: 0; bottom: 0; width: auto; height: 58%; max-height: calc(100% - 64px);
+      border-left: 0; border-top: 1px solid var(--border); border-radius: 16px 16px 0 0;
+      box-shadow: 0 -6px 24px rgba(16, 24, 40, .14); overflow: hidden; }
+    #side.collapsed { height: auto; }
+    #side.collapsed #thread, #side.collapsed .fine { display: none; }
+    .sheet-grip { display: flex; justify-content: center; width: 100%; padding: var(--sp-2) 0 2px; background: none;
+      border: 0; cursor: pointer; flex: none; }
+    .sheet-grip span { width: 36px; height: 4px; border-radius: 2px; background: var(--gray-300); }
+    .head { padding-top: 2px; padding-bottom: var(--sp-2); }
+    .intro { padding-top: var(--sp-3); }
+    .intro p { margin-bottom: var(--sp-4); }
+    /* kart: araç çubuğunun altında, başlığa dokununca açılır/kapanır; sayfanın üstünde kalır */
+    #card { top: 56px; left: var(--sp-2); right: var(--sp-2); bottom: auto; width: auto; max-height: calc(42% - 72px); }
+    #app.sheet-min #card { max-height: calc(100% - 200px); }
     .card-head { cursor: pointer; }
     .card-head .chev { display: block; }
     #card.collapsed .card-head .chev { transform: rotate(180deg); }
     #res-list.open { max-height: 40vh; }
     #loc { top: var(--sp-2); }
     .loc-bar .lbl { display: none; }   /* dar ekranda yalnızca simge (title açıklar) */
+    /* zoom + atıf sayfanın hemen üstünde (yükseklik JS'ten --sheet-h) */
+    .maplibregl-ctrl-bottom-right { bottom: var(--sheet-h, 0px); transition: bottom 200ms var(--ease); }
   }
 </style>
 </head>
@@ -465,6 +489,7 @@
   </div>
 
   <section id="side">
+    <button class="sheet-grip" id="grip" type="button" aria-controls="thread" aria-expanded="true" aria-label="Sohbeti küçült"><span></span></button>
     <div class="head">
       <div class="title"><span class="mark" aria-hidden="true"><svg viewBox="0 0 12 12" fill="currentColor"><circle cx="6" cy="6" r="2.6"/></svg></span>GeoAsk İstanbul <small>· harita asistanı</small></div>
       <button class="icon-btn" id="new" type="button" title="Yeni sohbet" aria-label="Yeni sohbet">
@@ -514,6 +539,18 @@ const CARTO_TEAL = {
 };
 const fmt = (n) => new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 2 }).format(n);
 const fmt0 = (n) => new Intl.NumberFormat("tr-TR", { maximumFractionDigits: Math.abs(n) >= 100 ? 0 : 1 }).format(n);
+
+// Tıklanabilir div/tr'leri klavyeyle de kullanılabilir yapar (Tab ile odak, Enter/Boşluk ile tetik).
+function keyActivate(node, label) {
+  node.tabIndex = 0;
+  node.setAttribute("role", "button");
+  if (label) node.setAttribute("aria-label", label);
+  node.addEventListener("keydown", (e) => {
+    if (e.target !== node || (e.key !== "Enter" && e.key !== " ")) return;
+    e.preventDefault();
+    node.click();
+  });
+}
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -675,6 +712,7 @@ function setPicking(on) {
   $("loc-pick").classList.toggle("on", on);
   $("loc-pick").setAttribute("aria-pressed", String(on));
   map.getCanvas().style.cursor = on ? "crosshair" : "";
+  if (on && isMobile()) setSheet(false);   // haritaya tıklanabilsin
   if (on) locNote("Başlangıç noktası için haritaya tıkla. (Esc: vazgeç)");
   else if ($("loc-note").textContent.startsWith("Başlangıç noktası için")) locNote("");
 }
@@ -704,7 +742,12 @@ $("loc-gps").onclick = () => {
 };
 $("loc-pick").onclick = () => setPicking(!picking);
 $("loc-clear").onclick = () => clearLocation();
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && picking) setPicking(false); });
+// Esc: önce harita seçimi, sonra açık sabit kart kapanır.
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (picking) setPicking(false);
+  else if (pinnedId !== null) pinPopup.remove();
+});
 map.on("click", (e) => {
   if (picking) {
     setLocation(e.lngLat.lng, e.lngLat.lat);
@@ -1160,7 +1203,11 @@ function fitResults(st) {
 
 function mapPadding() {
   // sol: sonuç paneli (sol alt), üst: araç çubuğu, mobilde alt: açılır kart
-  return isMobile() ? { top: 70, bottom: 80, left: 30, right: 30 } : { top: 80, bottom: 50, left: 340, right: 60 };
+  if (!isMobile()) return { top: 80, bottom: 50, left: 340, right: 60 };
+  // mobil: üstte araç çubuğu + kapalı kart, altta sohbet sayfası
+  const sheet = $("side").getBoundingClientRect().height;
+  const bottom = Math.min(sheet + 20, Math.max(40, window.innerHeight - 260));
+  return { top: 150, bottom, left: 24, right: 24 };
 }
 
 function bbox(fc) {
@@ -1176,6 +1223,7 @@ function bbox(fc) {
 // Listeden ya da tablodan seçilen objeye uçar, vurgular ve popup açar.
 function focusFeature(f) {
   if (!f || !f.geometry || !mapReady) return;
+  if (isMobile()) setSheet(false);   // seçilen obje sohbet sayfasının altında kalmasın
   const b = bbox({ features: [f] });
   const c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
   if (f.geometry.type.includes("Point")) {
@@ -1319,6 +1367,9 @@ function renderList(st) {
     row.onmouseenter = () => setHover(f.id);
     row.onmouseleave = () => { if (hoverId === f.id) setHover(null); };
     row.onclick = () => focusFeature(f);
+    keyActivate(row, `Haritada göster: ${name.text}`);
+    row.onfocus = () => setHover(f.id);
+    row.onblur = () => { if (hoverId === f.id) setHover(null); };
     list.appendChild(row);
   });
 
@@ -1556,6 +1607,7 @@ function renderSuccess(t, data) {
   }
   t.qn.classList.add("clickable");
   t.qn.onclick = () => activate(t);
+  keyActivate(t.qn);
   draw(st);
   if (data.oneri) {
     const chip = el("button", "oneri");
@@ -1568,7 +1620,9 @@ function renderSuccess(t, data) {
     node.appendChild(chip);
   }
   if (res && res.rows.length) node.appendChild(exportMenu(data));
-  t.node.scrollIntoView({ block: "end" });
+  // Cevap panele sığmıyorsa başından göster (özet satırı görünsün), sığıyorsa sonuna kaydır.
+  const tall = t.node.getBoundingClientRect().height > $("thread").clientHeight;
+  t.node.scrollIntoView({ block: tall ? "start" : "end" });
 }
 
 // Cevabın üstündeki özet satırı: yalnızca sonuçtan türetilir (LLM yok).
@@ -1698,7 +1752,10 @@ function resultTable(st, res) {
         const txt = v === null || v === undefined ? "—" : c === "mesafe_m" && num ? fmtDist(v) : num ? fmt(v) : String(v);
         tr.appendChild(el("td", num ? "n" : "", txt));
       });
-      if (r.f) tr.onclick = () => { if (current !== st) activate(turns.find((x) => x.state === st)); focusFeature(r.f); };
+      if (r.f) {
+        tr.onclick = () => { if (current !== st) activate(turns.find((x) => x.state === st)); focusFeature(r.f); };
+        keyActivate(tr, `Haritada göster: ${displayName(r.props).text}`);
+      }
     });
   };
   fill();
@@ -1760,6 +1817,7 @@ async function ask(q) {
   const konum = inIstanbul(userLoc) ? { lon: userLoc.lon, lat: userLoc.lat } : null;
   const prev = turns.find((x) => x.state && x.state === current);  // haritada gösterilen tur
   clearRoute();  // yeni soru: önceki rota kalkar (rota yalnızca açıkça istenince çizilir)
+  setSheet(true);  // mobilde ilerleme ve cevap görünsün
   const t = newTurn(q);
   try {
     const body = { soru: q, gecmis };
@@ -1819,6 +1877,20 @@ $("new").onclick = () => {
   history.replaceState(null, "", location.pathname);
   map.flyTo({ center: [29.0, 41.04], zoom: 9.4, duration: 700 });
 };
+
+/* ---- mobil: sohbet alt sayfası ---- */
+function setSheet(open) {
+  $("side").classList.toggle("collapsed", !open);
+  $("app").classList.toggle("sheet-min", !open);
+  $("grip").setAttribute("aria-expanded", String(open));
+  $("grip").setAttribute("aria-label", open ? "Sohbeti küçült" : "Sohbeti aç");
+}
+$("grip").onclick = () => setSheet($("side").classList.contains("collapsed"));
+// Harita kontrolleri (zoom, atıf) sayfanın üstünde dursun.
+new ResizeObserver(() => {
+  const h = isMobile() ? $("side").getBoundingClientRect().height : 0;
+  document.documentElement.style.setProperty("--sheet-h", h + "px");
+}).observe($("side"));
 
 $("share").onclick = () => {
   navigator.clipboard.writeText(location.href);
