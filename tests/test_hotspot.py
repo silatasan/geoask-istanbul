@@ -1,0 +1,116 @@
+"""Sıcak nokta analizi (app/hotspot.py): Gi*, FDR, Moran's I. esda kuruluysa sonuçlar PySAL ile karşılaştırılır."""
+import math
+
+import h3
+import numpy as np
+import pytest
+
+from app import hotspot as hs
+
+
+def _alan(seed=0, delik=True):
+    """Kadıköy civarında 8 halkalık (217) H3 çözünürlük 9 hücresi; bir kenarda yoğun bir küme. delik: birkaç
+    hücre çıkarılır (komşu sayıları eşitsiz olsun, kenar etkisi de sınansın)."""
+    rng = np.random.default_rng(seed)
+    merkez = h3.latlng_to_cell(40.99, 29.03, 9)
+    hucreler = sorted(h3.grid_disk(merkez, 8))
+    if delik:
+        cikar = set(sorted(h3.grid_disk(h3.latlng_to_cell(40.995, 29.04, 9), 1)))
+        hucreler = [h for h in hucreler if h not in cikar]
+    kume = set(h3.grid_disk(h3.latlng_to_cell(40.98, 29.02, 9), 2))
+    x = np.array([rng.poisson(6 if h in kume else 1) for h in hucreler], dtype=float)
+    return hucreler, x
+
+
+def test_gi_star_formula_and_cluster():
+    hucreler, x = _alan()
+    i, j = hs.komsu_ciftleri(hucreler)
+    assert all((a, a) in set(zip(i.tolist(), j.tolist())) for a in range(len(hucreler)))   # kendisi dahil
+    z, p = hs.gi_star(x, i, j)
+    # elle: ilk hücre
+    n, xbar = len(x), x.mean()
+    S = math.sqrt((x ** 2).mean() - xbar ** 2)
+    kom = j[i == 0]
+    W = len(kom)
+    beklenen = (x[kom].sum() - xbar * W) / (S * math.sqrt((n * W - W * W) / (n - 1)))
+    assert z[0] == pytest.approx(beklenen) and p[0] == pytest.approx(math.erfc(abs(beklenen) / math.sqrt(2)))
+    # yoğun kümenin merkezi sıcak, %99
+    k = hucreler.index(h3.latlng_to_cell(40.98, 29.02, 9))
+    assert z[k] > 3 and hs.siniflar(z, p)[k] == 3
+
+
+def test_zero_variance_and_zeros_matter():
+    hucreler, _ = _alan(delik=False)
+    i, j = hs.komsu_ciftleri(hucreler)
+    z, p = hs.gi_star(np.zeros(len(hucreler)), i, j)
+    assert not z.any() and (p == 1).all() and not hs.siniflar(z, p).any()
+    # sıfırlar alanın parçası: yalnızca dolu hücreler alınırsa tek bir yığın "sıcak" sayılmaz
+    x = np.zeros(len(hucreler))
+    x[:5] = 3
+    assert hs.gi_star(x, i, j)[0].max() > 0
+
+
+def test_fdr():
+    p = np.array([0.001, 0.008, 0.039, 0.041, 0.042, 0.06, 0.074, 0.205, 0.212, 0.216])
+    # BH, α = 0,05, m = 10: eşikler 0,005 0,01 0,015 ... → p_(2) = 0,008 sağlar, p_(3) = 0,039 > 0,015
+    assert hs.fdr_esik(p, 0.05) == 0.008
+    assert hs.fdr_esik(np.array([0.5, 0.9]), 0.05) == -1
+    q = hs.fdr_q(p)
+    assert all((q <= 0.05) == (p <= 0.008))
+    assert q[0] == pytest.approx(0.01) and q[1] == pytest.approx(0.04)
+    # z = 2,5 → p = 0,0124: 3. sırada; BH %95 eşiği 0,05 × 3/4 = 0,0375 geçilir, %99 eşiği 0,0075 geçilmez
+    z = np.array([4, -4, 2.5, 0.1])
+    pz = hs._normal_p(z)
+    assert hs.siniflar(z, pz).tolist() == [3, -3, 2, 0]
+    # FDR olmadan %99'u geçecek bir p (0,009), 10 testte yalnızca %90'da kalır (eşikler 0,001 / 0,005 / 0,01)
+    z = np.r_[2.61, np.zeros(9)]
+    assert hs._normal_p(z)[0] < 0.01 and hs.siniflar(z, hs._normal_p(z))[0] == 1
+
+
+def test_eb_oran():
+    r = hs.eb_oran([0, 10], [500, 500], [0.001, 0.001], K=500)
+    assert r.tolist() == pytest.approx([5.0, 105.0])      # (0 + 0,5) / 1000 × 10 000; (10 + 0,5) / 1000 × 10 000
+
+
+def test_moran_sign():
+    hucreler, x = _alan()
+    i, j = hs.komsu_ciftleri(hucreler, kendisi=False)
+    m = hs.moran(x, i, j)
+    assert m["I"] > 0.2 and m["p"] < 0.001 and m["beklenen"] == pytest.approx(-1 / (len(x) - 1))
+    # dama tahtası değil ama karıştırınca kümelenme kaybolur
+    rng = np.random.default_rng(1)
+    assert abs(hs.moran(rng.permutation(x), i, j)["I"]) < 0.1
+
+
+# ---------------- PySAL esda ile karşılaştırma ----------------
+def _w(hucreler):
+    libpysal = pytest.importorskip("libpysal")
+    i, j = hs.komsu_ciftleri(hucreler, kendisi=False)
+    komsu = {a: [] for a in range(len(hucreler))}
+    for a, b in zip(i.tolist(), j.tolist()):
+        komsu[a].append(b)
+    return libpysal.weights.W(komsu, silence_warnings=True)
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_gi_star_matches_esda(seed):
+    esda = pytest.importorskip("esda")
+    hucreler, x = _alan(seed)
+    w = _w(hucreler)
+    g = esda.G_Local(x, w, transform="B", star=True, permutations=0)
+    z, p = hs.gi_star(x, *hs.komsu_ciftleri(hucreler))
+    np.testing.assert_allclose(z, g.Zs, rtol=1e-9, atol=1e-9)
+    np.testing.assert_allclose(p, 2 * g.p_norm, rtol=1e-9, atol=1e-12)   # esda p_norm tek yönlü
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_moran_matches_esda(seed):
+    esda = pytest.importorskip("esda")
+    hucreler, x = _alan(seed)
+    w = _w(hucreler)
+    m = esda.Moran(x, w, transformation="r", permutations=0)
+    ours = hs.moran(x, *hs.komsu_ciftleri(hucreler, kendisi=False))
+    assert ours["I"] == pytest.approx(m.I, rel=1e-9)
+    assert ours["beklenen"] == pytest.approx(m.EI, rel=1e-12)
+    assert ours["z"] == pytest.approx(m.z_rand, rel=1e-9)
+    assert ours["p"] == pytest.approx(m.p_rand, rel=1e-9)

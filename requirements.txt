@@ -13,3 +13,4 @@ geopandas>=1.0
 pyogrio>=0.7
 shapely>=2.0
 pyproj>=3.6            # CRS dönüşümleri (dışa aktarma ve /ogc crs=EPSG:5254 vb.)
+h3>=4.0                # sıcak nokta analizi: H3 üst hücre, k-ring komşuluğu, hücre sınırı
