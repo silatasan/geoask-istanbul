@@ -218,11 +218,9 @@
   /* ---- boş durum ---- */
   .intro { padding-top: var(--sp-6); }
   .intro h2 { font-size: var(--fs-display); font-weight: var(--fw-semi); letter-spacing: -0.4px; line-height: var(--lh-tight);
-    margin: 0 0 var(--sp-2); }
-  .intro p { font-size: var(--fs-sm); line-height: var(--lh); color: var(--text-2); margin: 0 0 var(--sp-6); }
-  .meta, .intro .label { font-size: var(--fs-meta); font-weight: var(--fw-semi); color: var(--text-3);
+    margin: 0 0 var(--sp-4); }
+  .meta { font-size: var(--fs-meta); font-weight: var(--fw-semi); color: var(--text-3);
     text-transform: uppercase; letter-spacing: .06em; }
-  .intro .label { margin-bottom: var(--sp-2); }
   /* 8 örnek: iki sütun (her yetenek bir kart; panel kaydırmadan sığsın) */
   #examples { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); }
   .ex { display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto 1fr; align-items: start;
@@ -598,7 +596,6 @@
     .sheet-grip span { width: 36px; height: 4px; border-radius: 2px; background: var(--gray-300); }
     .head { padding-top: 2px; padding-bottom: var(--sp-2); }
     .intro { padding-top: var(--sp-3); }
-    .intro p { margin-bottom: var(--sp-4); }
     /* kart: araç çubuğunun altında, başlığa dokununca açılır/kapanır; sayfanın üstünde kalır */
     #card { top: 56px; left: var(--sp-2); right: var(--sp-2); bottom: auto; width: auto; max-height: calc(42% - 72px); }
     #app.sheet-min #card { max-height: calc(100% - 200px); }
@@ -709,8 +706,6 @@
     <div id="thread">
       <div class="intro" id="intro">
         <h2>İstanbul'a soru sor.</h2>
-        <p>Türkçe sor; soru SQL'e çevrilir, OpenStreetMap verisinde çalışır ve haritaya çizilir.</p>
-        <div class="label">Buradan başla</div>
         <div id="examples"></div>
       </div>
     </div>
