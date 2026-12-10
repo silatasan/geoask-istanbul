@@ -21,9 +21,10 @@ Puanlama
                  tur altın SQL ile puanlanır.
 
 Ücretsiz kota: istekler arasında --bekle saniye beklenir. Sonuçlar her sorudan sonra eval/sonuclar/<etiket>.jsonl
-dosyasına eklenir; aynı --etiket ile yeniden çalıştırınca biten sorular atlanır (kaldığı yerden devam). LLM
-sağlayıcısı cevap vermezse (503) soru puanlanmaz, bir sonraki çalıştırmada yeniden sorulur. --en-cok N ile bir
-çalıştırmada en çok N soru sorulur (eval'i iki güne bölmek için).
+dosyasına eklenir; aynı --etiket ile yeniden çalıştırınca kayıtlı sorular atlanır (kaldığı yerden devam). LLM
+sağlayıcısı cevap vermezse (503 / kota) soru "puanlanamadı" diye işaretlenir; üst üste 3 soru böyle düşerse
+kalanlar hiç sorulmadan işaretlenir. Bunlar sonradan aynı --etiket ve --sadece-eksikler ile sorulur. --en-cok N
+ile bir çalıştırmada en çok N soru sorulur (eval'i iki güne bölmek için).
 
 Soru seti: varsayılan eval/sorular.yaml. --set eval/kontrol.yaml ezber kontrolü setini çalıştırır; sonuçları
 eval/sonuclar/kontrol/ altına yazılır (eval sonuçlarına karışmaz).
@@ -33,6 +34,7 @@ Kullanım
   python scripts/run_eval.py                           # etiket = bugünün tarihi
   python scripts/run_eval.py --etiket 2026-12-10 --en-cok 30 --bekle 8
   python scripts/run_eval.py --etiket 2026-12-10 --rapor   # soru sormadan, kayıttan özet + <etiket>.json
+  python scripts/run_eval.py --etiket 2026-12-10 --sadece-eksikler   # puanlanamayanları yeniden sor
   python scripts/run_eval.py --set eval/kontrol.yaml --etiket 2026-12-11
   python scripts/run_eval.py --karsilastir 2026-12-10 2026-12-11-a 2026-12-11-b   # ilki taban
 """
@@ -56,6 +58,7 @@ SORULAR = ROOT / "eval" / "sorular.yaml"
 SONUC_DIR = ROOT / "eval" / "sonuclar"
 SQL_KATEGORILERI = ("basit_filtre", "mesafe", "oran", "siralama", "yer_adi", "yazim", "karne", "takip")
 ANALIZ_KATEGORILERI = ("yer_secimi", "sicak_nokta", "hizmet_acigi")
+KOTA_ESIGI = 3  # üst üste bu kadar soru LLM 503 / kota ile düşerse kalanlar sorulmaz (puanlanamadı)
 KATEGORI_SIRA = SQL_KATEGORILERI[:-1] + ANALIZ_KATEGORILERI + ("cevaplanamaz", "olmayan_yer", "takip",
                                                                 "puan", "ayni_ad")
 KATEGORI_AD = {"basit_filtre": "basit filtre", "mesafe": "mesafe / yakınlık", "oran": "oran / nüfus",
@@ -187,12 +190,17 @@ def analiz_puani(beklenen: dict, analiz: dict | None) -> tuple[bool, str]:
     return not farklar, "; ".join(farklar) or "eşleşti"
 
 
-def davranis_puani(beklenen: str, durum: int, cevap: dict) -> tuple[bool, str]:
+def davranis_puani(beklenen: str, durum: int, cevap: dict, hatalar: list | None = None) -> tuple[bool, str]:
     if durum != 200:
         return False, f"HTTP {durum}"
     acik = cevap.get("aciklama") or ""
     satir = (cevap.get("sonuc") or {}).get("row_count") or 0
     if beklenen == "cevaplanamaz":
+        # Model bir analiz istediyse ve sunucu kullanıcıya bir şey sorduysa (ör. "hangi ilçe?") SQL yine boştur
+        # ama model soruyu cevaplanabilir saymıştır: doğru değil.
+        istenen = [h for h in hatalar or [] if str(h).startswith("analiz istendi")]
+        if istenen:
+            return False, f"model analiz istedi, sunucu kullanıcıya sordu: {str(istenen[0])[:100]}"
         ok = not cevap.get("sql") and not cevap.get("analiz") and bool(acik.strip())
         return ok, "SQL yok, açıklama var" if ok else f"SQL/analiz döndü ({satir} satır)"
     if beklenen == "bulunamadi":
@@ -271,7 +279,8 @@ class Degerlendirici:
             sonuc["dogru"], sonuc["neden"] = analiz_puani(spec["beklenen"], sonuc["analiz"] if s["durum"] == 200 else None)
             sonuc["beklenen"] = spec["beklenen"]
         elif not spec.get("altin"):  # davranış: cevaplanamaz, bulunamadi, belirsiz
-            sonuc["dogru"], sonuc["neden"] = davranis_puani(spec["beklenen"], s["durum"], cevap)
+            sonuc["dogru"], sonuc["neden"] = davranis_puani(spec["beklenen"], s["durum"], cevap,
+                                                            s["log"].get("errors"))
             sonuc["beklenen"] = spec["beklenen"]
         else:
             sonuc["altin"] = spec["altin"].strip()
@@ -333,7 +342,7 @@ def yazdir(o: dict):
     for k, v in o["kategori"].items():
         print(f"| {KATEGORI_AD[k]} | {v['dogru']} | {v['soru']} |")
     if o["atlanan"]:
-        print(f"\nAtlanan (LLM 503, yeniden sorulacak): {o['atlanan']}")
+        print(f"\nPuanlanamadı (LLM 503 / kota; --sadece-eksikler ile yeniden sorulur): {o['atlanan']}")
 
 
 def altin_kontrol(sorular):
@@ -369,9 +378,12 @@ def karsilastir_calismalar(sonuc_dir: Path, etiketler: list[str], ids: list[str]
         if not k:
             raise SystemExit(f"kayıt yok: {sonuc_dir / (e + '.jsonl')}")
         calismalar.append((e, {i: k[i] for i in ids if i in k and not k[i].get("atlandi")}))
-    ozetler = [(e, ozet(list(k.values()))) for e, k in calismalar]
+        puanlanamayan = [i for i in ids if i not in calismalar[-1][1]]
+        calismalar[-1] += (puanlanamayan,)
+    ozetler = [(e, ozet(list(k.values()))) for e, k, _ in calismalar]
     print("| | " + " | ".join(e for e, _ in ozetler) + " |\n|---|" + "---:|" * len(ozetler))
     print("| **genel** | " + " | ".join(f"{o['dogru']}/{o['soru']}" for _, o in ozetler) + " |")
+    print("| puanlanamadı | " + " | ".join(", ".join(p) or "—" for _, _, p in calismalar) + " |")
     print("| SQL soruları | " + " | ".join(f"%{(o['sql_dogruluk'] or 0) * 100:.0f}" for _, o in ozetler) + " |")
     print("| ilk denemede doğru | " + " | ".join(str(o["ilk_denemede_dogru"]) for _, o in ozetler) + " |")
     print("| ortanca / en kötü sn | " + " | ".join(f"{o['ortanca_sn']} / {o['en_kotu_sn']}" for _, o in ozetler) + " |")
@@ -379,14 +391,14 @@ def karsilastir_calismalar(sonuc_dir: Path, etiketler: list[str], ids: list[str]
         hucre = [o["kategori"].get(kat) for _, o in ozetler]
         if any(hucre):
             print(f"| {KATEGORI_AD[kat]} | " + " | ".join(f"{h['dogru']}/{h['soru']}" if h else "—" for h in hucre) + " |")
-    taban_e, taban = calismalar[0]
-    for e, k in calismalar[1:]:
+    taban_e, taban, _ = calismalar[0]
+    for e, k, _ in calismalar[1:]:
         bozulan = [i for i in ids if i in taban and i in k and taban[i]["dogru"] and not k[i]["dogru"]]
         duzelen = [i for i in ids if i in taban and i in k and not taban[i]["dogru"] and k[i]["dogru"]]
         print(f"\n{e} ↔ {taban_e}: bozulan {bozulan or 'yok'}; düzelen {duzelen or 'yok'}")
         for i in bozulan:
             print(f"  {i}: {k[i]['soru']} → {k[i].get('neden', '')[:160]}")
-    yanlis = Counter(i for _, k in calismalar[1:] for i in k if not k[i]["dogru"])
+    yanlis = Counter(i for _, k, _ in calismalar[1:] for i in k if not k[i]["dogru"])
     if yanlis:
         print("\nYeni çalıştırmalarda yanlış (kaç çalıştırmada): " + ", ".join(f"{i} ×{n}" for i, n in yanlis.items()))
 
@@ -399,6 +411,8 @@ def main():
     ap.add_argument("--bekle", type=float, default=8.0, help="istekler arası bekleme (sn)")
     ap.add_argument("--en-cok", type=int, default=0, help="bu çalıştırmada en çok N soru (0 = hepsi)")
     ap.add_argument("--sadece", default="", help="virgülle ayrılmış soru id'leri")
+    ap.add_argument("--sadece-eksikler", action="store_true",
+                    help="yalnızca puanlanamamış (LLM 503 / kota) soruları yeniden sor (aynı --etiket ile)")
     ap.add_argument("--altin-kontrol", action="store_true", help="yalnızca altın SQL'leri çalıştır")
     ap.add_argument("--rapor", action="store_true", help="soru sorma; kayıttan özet ve <etiket>.json")
     args = ap.parse_args()
@@ -422,23 +436,41 @@ def main():
     kayitlar = _kayitlari_oku(kayit_yolu)
     if not args.rapor:
         secili = set(filter(None, args.sadece.split(",")))
-        kalan = [s for s in sorular if (s["id"] not in kayitlar or kayitlar[s["id"]].get("atlandi"))
-                 and (not secili or s["id"] in secili)]
+        if args.sadece_eksikler:  # yalnızca puanlanamamış (LLM 503 / kota) sorular
+            kalan = [s for s in sorular if s["id"] in kayitlar and kayitlar[s["id"]].get("atlandi")]
+        else:  # henüz sorulmamış sorular (puanlanamayanlar --sadece-eksikler ile)
+            kalan = [s for s in sorular if s["id"] not in kayitlar]
+        kalan = [s for s in kalan if not secili or s["id"] in secili]
         if args.en_cok:
             kalan = kalan[:args.en_cok]
         print(f"{len(kayitlar)} kayıtlı, {len(kalan)} soru sorulacak (bekleme {args.bekle:g} sn) → {kayit_yolu}")
+
+        def yaz(r):
+            with kayit_yolu.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
         if kalan:
             d = Degerlendirici(args.bekle)
+            ardisik_503 = 0
             try:
                 for i, s in enumerate(kalan, 1):
+                    if ardisik_503 >= KOTA_ESIGI:
+                        # Kota dolu / sağlayıcı cevap vermiyor: kalanlar sorulmaz, puanlanamadı olarak işaretlenir.
+                        r = {"id": s["id"], "kategori": s["kategori"], "atlandi": True,
+                             "neden": f"puanlanamadı: üst üste {KOTA_ESIGI} kez LLM 503 / kota, sorulmadı",
+                             "tarih": dt.datetime.now().isoformat(timespec="seconds")}
+                        kayitlar[s["id"]] = r
+                        yaz(r)
+                        print(f"[{i:2}/{len(kalan)}] PUANLANAMADI {s['id']:<10} (sorulmadı: kota)", flush=True)
+                        continue
                     r = d.degerlendir(s)
                     r.setdefault("id", s["id"])
                     r.setdefault("kategori", s["kategori"])
                     r["tarih"] = dt.datetime.now().isoformat(timespec="seconds")
+                    ardisik_503 = ardisik_503 + 1 if r.get("atlandi") else 0
                     kayitlar[s["id"]] = r
-                    with kayit_yolu.open("a", encoding="utf-8") as f:
-                        f.write(json.dumps(r, ensure_ascii=False) + "\n")
-                    durum = "ATLANDI" if r.get("atlandi") else ("doğru " if r["dogru"] else "YANLIŞ")
+                    yaz(r)
+                    durum = "PUANLANAMADI" if r.get("atlandi") else ("doğru " if r["dogru"] else "YANLIŞ")
                     print(f"[{i:2}/{len(kalan)}] {durum} {s['id']:<10} {r.get('ms', 0) / 1000:5.1f} sn "
                           f"{r.get('deneme') or '-'} deneme  {r.get('model') or ''}  {r.get('neden', '')[:110]}", flush=True)
             finally:
