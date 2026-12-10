@@ -25,6 +25,7 @@ Moran's I: aynı k-ring komşuluğu (kendisi hariç), satır standardize; p-değ
 h3 (Python) yalnızca hücre kimliği → üst hücre, k-ring ve sınır için kullanılır; hesap numpy'dir.
 """
 import math
+import re
 import time
 
 import numpy as np
@@ -314,6 +315,15 @@ def disa_aktarim(cevap: dict) -> dict:
     features = [{**f, "properties": {c: f["properties"][c] for c in kolonlar}} for f in fc["features"]]
     return {"columns": kolonlar, "rows": [f["properties"] for f in features], "row_count": len(features),
             "truncated": False, "geojson": {"type": "FeatureCollection", "features": features}}
+
+
+def sorudaki_ilceler(veri: SicakVeri, metin: str) -> list[str]:
+    """Metinde (katla() edilmiş) kelime başında geçen ilçe adları: "Kadıköy'de", "Esenyurt'taki", "kadikoyde".
+    Boş ilçe İstanbul geneli demek olduğundan, modelin atladığı ilçe sunucuda buradan bulunur."""
+    from .site_selection import katla
+    m = katla(metin)
+    adlar = sorted(set(veri.cozunurluk[COZUNURLUK["ilce"]]["ilce"]) - {None})
+    return [a for a in adlar if re.search(r"(?<![a-z0-9])" + re.escape(katla(a)), m)]
 
 
 def moran_yorumu(m: dict) -> str:

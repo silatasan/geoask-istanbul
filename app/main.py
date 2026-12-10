@@ -305,6 +305,9 @@ def ask(body: AskIn, request: Request):
         if olcu not in hotspot.OLCULER:
             olcu = "yogunluk"
         try:
+            if not ilce:  # boş ilçe İstanbul geneli demek: model sorudaki ilçeyi atladıysa sunucu bulur
+                adlar = hotspot.sorudaki_ilceler(_sicak_verisi(), body.soru)
+                ilce = adlar[0] if len(adlar) == 1 else ""
             res = sicak_nokta_calistir(kategori, ilce or None, olcu)
         except AnalizHatasi as e:
             if e.durum == 503:

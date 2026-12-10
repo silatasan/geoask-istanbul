@@ -345,6 +345,17 @@
   .ys-skor { font-weight: var(--fw-semi); font-variant-numeric: tabular-nums; }
   .ys-why { font-size: var(--fs-xs); color: var(--text-3); line-height: 1.4; margin-top: 2px; }
   .ys-list .more { padding: var(--sp-2) var(--sp-3); }
+  /* sıcak nokta: en güçlü sıcak / soğuk noktalar (renk kutusu + sınıf adı: kimlik yalnızca renkle değil) */
+  .prose.muted { color: var(--text-3); font-size: var(--fs-sm); }
+  .sn-h { padding: var(--sp-1) var(--sp-3); font-size: var(--fs-meta); font-weight: var(--fw-semi); color: var(--text-3);
+    background: var(--surface-2); border-bottom: 1px solid var(--border-soft); }
+  .sn-sw { width: 12px; height: 12px; border-radius: 2px; flex: none; margin-top: 3px; }
+  .sn-bos { padding: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); color: var(--text-3);
+    border-bottom: 1px solid var(--border-soft); }
+  .sn-lg { display: grid; grid-template-columns: 10px 1fr auto; gap: 3px var(--sp-2); align-items: center;
+    font-size: var(--fs-xs); color: var(--text-2); }
+  .sn-lg i { width: 10px; height: 10px; border-radius: 2px; }
+  .sn-lg span:nth-child(3n) { color: var(--text-3); font-variant-numeric: tabular-nums; text-align: right; }
   .ys-w { margin: var(--sp-2) 0; padding: var(--sp-2) var(--sp-3); background: var(--surface-2);
     border: 1px solid var(--border-soft); border-radius: var(--r-sm); }
   .ys-w-h { display: flex; justify-content: space-between; align-items: center; font-size: var(--fs-meta);
@@ -687,7 +698,13 @@ const CARTO_TEAL = {
   4: ["#d1eeea", "#85c4c9", "#4f90a6", "#2a5674"],
   5: ["#d1eeea", "#96d0d1", "#68abb8", "#45829b", "#2a5674"],
 };
-const fmt = (n) => new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 2 }).format(n);
+// Sıcak nokta (Gi*) sınıfları -3..3: CARTOColors "TealRose" (ıraksak, renk körlüğüne uygun; CARTO'da saf
+// mavi–kırmızı ıraksak palet yok). Soğuk taraf camgöbeği, sıcak taraf gül kırmızısı; ortadaki krem yerine
+// anlamsız hücreler çok soluk gri (SN_SOLUK: dolgu saydamlığı çarpanı). Her kolda açıklık tek yönlü artar.
+const SN_RENK = { 3: "#d0587e", 2: "#d98994", 1: "#e5b9ad", 0: "#bdbdbd", "-1": "#b1c7b3", "-2": "#72aaa1", "-3": "#009392" };
+const SN_SOLUK = 0.22;
+const SN_SIRA = [3, 2, 1, 0, -1, -2, -3];
+const fmt =(n) => new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 2 }).format(n);
 const fmt0 = (n) => new Intl.NumberFormat("tr-TR", { maximumFractionDigits: Math.abs(n) >= 100 ? 0 : 1 }).format(n);
 
 // Tıklanabilir div/tr'leri klavyeyle de kullanılabilir yapar (Tab ile odak, Enter/Boşluk ile tetik).
@@ -1386,6 +1403,7 @@ function geomTable(sql) {
 function tipFor(f, pinned) {
   const p = f.properties;
   if (p.__aday) return ysTip(p, true);   // yer seçimi adayı: skor ve gerekçe
+  if (p.__sicak) return snTip(p);        // sıcak nokta hücresi: z, p, sayı, mahalle
   const box = el("div", "tip");
   const h = el("div", "tip-h");
   const name = displayName(p).text;
@@ -1482,10 +1500,14 @@ function prepare(data) {
   }
 
   // Yer seçimi: adaylar mahalle adıyla listelenir, sıraları sunucudan (skor) gelir.
-  if (data.analiz) feats.forEach((f) => { f.properties.ad = f.properties.mahalle; f.properties.__aday = true; });
+  // Sıcak nokta: sonuç analizdeki tüm H3 hücreleri (sınıf, z, p); mahalle adıyla.
+  const sicak = isSicak(data) ? data.analiz : null;
+  const ys = data.analiz && !sicak ? data.analiz : null;
+  if (ys) feats.forEach((f) => { f.properties.ad = f.properties.mahalle; f.properties.__aday = true; });
+  if (sicak) feats.forEach((f) => { f.properties.ad = f.properties.mahalle; f.properties.__sicak = true; });
 
   const types = new Set(feats.map((f) => f.geometry && f.geometry.type));
-  const st = { fc: { type: "FeatureCollection", features: feats }, ranked: [], metric, analiz: data.analiz || null,
+  const st = { fc: { type: "FeatureCollection", features: feats }, ranked: [], metric, analiz: ys, sicak,
                vals: vals.filter(Number.isFinite), data, cats, catColor,
                multiCat: !metric && cats.length > 1,
                polys: types.has("Polygon") || types.has("MultiPolygon"),
@@ -1506,6 +1528,12 @@ function orderFeatures(st) {
   const dist = (f) => (f.properties.__dist === null ? Infinity : f.properties.__dist);
   if (st.analiz) {   // yer seçimi: sunucunun sırası (1 = en uygun)
     st.ranked = [...st.fc.features].sort((a, b) => a.properties.sira - b.properties.sira);
+    st.ranked.forEach((f, r) => { f.properties.__rank = r + 1; });
+    return;
+  }
+  if (st.sicak) {   // sıcak nokta: yalnızca anlamlı hücreler listelenir; önce sıcaklar (z azalan), sonra soğuklar
+    st.ranked = st.fc.features.filter((f) => f.properties.sinif !== 0)
+      .sort((a, b) => (b.properties.sinif > 0) - (a.properties.sinif > 0) || Math.abs(b.properties.z) - Math.abs(a.properties.z));
     st.ranked.forEach((f, r) => { f.properties.__rank = r + 1; });
     return;
   }
@@ -1554,6 +1582,12 @@ function breaks(vals) {
 let current = null;
 
 function colorExpr(st) {
+  if (st.sicak) {
+    const expr = ["match", ["to-number", ["get", "sinif"]]];
+    SN_SIRA.filter((s) => s !== 0).forEach((s) => expr.push(s, SN_RENK[s]));
+    expr.push(SN_RENK[0]);
+    return expr;
+  }
   if (st.metric) {
     const lo = Math.min(...st.vals), hi = Math.max(...st.vals);
     const edges = [lo, ...breaks(st.vals), hi];
@@ -1610,14 +1644,15 @@ function draw(st, { fit = true } = {}) {
   const color = colorExpr(st);
   st.color = color;
   // Kategori rengi (grup rengi) kullanılıyorsa çizgi ve üzerine gelme rengi de ona uyar.
-  const katli = !st.metric && color !== ACCENT;
+  const katli = !st.metric && !st.sicak && color !== ACCENT;
+  const koroplet = st.metric || st.multiCat || st.sicak;
   map.setPaintProperty("res-fill", "fill-color", color);
-  map.setPaintProperty("res-line", "line-color", st.metric || st.multiCat ? "#ffffff" : katli ? color : ACCENT_STRONG);
-  map.setPaintProperty("res-line", "line-width", st.metric || st.multiCat ? 0.6 : 1.2);
+  map.setPaintProperty("res-line", "line-color", koroplet ? "#ffffff" : katli ? color : ACCENT_STRONG);
+  map.setPaintProperty("res-line", "line-width", st.sicak ? 0.3 : koroplet ? 0.6 : 1.2);
   map.setPaintProperty("res-point", "circle-color", katli ? color : ["case", isHot, ACCENT_STRONG, color]);
   map.setPaintProperty("res-sel", "circle-color", katli ? color : ACCENT);
   map.setPaintProperty("res-sel", "circle-stroke-color", katli ? color : ACCENT);
-  fadeInResults(st.metric || st.multiCat ? 0.82 : 0.38);
+  fadeInResults(koroplet ? 0.82 : 0.38);
   renderCard(st);
   if (fit) fitResults(st);
 }
@@ -1625,7 +1660,12 @@ function draw(st, { fit = true } = {}) {
 // Sonuç katmanlarının saydamlığı; dur > 0 ise MapLibre geçişiyle.
 function setResultOpacity(fill, other, dur) {
   const tr = { duration: dur, delay: 0 };
-  [["res-fill", "fill-opacity", fill], ["res-line", "line-opacity", other],
+  // Sıcak nokta: anlamsız hücreler (sınıf 0) çok soluk; anlamlı kümeler öne çıkar.
+  const fillV = current && current.sicak && fill > 0
+    ? ["case", ["==", ["to-number", ["get", "sinif"]], 0], fill * SN_SOLUK, fill] : fill;
+  const lineV = current && current.sicak && other > 0
+    ? ["case", ["==", ["to-number", ["get", "sinif"]], 0], other * 0.4, other] : other;
+  [["res-fill", "fill-opacity", fillV], ["res-line", "line-opacity", lineV],
    ["res-point", "circle-opacity", other], ["res-point", "circle-stroke-opacity", other]].forEach(([l, p, v]) => {
     map.setPaintProperty(l, p + "-transition", tr);
     map.setPaintProperty(l, p, v);
@@ -1713,11 +1753,13 @@ function renderCard(st) {
   // Modelin verdiği kısa başlık (baslik); yoksa sorudan türetilir.
   $("card-title").textContent = st.data.baslik || shortTitle(st.data);
   $("card-count").textContent = st.analiz ? `${fmt(total)} aday · ${fmt(st.analiz.hucre_sayisi)} hücre`
+    : st.sicak ? `${fmt(st.sicak.sicak_sayisi)} sıcak · ${fmt(st.sicak.soguk_sayisi)} soğuk · ${fmt(st.sicak.hucre_sayisi)} hücre`
     : `${fmt(total)}${res && res.truncated ? "+" : ""} sonuç`;
   renderList(st);
   renderLegend(st);
   $("card-dl").textContent = "";
-  $("card-dl").appendChild(st.analiz ? exportMenu(ysExportData(st.data)) : exportMenu(st.data));
+  $("card-dl").appendChild(st.analiz ? exportMenu(ysExportData(st.data))
+    : st.sicak ? exportMenu(snExportData(st.data)) : exportMenu(st.data));
 }
 
 /* ---------------- dışa aktarma ---------------- */
@@ -1817,7 +1859,8 @@ function exportMenu(data, { server = true } = {}) {
         ? saveBlob(new Blob([GeoExport.toCSV(res)], { type: "text/csv;charset=utf-8" }), `${GeoExport.fileStem(data)}-wgs84.csv`)
         : exportServer(data, "csv", b, note, crs)));
   if (server) {
-    const katman = data.exportAnaliz ? "adaylar ve hücreler ayrı katman" : "her geometri tipi ayrı katman";
+    const katman = !data.exportAnaliz ? "her geometri tipi ayrı katman"
+      : data.exportAnaliz.tur === "sicak_nokta" ? "tüm hücreler tek katman" : "adaylar ve hücreler ayrı katman";
     add("Shapefile", `ArcGIS Pro / QGIS için .zip (${katman})`, geo && kaynak,
         (b) => exportServer(data, "shp", b, note, crs));
     add("GeoPackage", `ArcGIS Pro / QGIS için tek dosya (.gpkg; ${katman})`, geo && kaynak,
@@ -2135,6 +2178,120 @@ function ysExportData(data) {
     row_count: features.length, truncated: false, geojson: { type: "FeatureCollection", features } } };
 }
 
+/* ---------------- sıcak nokta (Getis-Ord Gi*) ----------------
+   Sunucu (/api/ask → analiz.tur = "sicak_nokta", ya da /api/sicak-nokta) İstanbul'u (çözünürlük 8) ya da bir
+   ilçeyi (çözünürlük 9) H3 hücrelerine böler; her hücre için Gi* z, p ve FDR düzeltmeli sınıf (-3..3) döner.
+   Hücreler sonuç katmanında (res) çizilir: üzerine gelme, tıklama ve vurgu diğer sonuçlarla aynı. */
+const isSicak = (data) => !!(data && data.analiz && data.analiz.tur === "sicak_nokta");
+const fmtZ = (z) => new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(z);
+const fmtP = (p) => (p < 0.001 ? "< 0,001" : new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 3 }).format(p));
+
+function snOlcu(a) {
+  return a.olcu === "nufus" ? `10 bin kişiye düşen ${a.kategori_ad} (ampirik Bayes)` : `hücre başına ${a.kategori_ad} sayısı`;
+}
+
+function snTip(p) {
+  const a = current && current.sicak;
+  const box = el("div", "tip");
+  const h = el("div", "tip-h");
+  h.appendChild(el("b", null, filled(p.mahalle) ? p.mahalle : "Hücre"));
+  if (filled(p.ilce)) h.appendChild(el("div", null, p.ilce));
+  const m = el("div", "tip-m");
+  m.appendChild(el("span", null, "Gi* z-skoru"));
+  m.appendChild(el("strong", null, fmtZ(p.z)));
+  h.appendChild(m);
+  box.appendChild(h);
+  const kad = a ? a.kategori_ad : "yer";
+  const rows = [["sınıf", p.sinif_ad], ["p-değeri", fmtP(p.p)], ["FDR düzeltmeli p (q)", fmtP(p.p_fdr)],
+                [`hücredeki ${kad}`, fmt(p.sayi)], ["nüfus", fmt0(p.nufus)]];
+  if (filled(p.oran_10b)) rows.push([`10 bin kişiye ${kad}`, fmt(p.oran_10b)]);
+  rows.forEach(([k, v]) => {
+    const r = el("div", "tip-r");
+    r.appendChild(el("span", null, k));
+    r.appendChild(el("span", null, v));
+    box.appendChild(r);
+  });
+  return box;
+}
+
+function snSummary(a) {
+  const m = a.moran;
+  const moran = m && m.I !== null ? `Moran's I = ${fmtZ(m.I)} · ` : "";
+  return `${moran}${fmt(a.sicak_sayisi)} sıcak, ${fmt(a.soguk_sayisi)} soğuk hücre`;
+}
+
+function snLegend(st, box) {
+  const a = st.sicak;
+  box.appendChild(el("div", "lg-label", `Gi* sıcak nokta analizi · ${snOlcu(a)}`));
+  const g = el("div", "sn-lg");
+  SN_SIRA.forEach((s) => {
+    const i = el("i");
+    i.style.background = SN_RENK[s];
+    if (s === 0) i.style.opacity = 0.45;
+    g.appendChild(i);
+    g.appendChild(el("span", null, s === 0 ? "Anlamlı değil" : {
+      3: "Sıcak nokta – %99 güven", 2: "Sıcak nokta – %95 güven", 1: "Sıcak nokta – %90 güven",
+      "-1": "Soğuk nokta – %90 güven", "-2": "Soğuk nokta – %95 güven", "-3": "Soğuk nokta – %99 güven" }[s]));
+    g.appendChild(el("span", null, fmt((a.sinif_sayilari || {})[s] || 0)));
+  });
+  box.appendChild(g);
+  const alan = a.cozunurluk === 8 ? "~0,7 km²" : "~0,1 km²";
+  const notlar = [`H3 çözünürlük ${a.cozunurluk} (${alan}), komşuluk k = ${a.k}, Benjamini–Hochberg FDR.`];
+  if (a.olcu === "nufus" && a.haric_hucre > 0) notlar.push(`${fmt(a.min_nufus)} kişiden az nüfuslu ${fmt(a.haric_hucre)} hücre dışarıda.`);
+  notlar.push("Sıcak nokta yalnızca yoğun bir yer değil, istatistiksel olarak anlamlı bir kümedir.");
+  box.appendChild(el("div", "lg-note", notlar.join(" ")));
+}
+
+// Sohbetteki en güçlü sıcak / soğuk noktalar (sunucunun en_sicak / en_soguk); satıra tıklayınca haritada o hücre.
+function snNoktalar(st) {
+  const a = st.sicak;
+  const wrap = el("div", "ys-list");
+  const byH3 = new Map(st.fc.features.map((f) => [f.properties.h3, f]));
+  const blok = (baslik, ls, bos) => {
+    wrap.appendChild(el("div", "sn-h", baslik));
+    if (!ls.length) { wrap.appendChild(el("div", "sn-bos", bos)); return; }
+    ls.forEach((x) => {
+      const f = byH3.get(x.h3);
+      const p = f ? f.properties : { sinif: 0 };
+      const row = el("div", "ys-row");
+      const sw = el("i", "sn-sw");
+      sw.style.background = SN_RENK[p.sinif];
+      row.appendChild(sw);
+      const txt = el("div", "ys-txt");
+      const top = el("div", "ys-top");
+      top.appendChild(el("b", null, x.mahalle + (a.ilce ? "" : ` (${x.ilce})`)));
+      top.appendChild(el("span", "ys-skor", "z " + fmtZ(x.z)));
+      txt.appendChild(top);
+      if (p.sinif_ad) txt.appendChild(el("div", "ys-why", p.sinif_ad));
+      row.appendChild(txt);
+      if (f) {
+        row.onclick = () => { if (current !== st) activate(turns.find((t) => t.state === st)); focusFeature(f); };
+        row.onmouseenter = () => { if (current === st) setHover(f.id); };
+        row.onmouseleave = () => { if (current === st && hoverId === f.id) setHover(null); };
+        keyActivate(row, `Haritada göster: ${x.mahalle}`);
+      }
+      wrap.appendChild(row);
+    });
+  };
+  blok("En güçlü sıcak noktalar", a.en_sicak || [], "Anlamlı sıcak nokta yok.");
+  blok("En güçlü soğuk noktalar", a.en_soguk || [],
+       "Anlamlı soğuk nokta yok: değerlerin çoğu sıfıra yakınken düşük değer kümeleri ayırt edilemez.");
+  return wrap;
+}
+
+// İndir: analizdeki tüm hücreler (anlamsızlar dahil) tek katman. Kolonlar sunucunun hotspot.disa_aktarim'iyle
+// aynı; Shapefile, GeoPackage ve projeksiyonlu CSV'yi sunucu aynı parametrelerle yeniden üretir.
+function snExportData(data) {
+  const a = data.analiz;
+  const columns = ["h3", "sinif", "sinif_ad", "z", "p", "p_fdr", "sayi", "nufus",
+                   ...(a.olcu === "nufus" ? ["oran_10b"] : []), "mahalle", "ilce"];
+  const features = data.sonuc.geojson.features;
+  const istek = Object.fromEntries(Object.entries(a.istek || {}).filter(([, v]) => v !== null && v !== ""));
+  return { ...data, sql: null, deger_etiketi: null, exportAnaliz: istek,
+    sonuc: { columns, rows: features.map((f) => f.properties), row_count: features.length, truncated: false,
+             geojson: data.sonuc.geojson } };
+}
+
 function loadMahalleler() {
   if (mahState !== "none" || map.getZoom() < MAH_MINZOOM - 0.5) return;
   mahState = "loading";
@@ -2374,6 +2531,10 @@ function renderList(st) {
     if (p.__aday) {
       row.classList.add("aday");
       row.appendChild(el("span", "ys-no", String(p.sira)));   // haritadaki numaralı işaretçinin aynısı
+    } else if (p.__sicak) {
+      const d = el("i", "dot sq");
+      d.style.background = SN_RENK[p.sinif];
+      row.appendChild(d);
     } else if (p.__ikon && ikonURL[p.__ikon]) {
       row.appendChild(ikonImg(p.__ikon));
     } else if (st.multiCat) {
@@ -2387,10 +2548,12 @@ function renderList(st) {
     nm.title = name.text;
     txt.appendChild(nm);
     const sub = p.__aday ? p.gerekce
+      : p.__sicak ? [st.sicak.ilce ? null : p.ilce, p.sinif_ad].filter(Boolean).join(" · ")
       : placeLine(p, name.text) || (filled(p.kategori) && name.named ? katAd(p.kategori) : "");
     if (sub) txt.appendChild(el("div", "sub" + (p.__aday ? " wrap" : ""), sub));
     row.appendChild(txt);
     if (p.__aday) row.appendChild(el("span", "val", fmt0(p.skor)));
+    else if (p.__sicak) row.appendChild(el("span", "val", "z " + fmtZ(p.z)));
     else if (st.metric && Number.isFinite(Number(p.deger))) row.appendChild(el("span", "val", fmt(Number(p.deger))));
     else if (filled(p.__dist)) row.appendChild(el("span", "val dist", fmtDist(p.__dist)));  // konuma kuş uçuşu
     if (canRoute(st, f)) {
@@ -2432,6 +2595,7 @@ function renderLegend(st) {
   const box = $("legend");
   box.textContent = "";
   if (st.analiz) { ysLegend(st, box); return; }
+  if (st.sicak) { snLegend(st, box); return; }
   if (st.metric) {
     // tek satır: en düşük ▬▬▬▬ en yüksek (harita ile aynı CARTO Teal sınıfları)
     box.appendChild(el("div", "lg-label", colLabel("deger", st)));
@@ -2635,11 +2799,15 @@ function renderSuccess(t, data) {
   t.state = st;
 
   // Sıra: özet (kalın) → açıklama → meta → SQL (kapalı) → tablo → öneri → İndir
-  if (res && res.rows.length) {
-    const sum = data.analiz ? ysSummary(st) : summaryText(st, res);
+  if (st.sicak) {
+    // Sıcak nokta: bulgular sunucunun metni (Moran's I, en güçlü noktalar); modelin açıklaması yöntemi anlatır.
+    node.appendChild(t.summaryEl = el("p", "summary", snSummary(st.sicak)));
+    node.appendChild(el("p", "prose", st.sicak.ozet));
+  } else if (res && res.rows.length) {
+    const sum = st.analiz ? ysSummary(st) : summaryText(st, res);
     if (sum) node.appendChild(t.summaryEl = el("p", "summary", sum));
   }
-  if (data.aciklama) node.appendChild(el("p", "prose", data.aciklama));
+  if (data.aciklama) node.appendChild(el("p", "prose" + (st.sicak ? " muted" : ""), data.aciklama));
   if (res && res.row_count === 0) {
     node.appendChild(el("p", "prose", "Sorgu çalıştı ama hiçbir sonuç dönmedi."));
   }
@@ -2662,7 +2830,10 @@ function renderSuccess(t, data) {
     node.appendChild(stepButton("SQL'i göster", d, "SQL'i gizle"));
     node.appendChild(d);
   }
-  if (data.analiz && res && res.rows.length) {
+  if (st.sicak) {
+    node.appendChild(snNoktalar(st));
+    t.qn.title = "Bu sonucu haritada göster";
+  } else if (st.analiz && res && res.rows.length) {
     // Yer seçimi: doygunluk uyarısı + gerekçeli aday listesi + ağırlık kaydırıcıları (değişince yalnızca
     // /api/yer-secimi, LLM yok)
     node.appendChild(t.ysUyari = ysUyari(data.analiz));
@@ -2681,7 +2852,8 @@ function renderSuccess(t, data) {
   if (oneri) {
     node.appendChild(t.oneriEl = oneriChip(t, oneri));
   }
-  if (data.analiz && res && res.rows.length) node.appendChild(t.ysDl = exportMenu(ysExportData(data)));
+  if (st.sicak) node.appendChild(exportMenu(snExportData(data)));
+  else if (st.analiz && res && res.rows.length) node.appendChild(t.ysDl = exportMenu(ysExportData(data)));
   else if (res && res.rows.length) node.appendChild(exportMenu(data));
   // Cevap panele sığmıyorsa başından göster (özet satırı görünsün), sığıyorsa sonuna kaydır.
   const tall = t.node.getBoundingClientRect().height > $("thread").clientHeight;

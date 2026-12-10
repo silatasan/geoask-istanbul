@@ -110,6 +110,18 @@ def test_schema_and_prompt():
     assert _analiz_arg({"tur": "baska"}) is None
 
 
+_ILCELER = SimpleNamespace(cozunurluk={hs.COZUNURLUK["ilce"]: {"ilce": ["Kadıköy", "Esenyurt", "Esenler", "Şile"]}})
+
+
+def test_sorudaki_ilceler():
+    assert hs.sorudaki_ilceler(_ILCELER, "Kadıköy'de kafelerin sıcak noktaları") == ["Kadıköy"]
+    assert hs.sorudaki_ilceler(_ILCELER, "kadikoydeki eczaneler") == ["Kadıköy"]
+    assert hs.sorudaki_ilceler(_ILCELER, "Esenyurt'ta parklar") == ["Esenyurt"]       # Esenler değil
+    assert hs.sorudaki_ilceler(_ILCELER, "İstanbul'da eczaneler") == []
+    assert hs.sorudaki_ilceler(_ILCELER, "teşileri") == []                            # kelime başı değil
+    assert len(hs.sorudaki_ilceler(_ILCELER, "Kadıköy ve Esenyurt")) == 2
+
+
 def _sohbet(monkeypatch, soru, analiz):
     calls = []
 
@@ -122,6 +134,7 @@ def _sohbet(monkeypatch, soru, analiz):
                           "geojson": None}}
 
     monkeypatch.setattr(main, "sicak_nokta_calistir", fake)
+    monkeypatch.setattr(main, "_sicak_verisi", lambda: _ILCELER)
     client = FakeAnthropic([{"sql": "", "explanation": "Gi* ile baktım.", "baslik": "Model başlığı",
                              "oneri": "model önerisi", "analiz": analiz}])
     monkeypatch.setitem(main.state, "db", SimpleNamespace())
@@ -146,6 +159,13 @@ def test_ask_sicak_nokta_ilce_ve_olcu(monkeypatch):
     _, calls, _ = _sohbet(monkeypatch, "eczanelerin kümelendiği yerler",
                           {"tur": "sicak_nokta", "kategori": "eczane", "ilce": "Kadıköy", "olcu": "x"})
     assert calls == [("eczane", None, "yogunluk")]
+
+
+def test_ask_sicak_nokta_atlanan_ilce(monkeypatch):
+    # model ilçeyi boş bıraktı ama soruda tek bir ilçe var: o ilçede çalışır (boş = İstanbul geneli olmasın)
+    _, calls, _ = _sohbet(monkeypatch, "Kadıköy'de kafelerin sıcak noktaları",
+                          {"tur": "sicak_nokta", "kategori": "kafe", "ilce": ""})
+    assert calls == [("kafe", "Kadıköy", "yogunluk")]
 
 
 def test_ask_sicak_nokta_uydurma_kategori(monkeypatch):
