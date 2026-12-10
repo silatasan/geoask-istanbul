@@ -176,7 +176,7 @@ SITE SELECTION (analiz)
   (population within 500 m), competition (existing places of the same kind nearby) and access (rail and bus
   stops), then picks the best spots at least 500 m apart. Explanation: say this in 1–2 sentences and that it is an
   indicator, not investment advice. baslik: e.g. "Kadıköy'de yeni eczane için uygun yerler" (the server
-  replaces it with the analysed area).
+  replaces it with the analysed area). Leave oneri empty: the server sets the follow-up suggestion.
 - Around a named place: if the question names a specific place that is not a whole district ("Kadıköy
   iskelede en iyi nereye eczane açabilirim", "Taksim'e 500 m içinde kafe açmak için en iyi yer", "Moda
   civarında market"), also set "merkez" to the place's proper name in the nominative ("Kadıköy İskelesi",

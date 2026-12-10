@@ -276,21 +276,17 @@ def test_api_ask_place_not_found_is_answered_by_server(monkeypatch):
     assert d["oneri"] == "Taksim çevresinde yeni kafe nereye açılmalı?"
 
 
-def test_api_ask_saturation_warning_sets_oneri(monkeypatch):
-    """Doygun alan: uyarı analiz alanında gelir, öneri daha geniş alan / ilçe geneli olur."""
-    doygun = {"uyari": True, "metin": "Bu çevre eczane açısından doygun görünüyor: ...",
-              "oneri": "Kadıköy genelinde yeni eczane nereye açılmalı?", "nedenler": ["oran", "mesafe"]}
-
-    def fake(kategori, ilce, n=10, agirlik=None, merkez=None, yaricap_m=None, doygunluk=doygun):
-        return {"kategori": kategori, "ilce": "Kadıköy", "doygunluk": doygunluk, "sonuc": SONUC,
-                "merkez": {"ad": "Kadıköy İskelesi", "tur": "iskele", "lon": 29.02, "lat": 40.99,
-                           "yaricap_m": 1000}}
-    d, _ = _ask(monkeypatch, "kadıköy iskelede en iyi nereye eczane açabilirim",
-                {"tur": "yer_secimi", "kategori": "eczane", "merkez": "Kadıköy İskelesi"}, fake)
-    assert d["analiz"]["doygunluk"]["uyari"] and d["oneri"] == "Kadıköy genelinde yeni eczane nereye açılmalı?"
-
-    def fake_ok(*a, **k):
-        return fake(*a, **k, doygunluk={"uyari": False, "metin": None, "oneri": None, "nedenler": []})
-    d, _ = _ask(monkeypatch, "Esenyurt'ta market açmak için en uygun yerler",
-                {"tur": "yer_secimi", "kategori": "market", "ilce": "Esenyurt"}, fake_ok)
-    assert d["oneri"] is None and d["analiz"]["doygunluk"]["uyari"] is False   # modelin önerisi (yok) kalır
+def test_api_ask_oneri_comes_from_server(monkeypatch):
+    """Yer seçimi cevabının önerisi sunucunun (takip_onerisi); modelin önerisi kullanılmaz."""
+    def fake(kategori, ilce, n=10, agirlik=None, merkez=None, yaricap_m=None):
+        return {"kategori": kategori, "ilce": "Esenyurt", "sonuc": SONUC, "doygunluk": {"uyari": False},
+                "oneri": "Esenyurt Pınar Mahallesi'nin karnesi"}
+    monkeypatch.setattr(main, "yer_secimi_calistir", fake)
+    client = FakeAnthropic([{"sql": "", "explanation": "x", "oneri": "Kadıköy'de market yer seçimi analizi",
+                             "analiz": {"tur": "yer_secimi", "kategori": "market", "ilce": "Esenyurt"}}])
+    monkeypatch.setitem(main.state, "db", SimpleNamespace())
+    monkeypatch.setitem(main.state, "gen", SqlGenerator(AnthropicBackend("sys", "m", client=client)))
+    monkeypatch.setitem(main.state, "cache", None)
+    main.limiter.hits.clear()
+    d = TestClient(main.app).post("/api/ask", json={"soru": "Esenyurt'ta market açmak için en uygun yerler"}).json()
+    assert d["oneri"] == "Esenyurt Pınar Mahallesi'nin karnesi"

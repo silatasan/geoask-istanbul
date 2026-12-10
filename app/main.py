@@ -334,9 +334,8 @@ def ask(body: AskIn, request: Request):
         answer["analiz"] = {k: v for k, v in analiz_sonucu.items() if k != "sonuc"}
         # Başlık analiz alanını söyler (modelinki değil): "Kadıköy İskelesi çevresinde (1 km) yeni eczane ..."
         answer["baslik"] = analiz_sonucu.get("baslik") or out.baslik
-        doygun = analiz_sonucu.get("doygunluk") or {}
-        if doygun.get("uyari") and doygun.get("oneri"):  # doygun alan: daha geniş alan / ilçe geneli öner
-            answer["oneri"] = doygun["oneri"]
+        # Öneri modele bırakılmaz: sunucu analiz alanına ve kategoriye göre üretir (site_selection.takip_onerisi)
+        answer["oneri"] = analiz_sonucu.get("oneri")
         m = analiz_sonucu.get("merkez")
         if m:  # haritada referans yer işaretçisi + kesikli daire (diğer referanslı sorgulardaki gibi)
             answer["referans"] = [{"ad": m["ad"], "tur": m["tur"], "mesafe_m": m["yaricap_m"],

@@ -2096,6 +2096,13 @@ async function ysYenile(t, w, note) {
     t.state = st;
     t.ysList.replaceWith((t.ysList = ysAdayListesi(st)));
     if (t.ysUyari) t.ysUyari.replaceWith((t.ysUyari = ysUyari(analiz)));   // en iyi aday değişince mesafe de değişir
+    // Sunucunun takip önerisi en iyi adaya bağlı olabilir ("… Mahallesi'nin karnesi"): ağırlıkla birlikte güncellenir
+    if (analiz.oneri && analiz.oneri !== t.data.oneri) {
+      t.data.oneri = analiz.oneri;
+      const chip = oneriChip(t, analiz.oneri);
+      if (t.oneriEl) t.oneriEl.replaceWith(chip); else t.ysDl.before(chip);
+      t.oneriEl = chip;
+    }
     if (t.summaryEl) t.summaryEl.textContent = ysSummary(st);
     t.ysDl.replaceWith((t.ysDl = exportMenu(ysExportData(t.data))));
     if (wasCurrent) draw(st, { fit: false });   // harita görünümü korunur, yalnızca boyama ve adaylar değişir
@@ -2672,20 +2679,24 @@ function renderSuccess(t, data) {
   draw(st);
   const oneri = shownOneri(data);
   if (oneri) {
-    const chip = el("button", "oneri");
-    chip.type = "button";
-    chip.title = "Bu soruyu sor";
-    chip.appendChild(el("span", "ar", "↳"));
-    chip.appendChild(el("span", null, oneri));
-    // Yol tarifi önerisi: sonuç zaten elimizde, LLM'e sormadan en yakın isimli kayda rota çizilir.
-    chip.onclick = () => (isRouteText(oneri) && hasResults(t) ? routeWithNote(t, oneri) : ask(oneri));
-    node.appendChild(chip);
+    node.appendChild(t.oneriEl = oneriChip(t, oneri));
   }
   if (data.analiz && res && res.rows.length) node.appendChild(t.ysDl = exportMenu(ysExportData(data)));
   else if (res && res.rows.length) node.appendChild(exportMenu(data));
   // Cevap panele sığmıyorsa başından göster (özet satırı görünsün), sığıyorsa sonuna kaydır.
   const tall = t.node.getBoundingClientRect().height > $("thread").clientHeight;
   t.node.scrollIntoView({ block: tall ? "start" : "end" });
+}
+
+function oneriChip(t, oneri) {
+  const chip = el("button", "oneri");
+  chip.type = "button";
+  chip.title = "Bu soruyu sor";
+  chip.appendChild(el("span", "ar", "↳"));
+  chip.appendChild(el("span", null, oneri));
+  // Yol tarifi önerisi: sonuç zaten elimizde, LLM'e sormadan en yakın isimli kayda rota çizilir.
+  chip.onclick = () => (isRouteText(oneri) && hasResults(t) ? routeWithNote(t, oneri) : ask(oneri));
+  return chip;
 }
 
 // Cevabın üstündeki özet satırı: yalnızca sonuçtan türetilir (LLM yok).

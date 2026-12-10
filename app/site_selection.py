@@ -468,6 +468,33 @@ def doygunluk(kategori: str, alan_sayi: int | None, alan_nufus: float | None, is
     return out
 
 
+TAKIP_YARICAP_M = 2000  # merkez çevresindeki analizden sonra önerilen daha geniş daire
+
+
+def karne_sorusu(ilce: str | None, mahalle: str) -> str:
+    """"Kadıköy Göztepe Mahallesi'nin karnesi" (ilçe: aynı adlı mahalleler başka ilçelerde de var)."""
+    ad = mahalle if katla(mahalle).endswith("mahallesi") else f"{mahalle} Mahallesi"
+    return f"{ilce + ' ' if ilce else ''}{ad}'nin karnesi"
+
+
+def takip_onerisi(kategori: str, doygun: dict, adaylar: list, merkez: dict | None, ilce: str | None) -> str | None:
+    """Yer seçimi cevabının önerisi (modele bırakılmaz; analizdeki alan ve kategoriyle tutarlı):
+    1. doygunluk uyarısının önerisi (daha geniş alan / ilçe geneli) varsa o;
+    2. merkez çevresinde: aynı merkezde 2 km'lik analiz (zaten ≥ 2 km ise ilçe geneli);
+    3. ilçede (ya da başka öneri yoksa): en iyi adayın mahallesinin karnesi."""
+    if doygun.get("uyari") and doygun.get("oneri"):
+        return doygun["oneri"]
+    kad = KATEGORILER[kategori]
+    if merkez:
+        if merkez["yaricap_m"] < TAKIP_YARICAP_M:
+            return f"{merkez['ad']} çevresinde {yaricap_metni(TAKIP_YARICAP_M)} içinde yeni {kad} nereye açılmalı?"
+        if ilce:
+            return f"{ilce} genelinde yeni {kad} nereye açılmalı?"
+    if adaylar and adaylar[0].get("mahalle"):
+        return karne_sorusu(adaylar[0].get("ilce"), adaylar[0]["mahalle"])
+    return None
+
+
 def yaricap_metni(m: float) -> str:
     """1000 → "1 km", 1500 → "1,5 km", 500 → "500 m"."""
     return f"{m / 1000:g} km".replace(".", ",") if m >= 1000 else f"{m:.0f} m"
@@ -605,6 +632,8 @@ def score(veri: HucreVerisi, kategori: str, ilce: str | None = None, n: int = 10
     out = {
         "tur": "yer_secimi", "kategori": kategori, "kategori_ad": kad, "ilce": ilce_ad, "merkez": alan,
         "baslik": baslik, "istek": istek, "doygunluk": doygun,
+        "oneri": takip_onerisi(kategori, doygun, adaylar, alan,
+                               ilce_ad if merkez is None else (merkez.get("ilce") or None)),
         "agirlik": w, "n": n, "hucre_sayisi": len(sec), "mevcut_sayisi": len(mevcut["features"]),
         "adaylar": adaylar, "hucreler": hucreler, "mevcut": mevcut,
         "sure_ms": round((time.time() - t0) * 1000),

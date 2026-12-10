@@ -177,6 +177,13 @@ for cafés and restaurants (500 m around Taksim: 97 cafés per 10,000 residents)
 the real customers. The warning follows the weights: with the sliders the best candidate changes, and so does
 the distance part.
 
+**Follow-up suggestion.** The suggested next question of a site-selection answer comes from the server, not
+the model, so it always matches the analysed area and category (`takip_onerisi` in `app/site_selection.py`):
+the saturation warning's suggestion if there is one; around a place, the same place with a 2 km radius
+(*"Haramidere çevresinde 2 km içinde yeni eczane nereye açılmalı?"*; already 2 km or more: the district);
+otherwise the scorecard of the best candidate's neighbourhood (*"Esenyurt Necip Fazıl Kısakürek Mahallesi'nin
+karnesi"*). It changes with the sliders when the best candidate changes.
+
 **Candidate cells.** `02_build_db.py` (or `python scripts/06_build_candidates.py` alone; the app must not hold
 the database open) builds the table `aday_hucreler` from H3 resolution 9 hexagons (about 0.12 km², edge ≈ 175 m)
 with DuckDB's `h3` community extension. Water (sea, lakes, reservoirs, riverbanks) and organised industrial zones

@@ -363,3 +363,43 @@ def test_score_has_doygunluk(mini_yer):
     assert d["en_iyi_rakip_m"] == r["adaylar"][0]["rakip_m"]
     r = ss.score(veri, "eczane", merkez=yer_bul(db.query, "Meydan"), yaricap_m=1000)
     assert r["doygunluk"]["alan_nufus"] < 12000 and r["doygunluk"]["alan_sayi"] == 2
+
+
+# ---------------- takip önerisi (sunucu üretir) ----------------
+def test_takip_onerisi_rules():
+    yok, var = {"uyari": False, "oneri": None}, {"uyari": True, "oneri": "Kadıköy genelinde yeni eczane nereye açılmalı?"}
+    aday = [{"mahalle": "Göztepe Mahallesi", "ilce": "Kadıköy"}]
+    iskele = {"ad": "Kadıköy İskelesi", "yaricap_m": 1000}
+    # doygunluk uyarısının önerisi önce gelir
+    assert ss.takip_onerisi("eczane", var, aday, iskele, "Kadıköy") == var["oneri"]
+    # ilçe: en iyi adayın mahallesinin karnesi (ilçesiyle)
+    assert ss.takip_onerisi("market", yok, aday, None, "Kadıköy") == "Kadıköy Göztepe Mahallesi'nin karnesi"
+    # uyarı var ama önerisi yok (ilçe geneli): yine karne
+    assert ss.takip_onerisi("eczane", {"uyari": True, "oneri": None}, aday, None, "Kadıköy") == \
+        "Kadıköy Göztepe Mahallesi'nin karnesi"
+    # merkez: aynı merkezde 2 km; zaten 2 km ise ilçe geneli, ilçe de yoksa karne
+    assert ss.takip_onerisi("eczane", yok, aday, iskele, "Kadıköy") == \
+        "Kadıköy İskelesi çevresinde 2 km içinde yeni eczane nereye açılmalı?"
+    assert ss.takip_onerisi("kafe", yok, aday, {**iskele, "yaricap_m": 2000}, "Kadıköy") == \
+        "Kadıköy genelinde yeni kafe nereye açılmalı?"
+    assert ss.takip_onerisi("kafe", yok, aday, {**iskele, "yaricap_m": 3000}, None) == \
+        "Kadıköy Göztepe Mahallesi'nin karnesi"
+    assert ss.takip_onerisi("kafe", yok, [], None, "Kadıköy") is None
+    assert ss.karne_sorusu("Fatih", "Balat") == "Fatih Balat Mahallesi'nin karnesi"
+
+
+def test_score_oneri(mini_yer):
+    from app.places import yer_bul
+    con, _ = mini_yer
+    db = _DB(con)
+    veri = ss.HucreVerisi(db.query)
+    r = ss.score(veri, "eczane", "Deneme", ilce_norm="deneme")
+    a = r["adaylar"][0]
+    assert r["oneri"] == f"Deneme {a['mahalle']} Mahallesi'nin karnesi"     # mini: mahalle adları eksiz
+    # mini'de Meydan çevresi doygun (iki eczane, az nüfus): öneri uyarınınki, ilçe geneli
+    r = ss.score(veri, "eczane", merkez=yer_bul(db.query, "Meydan"), yaricap_m=1000)
+    assert r["doygunluk"]["uyari"] and r["oneri"] == r["doygunluk"]["oneri"] == \
+        "Deneme genelinde yeni eczane nereye açılmalı?"
+    # kafe yok → doygun değil: aynı merkezde 2 km
+    r = ss.score(veri, "kafe", merkez=yer_bul(db.query, "Meydan"), yaricap_m=1000)
+    assert not r["doygunluk"]["uyari"] and r["oneri"] == "Meydan çevresinde 2 km içinde yeni kafe nereye açılmalı?"
