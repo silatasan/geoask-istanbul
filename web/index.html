@@ -320,6 +320,42 @@
   .lg-row i { width: 8px; height: 8px; flex: none; border-radius: 50%; }
   .lg-row i.sq { border-radius: 2px; }
   .lg-row span:last-child { color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .lg-note { margin-top: var(--sp-2); font-size: var(--fs-meta); color: var(--text-3); line-height: 1.4; }
+
+  /* ---- yer seçimi: numaralı aday işaretçisi, liste, ağırlık kaydırıcıları ---- */
+  .ys-pin { width: 26px; height: 26px; border-radius: 50%; background: var(--gray-900); color: #fff;
+    border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.35); display: flex; align-items: center;
+    justify-content: center; font: 700 12px/1 var(--font); font-variant-numeric: tabular-nums;
+    cursor: pointer; transition: transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
+  .ys-pin:hover, .ys-pin.on { transform: scale(1.18); box-shadow: 0 0 0 3px var(--accent), 0 1px 4px rgba(0,0,0,.35); z-index: 2; }
+  .ys-no { width: 20px; height: 20px; border-radius: 50%; background: var(--gray-900); color: #fff; flex: none;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700;
+    font-variant-numeric: tabular-nums; }
+  .ys-no.sm { width: 16px; height: 16px; font-size: 9px; }
+  .lg-row.ys-faded .ico { opacity: .5; }
+  .item.aday { height: auto; min-height: 44px; padding-top: var(--sp-2); padding-bottom: var(--sp-2); align-items: flex-start; }
+  .item .sub.wrap { white-space: normal; overflow: visible; }
+  .ys-list { margin: var(--sp-2) 0; border: 1px solid var(--border-soft); border-radius: var(--r-sm); overflow: hidden; }
+  .ys-row { display: flex; gap: var(--sp-2); align-items: flex-start; padding: var(--sp-2) var(--sp-3); cursor: pointer;
+    border-bottom: 1px solid var(--border-soft); }
+  .ys-row:last-of-type { border-bottom: 0; }
+  .ys-row:hover { background: var(--surface-hover); }
+  .ys-txt { flex: 1; min-width: 0; }
+  .ys-top { display: flex; justify-content: space-between; gap: var(--sp-2); font-size: var(--fs-sm); }
+  .ys-skor { font-weight: var(--fw-semi); font-variant-numeric: tabular-nums; }
+  .ys-why { font-size: var(--fs-xs); color: var(--text-3); line-height: 1.4; margin-top: 2px; }
+  .ys-list .more { padding: var(--sp-2) var(--sp-3); }
+  .ys-w { margin: var(--sp-2) 0; padding: var(--sp-2) var(--sp-3); background: var(--surface-2);
+    border: 1px solid var(--border-soft); border-radius: var(--r-sm); }
+  .ys-w-h { display: flex; justify-content: space-between; align-items: center; font-size: var(--fs-meta);
+    font-weight: var(--fw-semi); color: var(--text-3); text-transform: uppercase; letter-spacing: .06em; }
+  .ys-w-h .mini { margin-top: 0; text-transform: none; letter-spacing: 0; }
+  .ys-w-r { display: grid; grid-template-columns: 62px 1fr 40px; align-items: center; gap: var(--sp-2);
+    font-size: var(--fs-xs); color: var(--text-2); margin-top: var(--sp-1); }
+  .ys-w-r input { width: 100%; accent-color: var(--accent); }
+  .ys-w-v { text-align: right; font-variant-numeric: tabular-nums; color: var(--text); font-weight: var(--fw-semi); }
+  .ys-w-note { font-size: var(--fs-meta); color: var(--text-3); min-height: 1em; margin-top: var(--sp-1); }
+  .ys-w-note.err { color: var(--error); }
 
   /* ---- hover kartı ---- */
   .maplibregl-popup-content { padding: 0; border-radius: var(--r-md); overflow: hidden; box-shadow: var(--shadow-lg);
@@ -761,6 +797,20 @@ map.once("style.load", () => {
     layout: { "line-join": "round" }, paint: { "line-color": "#ffffff", "line-width": 5, "line-opacity": 0.9 } });
   map.addLayer({ id: "karne-sel-line", type: "line", source: "karne-sel",
     layout: { "line-join": "round" }, paint: { "line-color": ACCENT_STRONG, "line-width": 2.5 } });
+  // Yer seçimi: uygunluk skoru altıgenleri (koroplet) ve aynı kategorideki mevcut yerler (soluk).
+  map.addSource("ys-cell", { type: "geojson", data: EMPTY });
+  map.addLayer({ id: "ys-cell-fill", type: "fill", source: "ys-cell",
+    paint: { "fill-color": CARTO_TEAL[5][2], "fill-opacity": ["case", isHover, 0.92, 0.72] } });
+  map.addLayer({ id: "ys-cell-line", type: "line", source: "ys-cell",
+    paint: { "line-color": ["case", isHot, INK, "#ffffff"], "line-width": ["case", isHot, 2, 0.4],
+             "line-opacity": ["case", isHot, 1, 0.6] } });
+  map.addSource("ys-poi", { type: "geojson", data: EMPTY });
+  map.addLayer({ id: "ys-poi-dot", type: "circle", source: "ys-poi",
+    paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 2, 13.5, 4],
+             "circle-color": ["coalesce", ["get", "renk"], OTHER],
+             "circle-opacity": ["interpolate", ["linear"], ["zoom"], 13.5, 0.55, 14, 0],
+             "circle-stroke-color": "#ffffff", "circle-stroke-width": 0.8,
+             "circle-stroke-opacity": ["interpolate", ["linear"], ["zoom"], 13.5, 0.8, 14, 0] } });
   map.addSource("res", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "res-fill", type: "fill", source: "res", filter: isPoly,
     paint: { "fill-color": ACCENT, "fill-opacity": 0.3 } });
@@ -807,7 +857,14 @@ map.once("style.load", () => {
         "route-end");
       map.on("mousemove", "res-icon", (e) => hover(e));
       map.on("mouseleave", "res-icon", () => unhover());
+      // Yer seçimi: mevcut yerler yakında soluk ikonla (rakip oldukları görünsün ama adaylarla karışmasın)
+      map.addLayer({ id: "ys-poi-icon", type: "symbol", source: "ys-poi",
+        layout: { "icon-image": ["concat", "kat-", ["get", "k"]], "icon-size": 0.8, "icon-allow-overlap": true,
+                  "icon-ignore-placement": true },
+        paint: { "icon-opacity": ["interpolate", ["linear"], ["zoom"], 13.5, 0, 14, 0.5] } }, "res-fill");
     }
+    map.on("mousemove", "ys-cell-fill", (e) => ysHover(e));   // mevcut yerler de bunun içinde sorgulanır
+    map.on("mouseleave", "ys-cell-fill", () => ysUnhover());
     // Referans yer işaretçisi: her zoomda görünür, sonuç ikonlarından büyük, koyu halkalı.
     const refIcon = map.hasImage("ref-yer");
     map.addLayer({ id: "ref-halo", type: "circle", source: "ref", filter: isPoint,
@@ -947,6 +1004,7 @@ function setHover(id) {
   hoverId = id;
   if (id !== null) map.setFeatureState({ source: "res", id }, { hover: true });
   document.querySelectorAll("#res-list .item").forEach((r) => r.classList.toggle("on", Number(r.dataset.id) === id));
+  ysMarkers.forEach((m) => m.getElement().classList.toggle("on", m._fid === id));
 }
 
 function hover(e) {
@@ -1054,12 +1112,21 @@ map.on("click", (e) => {
     return;
   }
   if (!mapReady) return;
+  // Yer seçimi işaretçisi kendi kartını açar; alttaki hücre / mahalle tıklaması sayılmaz.
+  const tgt = e.originalEvent && e.originalEvent.target;
+  if (tgt && tgt.closest && tgt.closest(".ys-pin")) return;
   // Önce sonuç objeleri; boş yere tıklanınca (yakın zoomda) altındaki mahallenin karnesi.
   const onRef = map.queryRenderedFeatures(e.point, { layers: refLayers() }).length;
   const hit = current ? map.queryRenderedFeatures(e.point, { layers: resLayers() })[0] : null;
   if (hit) {
     const f = current.fc.features[hit.id];  // kırpılmamış özgün geometri
     pin(f, f.geometry.type === "Point" ? f.geometry.coordinates : e.lngLat);
+    return;
+  }
+  const cell = current && current.analiz ? map.queryRenderedFeatures(e.point, { layers: ["ys-cell-fill"] })[0] : null;
+  if (cell) {   // yer seçimi hücresi: skoru ve gerekçe alanları sabit kartta
+    tipPopup.remove();
+    pinPopup.setLngLat(e.lngLat).setDOMContent(ysTip(cell.properties, false)).addTo(map);
     return;
   }
   pinPopup.remove();
@@ -1313,6 +1380,7 @@ function geomTable(sql) {
 // pinned: sabit kart ("Yol tarifi" düğmesi); değilse üzerine gelme ipucu.
 function tipFor(f, pinned) {
   const p = f.properties;
+  if (p.__aday) return ysTip(p, true);   // yer seçimi adayı: skor ve gerekçe
   const box = el("div", "tip");
   const h = el("div", "tip-h");
   const name = displayName(p).text;
@@ -1408,8 +1476,11 @@ function prepare(data) {
     });
   }
 
+  // Yer seçimi: adaylar mahalle adıyla listelenir, sıraları sunucudan (skor) gelir.
+  if (data.analiz) feats.forEach((f) => { f.properties.ad = f.properties.mahalle; f.properties.__aday = true; });
+
   const types = new Set(feats.map((f) => f.geometry && f.geometry.type));
-  const st = { fc: { type: "FeatureCollection", features: feats }, ranked: [], metric,
+  const st = { fc: { type: "FeatureCollection", features: feats }, ranked: [], metric, analiz: data.analiz || null,
                vals: vals.filter(Number.isFinite), data, cats, catColor,
                multiCat: !metric && cats.length > 1,
                polys: types.has("Polygon") || types.has("MultiPolygon"),
@@ -1428,6 +1499,11 @@ function orderFeatures(st) {
   const nameOf = (f) => displayName(f.properties);
   const val = (f) => Number(f.properties.deger);
   const dist = (f) => (f.properties.__dist === null ? Infinity : f.properties.__dist);
+  if (st.analiz) {   // yer seçimi: sunucunun sırası (1 = en uygun)
+    st.ranked = [...st.fc.features].sort((a, b) => a.properties.sira - b.properties.sira);
+    st.ranked.forEach((f, r) => { f.properties.__rank = r + 1; });
+    return;
+  }
   const cmp = st.metric
     ? (a, b) => (Number.isFinite(val(b)) - Number.isFinite(val(a))) || (val(b) - val(a)) || 0
     : here ? (a, b) => dist(a) - dist(b)
@@ -1510,7 +1586,8 @@ function iconFeatures(st) {
 // Sonuç katmanları (üzerine gelme / tıklama); ikon katmanı ikonlar yüklenemediyse yoktur.
 const resLayers = () => (map.getLayer("res-icon") ? ["res-icon", "res-point", "res-fill"] : ["res-point", "res-fill"]);
 
-function draw(st) {
+// fit=false: harita görünümü korunur (yer seçimi ağırlıkları değişince yalnızca boyama ve liste yenilenir)
+function draw(st, { fit = true } = {}) {
   current = st;
   if (!mapReady) { pending = st; return; }
   unhover();
@@ -1518,8 +1595,10 @@ function draw(st) {
   setSelected(null);
   clearRoute();  // rota eski sonucun objesine aitti
   setResultOpacity(0, 0, 0);   // yeni sonuç görünmez başlar, yüklenince yumuşakça belirir
-  map.getSource("res").setData(st.fc);
-  map.getSource("res-icon").setData(iconFeatures(st));
+  // Yer seçimi: adaylar numaralı HTML işaretçileriyle çizilir; sonuç katmanı (nokta) boş kalır.
+  map.getSource("res").setData(st.analiz ? EMPTY : st.fc);
+  map.getSource("res-icon").setData(st.analiz ? EMPTY : iconFeatures(st));
+  drawAnaliz(st);
   st.refFc = refFeatures(st.data);
   map.getSource("ref").setData(st.refFc);
 
@@ -1535,7 +1614,7 @@ function draw(st) {
   map.setPaintProperty("res-sel", "circle-stroke-color", katli ? color : ACCENT);
   fadeInResults(st.metric || st.multiCat ? 0.82 : 0.38);
   renderCard(st);
-  fitResults(st);
+  if (fit) fitResults(st);
 }
 
 // Sonuç katmanlarının saydamlığı; dur > 0 ise MapLibre geçişiyle.
@@ -1565,7 +1644,7 @@ function fadeInResults(fill) {
 // Haritayı sonucun tamamına sığdırır ("bana en yakın ..." sonuçlarında başlangıç noktası da görünür).
 function fitResults(st) {
   if (!mapReady || !st) return;
-  let b = bbox(st.fc);
+  let b = bbox(st.analiz ? st.analiz.hucreler : st.fc);   // yer seçimi: ilçenin tüm hücreleri görünsün
   const rb = st.refFc ? bbox(st.refFc) : null;   // referans yer ve mesafe dairesi de görünsün
   if (b && rb) b = [Math.min(b[0], rb[0]), Math.min(b[1], rb[1]), Math.max(b[2], rb[2]), Math.max(b[3], rb[3])];
   const k = st.data._konum;
@@ -1628,11 +1707,12 @@ function renderCard(st) {
   const total = res ? res.row_count : st.fc.features.length;
   // Modelin verdiği kısa başlık (baslik); yoksa sorudan türetilir.
   $("card-title").textContent = st.data.baslik || shortTitle(st.data);
-  $("card-count").textContent = `${fmt(total)}${res && res.truncated ? "+" : ""} sonuç`;
+  $("card-count").textContent = st.analiz ? `${fmt(total)} aday · ${fmt(st.analiz.hucre_sayisi)} hücre`
+    : `${fmt(total)}${res && res.truncated ? "+" : ""} sonuç`;
   renderList(st);
   renderLegend(st);
   $("card-dl").textContent = "";
-  $("card-dl").appendChild(exportMenu(st.data));
+  $("card-dl").appendChild(st.analiz ? exportMenu(ysExportData(st.data), { server: false }) : exportMenu(st.data));
 }
 
 /* ---------------- dışa aktarma ---------------- */
@@ -1745,6 +1825,273 @@ let mahState = "none";          // none | loading | ok | err
 let mahHoverId = null, mahSelId = null, karneId = null, karneSeq = 0;
 const mahTip = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10, maxWidth: "none" });
 
+/* ---------------- yer seçimi (uygunluk analizi) ----------------
+   Sunucu (/api/ask → analiz, ya da /api/yer-secimi) ilçenin H3 hücrelerini 0–100 arası puanlar ve en iyi
+   adayları seçer. Burada: hücreler koroplet (CARTO Teal), aynı kategorideki mevcut yerler soluk, adaylar
+   numaralı işaretçiler; ağırlık kaydırıcıları yalnızca /api/yer-secimi'yi yeniden çağırır (LLM yok). */
+const YS_KRITER = [
+  ["talep", "Talep", "500 m içinde yaşayan nüfus"],
+  ["rekabet", "Rekabet", "aynı türden en yakın yere uzaklık ve 500 m içindeki sayısı (uzak ve az = iyi)"],
+  ["erisim", "Erişim", "raylı sisteme (%60) ve otobüs durağına (%40) yakınlık"],
+];
+let ysMarkers = [];      // numaralı aday işaretçileri (maplibregl.Marker)
+let ysHoverId = null;    // üzerine gelinen hücre (feature-state)
+
+function drawAnaliz(st) {
+  ysMarkers.forEach((m) => m.remove());
+  ysMarkers = [];
+  ysUnhover();
+  const a = st && st.analiz;
+  map.getSource("ys-cell").setData(a ? a.hucreler : EMPTY);
+  map.getSource("ys-poi").setData(a ? { type: "FeatureCollection", features: a.mevcut.features.map((f) => ({
+    ...f, properties: { ...f.properties, k: f.properties.kategori, renk: katRenk(f.properties.kategori) } })) } : EMPTY);
+  if (!a) return;
+  // Koroplet: skorların beşte birlik dilimleri, sınıf sayısına göre CARTO Teal (lejantla aynı)
+  const vals = a.hucreler.features.map((f) => f.properties.skor);
+  const lo = Math.min(...vals), hi = Math.max(...vals);
+  const edges = [lo, ...breaks(vals), hi];
+  const k = edges.length - 1;
+  st.ysClasses = [];
+  for (let i = 0; i < k; i++) st.ysClasses.push({ from: edges[i], to: edges[i + 1], color: k === 1 ? CARTO_TEAL[3][1] : CARTO_TEAL[k][i] });
+  const expr = ["step", ["get", "skor"], st.ysClasses[0].color];
+  st.ysClasses.slice(1).forEach((c) => expr.push(c.from, c.color));
+  map.setPaintProperty("ys-cell-fill", "fill-color", st.ysClasses.length > 1 ? expr : st.ysClasses[0].color);
+
+  st.ranked.forEach((f) => {
+    const p = f.properties, c = f.geometry.coordinates;
+    const e = el("div", "ys-pin", String(p.sira));
+    keyActivate(e, `${p.sira}. aday: ${p.mahalle}, skor ${fmt0(p.skor)}`);
+    e.onmouseenter = () => {
+      setHover(f.id);
+      if (pinnedId !== f.id) tipPopup.setLngLat(c).setDOMContent(ysTip(p, false)).addTo(map);
+    };
+    e.onmouseleave = () => { if (hoverId === f.id) setHover(null); tipPopup.remove(); };
+    e.onclick = () => pin(f, c);
+    const m = new maplibregl.Marker({ element: e }).setLngLat(c).addTo(map);
+    m._fid = f.id;
+    ysMarkers.push(m);
+  });
+}
+
+// Hücre ya da aday için kart: skor ve gerekçe alanları (adayda tablo kolonları, hücrede /api alanları)
+function ysTip(p, pinned) {
+  const a = current && current.analiz;
+  const kad = a ? a.kategori_ad : "";
+  const val = (...ks) => { for (const k of ks) if (filled(p[k])) return Number(p[k]); return null; };
+  const box = el("div", "tip");
+  const h = el("div", "tip-h");
+  h.appendChild(el("b", null, filled(p.sira) ? `${p.sira}. aday${filled(p.mahalle) ? " · " + p.mahalle : ""}`
+    : "Aday hücre"));
+  const m = el("div", "tip-m");
+  m.appendChild(el("span", null, "uygunluk skoru"));
+  m.appendChild(el("strong", null, fmt0(p.skor)));
+  h.appendChild(m);
+  box.appendChild(h);
+  const nufus = val("nufus_500m", "talep_500"), rakip = val("en_yakin_rakip_m", "rakip_m"), say = val("rakip_500m", "rakip_500");
+  const rows = [["500 m içindeki nüfus", nufus === null ? "—" : fmt0(nufus)],
+                [`en yakın ${kad}`, rakip === null ? "yok" : fmtDist(rakip)],
+                [`500 m içinde ${kad}`, say === null ? "—" : fmt(say)]];
+  if (filled(p.rayli_m)) rows.push(["raylı sisteme", fmtDist(Number(p.rayli_m))]);
+  if (filled(p.otobus_m)) rows.push(["otobüs durağına", fmtDist(Number(p.otobus_m))]);
+  rows.forEach(([k, v]) => {
+    const r = el("div", "tip-r");
+    r.appendChild(el("span", null, k));
+    r.appendChild(el("span", null, v));
+    box.appendChild(r);
+  });
+  if (!pinned && !filled(p.sira)) box.appendChild(el("div", "tip-hint", "Skor ilçe içinde göreli (0–100)"));
+  return box;
+}
+
+function ysHover(e) {
+  if (!current || !current.analiz || picking) return;
+  map.getCanvas().style.cursor = "pointer";
+  const poiLayers = ["ys-poi-dot", ...(map.getLayer("ys-poi-icon") ? ["ys-poi-icon"] : [])];
+  const poi = map.queryRenderedFeatures(e.point, { layers: poiLayers })[0];
+  const cell = poi ? null : e.features[0];
+  const id = cell ? cell.id : null;
+  if (id !== ysHoverId) {
+    if (ysHoverId !== null) map.setFeatureState({ source: "ys-cell", id: ysHoverId }, { hover: false });
+    ysHoverId = id;
+    if (id !== null) map.setFeatureState({ source: "ys-cell", id }, { hover: true });
+  }
+  if (poi) {   // mevcut yer: adı ve türü
+    const box = el("div", "mtip");
+    box.appendChild(el("b", null, filled(poi.properties.ad) ? poi.properties.ad : "Adsız " + katAd(poi.properties.kategori)));
+    box.appendChild(el("span", null, "mevcut " + katAd(poi.properties.kategori)));
+    tipPopup.setLngLat(e.lngLat).setDOMContent(box).addTo(map);
+  } else if (cell) {
+    tipPopup.setLngLat(e.lngLat).setDOMContent(ysTip(cell.properties, false)).addTo(map);
+  }
+}
+function ysUnhover() {
+  if (!mapReady) return;
+  if (ysHoverId !== null) map.setFeatureState({ source: "ys-cell", id: ysHoverId }, { hover: false });
+  ysHoverId = null;
+  if (hoverId === null) tipPopup.remove();
+}
+
+function ysLegend(st, box) {
+  const a = st.analiz;
+  box.appendChild(el("div", "lg-label", "Uygunluk skoru (ilçe içinde, 0–100)"));
+  const scale = el("div", "lg-scale");
+  const cls = st.ysClasses || [];
+  if (cls.length) {
+    scale.appendChild(el("span", null, fmt0(cls[0].from)));
+    const bar = el("div", "lg-bar");
+    cls.forEach((c) => { const i = el("i"); i.style.background = c.color; i.title = `${fmt0(c.from)} – ${fmt0(c.to)}`; bar.appendChild(i); });
+    scale.appendChild(bar);
+    scale.appendChild(el("span", null, fmt0(cls[cls.length - 1].to)));
+    box.appendChild(scale);
+  }
+  const rows = el("div", "lg-cats");
+  const r1 = el("span", "lg-row");
+  r1.appendChild(el("span", "ys-no sm", "1"));
+  r1.appendChild(el("span", null, "En uygun yerler (aralarında ≥ 500 m)"));
+  rows.appendChild(r1);
+  const r2 = el("span", "lg-row ys-faded");
+  if (ikonURL[a.kategori]) r2.appendChild(ikonImg(a.kategori));
+  r2.appendChild(el("span", null, `Mevcut ${a.kategori_ad}`));
+  r2.appendChild(el("span", null, fmt(a.mevcut_sayisi)));
+  rows.appendChild(r2);
+  box.appendChild(rows);
+  const w = a.agirlik;
+  box.appendChild(el("div", "lg-note", `Ağırlıklar: talep %${Math.round(w.talep * 100)} · rekabet %${Math.round(w.rekabet * 100)}`
+    + ` · erişim %${Math.round(w.erisim * 100)}. Bir göstergedir, yatırım tavsiyesi değildir.`));
+}
+
+function ysSummary(st) {
+  const top = st.ranked[0];
+  return top ? `En uygun yer: ${top.properties.mahalle} · skor ${fmt0(top.properties.skor)}` : "";
+}
+
+// Sohbetteki gerekçeli aday listesi; satıra tıklayınca haritada o aday.
+function ysAdayListesi(st) {
+  const wrap = el("div", "ys-list");
+  let open = false;
+  const fill = () => {
+    wrap.textContent = "";
+    st.ranked.slice(0, open ? st.ranked.length : 5).forEach((f) => {
+      const p = f.properties;
+      const row = el("div", "ys-row");
+      row.appendChild(el("span", "ys-no", String(p.sira)));
+      const txt = el("div", "ys-txt");
+      const top = el("div", "ys-top");
+      top.appendChild(el("b", null, p.mahalle));
+      top.appendChild(el("span", "ys-skor", fmt0(p.skor)));
+      txt.appendChild(top);
+      txt.appendChild(el("div", "ys-why", p.gerekce));
+      row.appendChild(txt);
+      row.onclick = () => { if (current !== st) activate(turns.find((x) => x.state === st)); focusFeature(f); };
+      row.onmouseenter = () => { if (current === st) setHover(f.id); };
+      row.onmouseleave = () => { if (current === st && hoverId === f.id) setHover(null); };
+      keyActivate(row, `Haritada göster: ${p.sira}. aday, ${p.mahalle}`);
+      wrap.appendChild(row);
+    });
+    if (st.ranked.length > 5) {
+      const more = el("button", "more", open ? "Daha az göster" : `Tümünü göster (${st.ranked.length})`);
+      more.type = "button";
+      more.onclick = () => { open = !open; fill(); };
+      wrap.appendChild(more);
+    }
+  };
+  fill();
+  return wrap;
+}
+
+// Talep / Rekabet / Erişim kaydırıcıları: göreli ağırlıklar (toplamı sunucuda 1'e normalize edilir).
+function ysAgirliklar(t) {
+  const a = t.data.analiz;
+  const vals = Object.fromEntries(YS_KRITER.map(([k]) => [k, Math.round(a.agirlik[k] * 100)]));
+  const box = el("div", "ys-w");
+  const head = el("div", "ys-w-h");
+  head.appendChild(el("span", null, "Ağırlıklar"));
+  const reset = el("button", "mini", "Varsayılan");
+  reset.type = "button";
+  head.appendChild(reset);
+  box.appendChild(head);
+  const outs = {}, inputs = {};
+  const show = () => {
+    const s = Object.values(vals).reduce((x, y) => x + y, 0);
+    YS_KRITER.forEach(([k]) => { outs[k].textContent = s ? `%${Math.round((vals[k] / s) * 100)}` : "—"; });
+  };
+  YS_KRITER.forEach(([k, ad, aciklama]) => {
+    const row = el("label", "ys-w-r");
+    row.title = aciklama;
+    row.appendChild(el("span", "ys-w-ad", ad));
+    const inp = el("input");
+    Object.assign(inp, { type: "range", min: 0, max: 100, step: 5, value: vals[k] });
+    inp.setAttribute("aria-label", `${ad} ağırlığı`);
+    inp.oninput = () => { vals[k] = Number(inp.value); show(); schedule(); };
+    inputs[k] = inp;
+    row.appendChild(inp);
+    row.appendChild(outs[k] = el("span", "ys-w-v"));
+    box.appendChild(row);
+  });
+  const note = el("div", "ys-w-note");
+  box.appendChild(note);
+  let timer = null;
+  const schedule = () => {
+    clearTimeout(timer);
+    if (!Object.values(vals).some((v) => v > 0)) { note.textContent = "En az bir ağırlık 0'dan büyük olmalı."; return; }
+    timer = setTimeout(() => ysYenile(t, { ...vals }, note), 250);
+  };
+  reset.onclick = () => {
+    YS_KRITER.forEach(([k]) => { vals[k] = { talep: 40, rekabet: 40, erisim: 20 }[k]; inputs[k].value = vals[k]; });
+    show();
+    schedule();
+  };
+  show();
+  return box;
+}
+
+async function ysYenile(t, w, note) {
+  const a = t.data.analiz;
+  const seq = (t.ysSeq = (t.ysSeq || 0) + 1);
+  note.className = "ys-w-note";
+  note.textContent = "güncelleniyor…";
+  const q = new URLSearchParams({ kategori: a.kategori, ilce: a.ilce, n: a.n,
+                                  w_talep: w.talep, w_rekabet: w.rekabet, w_erisim: w.erisim });
+  try {
+    const r = await fetch("api/yer-secimi?" + q);
+    const j = await r.json().catch(() => ({}));
+    if (seq !== t.ysSeq) return;   // daha yeni bir istek var
+    if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : `Güncellenemedi (${r.status}).`);
+    const { sonuc, ...analiz } = j;
+    const wasCurrent = current === t.state;
+    t.data.analiz = analiz;
+    t.data.sonuc = sonuc;
+    const st = prepare(t.data);
+    t.state = st;
+    t.ysList.replaceWith((t.ysList = ysAdayListesi(st)));
+    if (t.summaryEl) t.summaryEl.textContent = ysSummary(st);
+    t.ysDl.replaceWith((t.ysDl = exportMenu(ysExportData(t.data), { server: false })));
+    if (wasCurrent) draw(st, { fit: false });   // harita görünümü korunur, yalnızca boyama ve adaylar değişir
+    note.textContent = "";
+  } catch (e) {
+    if (seq !== t.ysSeq) return;
+    note.className = "ys-w-note err";
+    note.textContent = e.message || "Sunucuya ulaşılamadı.";
+  }
+}
+
+// İndir: adaylar (nokta) + tüm hücreler (altıgen) tek sonuçta; "katman" kolonu ayırır. GeoJSON ve CSV
+// tarayıcıda üretilir (Shapefile / GeoPackage sunucuda SQL'den üretildiği için bu sonuçta yok).
+function ysExportData(data) {
+  const a = data.analiz;
+  const aday = data.sonuc.geojson.features.map((f) => ({ type: "Feature", geometry: f.geometry,
+    properties: { katman: "aday", h3: null, ...f.properties } }));
+  const hucre = a.hucreler.features.map((f) => ({ type: "Feature", geometry: f.geometry, properties: {
+    katman: "hucre", h3: f.properties.h3, sira: f.properties.sira, mahalle: null, skor: f.properties.skor,
+    nufus_500m: f.properties.talep_500, en_yakin_rakip_m: f.properties.rakip_m, rakip_500m: f.properties.rakip_500,
+    rayli_m: null, otobus_m: null, gerekce: null } }));
+  const features = [...aday, ...hucre];
+  const columns = ["katman", "sira", "mahalle", "skor", "nufus_500m", "en_yakin_rakip_m", "rakip_500m", "rayli_m",
+                   "otobus_m", "gerekce", "h3"];
+  return { ...data, deger_etiketi: null, sonuc: { columns, rows: features.map((f) => f.properties),
+    row_count: features.length, truncated: false, geojson: { type: "FeatureCollection", features } } };
+}
+
 function loadMahalleler() {
   if (mahState !== "none" || map.getZoom() < MAH_MINZOOM - 0.5) return;
   mahState = "loading";
@@ -1777,7 +2124,8 @@ function setMahSel(id) {
 // Üzerine gelince mahalle adı; sonuç objeleri ve konum seçimi önceliklidir.
 map.on("mousemove", (e) => {
   if (!mapReady || mahState !== "ok") return;
-  const onRes = current && map.queryRenderedFeatures(e.point, { layers: [...resLayers(), ...refLayers()] }).length;
+  const onRes = current && map.queryRenderedFeatures(e.point, { layers: [...resLayers(), ...refLayers(),
+    ...(current.analiz ? ["ys-cell-fill"] : [])] }).length;
   const m = picking || onRes ? null : mahAt(e.point);
   setMahHover(m ? m.id : null);
   if (!m) { mahTip.remove(); if (!onRes && !picking) map.getCanvas().style.cursor = ""; return; }
@@ -1980,7 +2328,10 @@ function renderList(st) {
     const p = f.properties;
     const row = el("div", "item");
     row.dataset.id = f.id;
-    if (p.__ikon && ikonURL[p.__ikon]) {
+    if (p.__aday) {
+      row.classList.add("aday");
+      row.appendChild(el("span", "ys-no", String(p.sira)));   // haritadaki numaralı işaretçinin aynısı
+    } else if (p.__ikon && ikonURL[p.__ikon]) {
       row.appendChild(ikonImg(p.__ikon));
     } else if (st.multiCat) {
       const d = el("i", "dot" + (st.polys ? " sq" : ""));
@@ -1992,10 +2343,12 @@ function renderList(st) {
     const nm = el("div", "nm" + (name.named ? "" : " unnamed"), name.text);
     nm.title = name.text;
     txt.appendChild(nm);
-    const sub = placeLine(p, name.text) || (filled(p.kategori) && name.named ? katAd(p.kategori) : "");
-    if (sub) txt.appendChild(el("div", "sub", sub));
+    const sub = p.__aday ? p.gerekce
+      : placeLine(p, name.text) || (filled(p.kategori) && name.named ? katAd(p.kategori) : "");
+    if (sub) txt.appendChild(el("div", "sub" + (p.__aday ? " wrap" : ""), sub));
     row.appendChild(txt);
-    if (st.metric && Number.isFinite(Number(p.deger))) row.appendChild(el("span", "val", fmt(Number(p.deger))));
+    if (p.__aday) row.appendChild(el("span", "val", fmt0(p.skor)));
+    else if (st.metric && Number.isFinite(Number(p.deger))) row.appendChild(el("span", "val", fmt(Number(p.deger))));
     else if (filled(p.__dist)) row.appendChild(el("span", "val dist", fmtDist(p.__dist)));  // konuma kuş uçuşu
     if (canRoute(st, f)) {
       const go = el("button", "go");
@@ -2035,6 +2388,7 @@ $("card-head").onclick = () => {
 function renderLegend(st) {
   const box = $("legend");
   box.textContent = "";
+  if (st.analiz) { ysLegend(st, box); return; }
   if (st.metric) {
     // tek satır: en düşük ▬▬▬▬ en yüksek (harita ile aynı CARTO Teal sınıfları)
     box.appendChild(el("div", "lg-label", colLabel("deger", st)));
@@ -2239,8 +2593,8 @@ function renderSuccess(t, data) {
 
   // Sıra: özet (kalın) → açıklama → meta → SQL (kapalı) → tablo → öneri → İndir
   if (res && res.rows.length) {
-    const sum = summaryText(st, res);
-    if (sum) node.appendChild(el("p", "summary", sum));
+    const sum = data.analiz ? ysSummary(st) : summaryText(st, res);
+    if (sum) node.appendChild(t.summaryEl = el("p", "summary", sum));
   }
   if (data.aciklama) node.appendChild(el("p", "prose", data.aciklama));
   if (res && res.row_count === 0) {
@@ -2265,7 +2619,12 @@ function renderSuccess(t, data) {
     node.appendChild(stepButton("SQL'i göster", d, "SQL'i gizle"));
     node.appendChild(d);
   }
-  if (res && res.rows.length) {
+  if (data.analiz && res && res.rows.length) {
+    // Yer seçimi: gerekçeli aday listesi + ağırlık kaydırıcıları (değişince yalnızca /api/yer-secimi, LLM yok)
+    node.appendChild(t.ysList = ysAdayListesi(st));
+    node.appendChild(ysAgirliklar(t));
+    t.qn.title = "Bu sonucu haritada göster";
+  } else if (res && res.rows.length) {
     node.appendChild(resultTable(st, res));
     t.qn.title = "Bu sonucu haritada göster";
   }
@@ -2284,7 +2643,8 @@ function renderSuccess(t, data) {
     chip.onclick = () => (isRouteText(oneri) && hasResults(t) ? routeWithNote(t, oneri) : ask(oneri));
     node.appendChild(chip);
   }
-  if (res && res.rows.length) node.appendChild(exportMenu(data));
+  if (data.analiz && res && res.rows.length) node.appendChild(t.ysDl = exportMenu(ysExportData(data), { server: false }));
+  else if (res && res.rows.length) node.appendChild(exportMenu(data));
   // Cevap panele sığmıyorsa başından göster (özet satırı görünsün), sığıyorsa sonuna kaydır.
   const tall = t.node.getBoundingClientRect().height > $("thread").clientHeight;
   t.node.scrollIntoView({ block: tall ? "start" : "end" });
