@@ -2202,7 +2202,7 @@ function snTip(p) {
   h.appendChild(m);
   box.appendChild(h);
   const kad = a ? a.kategori_ad : "yer";
-  const rows = [["sınıf", p.sinif_ad], ["p-değeri", fmtP(p.p)], ["FDR düzeltmeli p (q)", fmtP(p.p_fdr)],
+  const rows = [["sınıf", p.sinif_ad], ["permütasyon p-değeri", fmtP(p.p)], ["FDR düzeltmeli p (q)", fmtP(p.p_fdr)],
                 [`hücredeki ${kad}`, fmt(p.sayi)], ["nüfus", fmt0(p.nufus)]];
   if (filled(p.oran_10b)) rows.push([`10 bin kişiye ${kad}`, fmt(p.oran_10b)]);
   rows.forEach(([k, v]) => {
@@ -2236,7 +2236,9 @@ function snLegend(st, box) {
   });
   box.appendChild(g);
   const alan = a.cozunurluk === 8 ? "~0,7 km²" : "~0,1 km²";
-  const notlar = [`H3 çözünürlük ${a.cozunurluk} (${alan}), komşuluk k = ${a.k}, Benjamini–Hochberg FDR.`];
+  const komsu = a.komsuluk ? a.komsuluk.replace(/^komşuluk/, "Komşuluk") : `Komşuluk: ${a.k} halka`;
+  const notlar = [`H3 çözünürlük ${a.cozunurluk} (${alan}). ${komsu}.`,
+                  `Anlamlılık: ${fmt(a.permutasyon || 0)} koşullu permütasyon, Benjamini–Hochberg FDR.`];
   if (a.olcu === "nufus" && a.haric_hucre > 0) notlar.push(`${fmt(a.min_nufus)} kişiden az nüfuslu ${fmt(a.haric_hucre)} hücre dışarıda.`);
   notlar.push("Sıcak nokta yalnızca yoğun bir yer değil, istatistiksel olarak anlamlı bir kümedir.");
   box.appendChild(el("div", "lg-note", notlar.join(" ")));
@@ -2274,8 +2276,7 @@ function snNoktalar(st) {
     });
   };
   blok("En güçlü sıcak noktalar", a.en_sicak || [], "Anlamlı sıcak nokta yok.");
-  blok("En güçlü soğuk noktalar", a.en_soguk || [],
-       "Anlamlı soğuk nokta yok: değerlerin çoğu sıfıra yakınken düşük değer kümeleri ayırt edilemez.");
+  blok("En güçlü soğuk noktalar", a.en_soguk || [], "Anlamlı soğuk nokta yok.");
   return wrap;
 }
 

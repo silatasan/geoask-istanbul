@@ -263,16 +263,36 @@ clearly more than chance would give.
 |---|---|
 | unit | H3 hexagons: resolution 8 (~0.74 km²) for all of İstanbul, 9 (~0.1 km²) inside a district |
 | study area | every land cell of `aday_hucreler` (cells touching a neighbourhood polygon), **including cells with zero places** |
-| neighbours | H3 k-ring, k = 1 (the cell and its 6 neighbours), binary weights; `K_KOMSU`, one place |
-| statistic | Getis-Ord Gi\* z-score per cell, two-sided normal p-value |
+| neighbours | H3 k-ring, binary weights; k chosen per analysis from 1–6 rings (`K_ARALIK`, see below) |
+| statistic | Getis-Ord Gi\* z-score per cell (shown on the map) |
+| significance | conditional permutation, 999 permutations, fixed seed (`PERMUTASYON`, `TOHUM`); two-sided pseudo p = 2 × (permutations at least as extreme + 1) / 1000 |
 | multiple testing | Benjamini–Hochberg FDR at 10 / 5 / 1 %; a cell takes the strictest level it passes |
 | classes | seven: hot spot 99 / 95 / 90 % confidence, not significant, cold spot 90 / 95 / 99 % |
 | global test | Moran's I (row-standardised k-ring weights without the cell itself), randomisation p-value |
 
 Resolution-8 cells are the parents of the resolution-9 cells: population is summed, the neighbourhood name comes
 from the most populous child. A place is counted in the cell of its representative point (`ST_PointOnSurface`),
-so a large park counts once. `tests/test_hotspot.py` checks the Gi\* z / p values and Moran's I, E[I], z and p
-against PySAL `esda` (`G_Local(star=True)`, `Moran`) to 1e-9 (`esda` is a dev dependency only).
+so a large park counts once. `tests/test_hotspot.py` checks against PySAL `esda` (a dev dependency only): the
+Gi\* z-scores and Moran's I, E[I], z and p to 1e-9, and the conditional permutation exactly: given esda's own
+permutation table, the pseudo p-values equal `G_Local(star=True, permutations=…).p_sim` (esda's one-sided
+"directed" value; ours is twice that, two-sided, as esda itself recommends).
+
+**Choosing the neighbourhood** (ArcGIS *Incremental Spatial Autocorrelation*). For k = 1…6 rings the server
+computes global Moran's I and its z-score, and takes the **first peak** of the z-score curve (a k whose z is
+higher than both neighbouring k); with no peak, the k with the highest z. One ring is about 0.9 km at resolution
+8 and 0.35 km at resolution 9 (distance between neighbouring cell centres). The answer states the choice, e.g.
+"komşuluk: 4 halka ≈ 3,7 km, Moran's I'nın tepe yaptığı mesafe", and returns the whole curve
+(`moran_egrisi`).
+
+**Conditional permutation.** For each cell its own value stays, and the values of its k-ring neighbours are drawn
+at random from all other cells, 999 times; the cell is significant if its observed neighbourhood sum is in a tail
+of that distribution. Unlike the normal approximation this respects the real, very skewed distribution of counts
+(thousands of zeros, a few cells with 50 pharmacies). It is vectorised: neighbour sums for all cells come from
+one sorted permutation table and a `searchsorted` per row, about 0.7 s for 7,128 cells × 126 neighbours ×
+999 permutations; results are cached per (category, measure, district), the seed is fixed so the cache never
+changes an answer. With 999 permutations the smallest possible p is 0.002, which limits the 99 % class: after the
+FDR correction it needs at least a fifth of all cells at that minimum, so it appears mainly in very large or very
+strongly clustered analyses.
 
 **Two measures** (`olcu`):
 - `yogunluk` (default): the number of places per cell. Answers "where are they clustered".
@@ -281,40 +301,44 @@ against PySAL `esda` (`G_Local(star=True)`, `Moran`) to 1e-9 (`esda` is a dev de
   residents are left out: a single pharmacy in an empty cell would otherwise look like a huge rate. Answers
   "where are they plentiful / scarce for the people living there".
 
-**Reading the result.** Gi\* finds clusters, so it needs neighbouring cells that agree. With k = 1 and right-skewed
-values (many zeros or low rates, a few very high ones), **cold spots are practically impossible**: a cell whose whole neighbourhood is empty reaches only
-z ≈ −(x̄ / s)·√7: −0.66 for pharmacies across İstanbul, −1.2 to −1.4 in the other examples below, all short of
-the −1.65 needed even before the FDR correction. "No significant
-cold spot" therefore means "not detectable at this scale", not "no shortage". A larger k (2: 19 cells, 3: 37
-cells) would allow cold spots at the cost of coarser clusters.
+**Why both changes were needed (cold spots).** The first version used a fixed k = 1 and normal p-values. With
+right-skewed values a cell whose whole neighbourhood is empty then reaches only z ≈ −(x̄ / s)·√7 (−0.66 for
+pharmacies across İstanbul), short of the −1.65 needed even before the FDR correction, so **no cold spot could
+ever appear**. A larger k gives the low tail room, and the permutation test measures it against the real,
+skewed distribution, where an empty neighbourhood is rarer than the normal curve says.
 
 **Follow-up suggestion** (server-made). With the population measure and a category that site selection supports,
 a cold spot suggests site selection there, and with no cold spot in a district, site selection in that district;
 otherwise the scorecard of the neighbourhood of the strongest hot (or cold) spot.
 
 **Permutation check.** Shuffling the values over the same cells five times destroys any spatial structure, so
-hardly any cell should stay significant. On the real data (mean of five shuffles):
+hardly any cell should stay significant. On the real data, with each analysis' chosen k (mean of five shuffles):
 
-| analysis | cells | significant, real | significant, shuffled (FDR) | p ≤ 0.10 shuffled, uncorrected |
-|---|---:|---:|---:|---:|
-| pharmacies, İstanbul | 7,128 | 7.0 % | 1.6 % | 6.7 % |
-| pharmacies per resident, İstanbul | 2,419 | 4.0 % | 1.1 % | 5.0 % |
-| cafés, Kadıköy | 242 | 5.8 % | 0.7 % | 9.9 % |
-| parks per resident, Esenyurt | 370 | 3.8 % | 0.8 % | 8.4 % |
+| analysis | cells | k | significant, real | shuffled, permutation + FDR | shuffled, normal p + FDR (same k) | shuffled, first version (k = 1, normal) |
+|---|---:|---:|---:|---:|---:|---:|
+| pharmacies, İstanbul | 7,128 | 6 | 89.6 % | 0 % | 0.21 % | 1.6 % |
+| pharmacies per resident, İstanbul | 2,419 | 4 | 24.0 % | 0 % | 1.0 % | 1.1 % |
+| cafés, Kadıköy | 242 | 2 | 15.3 % | 0 % | 0.91 % | 0.7 % |
+| parks per resident, Esenyurt | 370 | 1 | 2.4 % | 0 % | 0.81 % | 0.8 % |
 
-The shuffled share stays well below the loosest FDR level (10 %), but it is not zero. With very skewed counts
-(one cell with 52 pharmacies among thousands of zeros) the normal approximation of Gi\* is generous: wherever
-the outlier lands, its neighbours look hot. Read weak hot spots (90 %) in sparse categories with care.
-`tests/test_hotspot.py::test_permutation_sanity` repeats the check on synthetic data.
+With normal p-values very skewed counts produce false hot spots (wherever a cell with 52 pharmacies lands, its
+neighbours look hot); the permutation test removes them. `tests/test_hotspot.py::test_permutation_sanity`
+repeats the check on synthetic data.
 
-**Results** (live data):
+**Results** (live data; first version = k = 1 with normal p-values):
 
-| question | Moran's I | hot / cold cells | strongest hot spots |
-|---|---|---:|---|
-| İstanbul'da eczanelerin sıcak noktaları | 0.63, p < 0.001 | 500 / 0 | Molla Gürani, Silivrikapı, Şehremini (Fatih) |
-| İstanbul'da eczaneler nüfusa göre nerede yetersiz | 0.28, p < 0.001 | 96 / 0 | Kalenderhane, Cankurtaran, Hocapaşa (Fatih) |
-| Kadıköy'de kafelerin sıcak noktaları | 0.46, p < 0.001 | 14 / 0 | Caferağa, Osmanağa, Rasimpaşa |
-| Esenyurt'ta parklar nüfusa göre | 0.06, p = 0.033 | 14 / 0 | Akçaburgaz, Mevlana, Cumhuriyet |
+| question | k (choice) | Moran's I at k | hot / cold cells, now | hot / cold, first version | strongest hot spots | strongest cold spots |
+|---|---|---|---:|---:|---|---|
+| İstanbul'da eczanelerin sıcak noktaları | 6 ≈ 5.5 km (no peak, highest z) | 0.36 | 1,179 / 5,206 | 500 / 0 | Davutpaşa (Esenler), Tozkoparan (Güngören), Terazidere (Bayrampaşa) | İnceğiz (Çatalca), Çataklı, Gökmaşlı (Şile) |
+| İstanbul'da eczaneler nüfusa göre nerede yetersiz | 4 ≈ 3.7 km (peak) | 0.13 | 149 / 432 | 96 / 0 | Küçük Ayasofya, Nişanca, Cankurtaran (Fatih) | Baklacı (Beykoz), Türkoba (Büyükçekmece), Çavuşbaşı Çiftlik (Beykoz) |
+| Kadıköy'de kafelerin sıcak noktaları | 2 ≈ 0.7 km (peak) | 0.27 | 22 / 15 | 14 / 0 | Osmanağa, Caferağa, Rasimpaşa | Merdivenköy, Dumlupınar, Fikirtepe |
+| Esenyurt'ta parklar nüfusa göre | 1 ≈ 0.35 km (no peak, highest z) | 0.06 | 0 / 9 | 14 / 0 | – | Necip Fazıl Kısakürek, İncirtepe, Şehitler |
+
+Pharmacy density across İstanbul has no peak: Moran's z keeps rising up to 6 rings (90 → 223), the rule takes
+the largest k, and at 5.5 km almost every rural cell becomes a cold spot (73 % of cells). That is statistically
+right (the countryside has significantly fewer pharmacies per km²) but says little; the per-resident measure is
+the meaningful one for shortages. The 14 park hot spots of the first version in Esenyurt were exactly the
+outlier effect described above and disappear under permutation.
 
 **Map and API.** Cells are coloured with CARTOColors *TealRose* (diverging, colour-blind safe; teal = cold,
 rose = hot; CARTO has no pure blue–red diverging scheme), non-significant cells in a very faint grey. Clicking
@@ -326,7 +350,8 @@ cami, diger_ibadethane, akaryakit, polis, itfaiye, otobus_duragi, metro_istasyon
 
 **Limitations.**
 - **MAUP**: results depend on the hexagon size and the neighbourhood k; another resolution can move, merge or
-  dissolve clusters.
+  dissolve clusters. The incremental Moran's I choice of k is a heuristic: when the curve has no peak the
+  largest tested k wins, which favours broad, regional patterns.
 - **Edge effect**: cells on the coast or the city boundary have fewer neighbours, so their z-scores rest on less
   information. Coastal cells whose centre lies in the sea are kept (they hold piers and waterfront places);
   lakes and reservoirs inside neighbourhood polygons count as land with zero places.
