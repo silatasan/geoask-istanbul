@@ -354,6 +354,11 @@
     font-size: var(--fs-xs); color: var(--text-2); margin-top: var(--sp-1); }
   .ys-w-r input { width: 100%; accent-color: var(--accent); }
   .ys-w-v { text-align: right; font-variant-numeric: tabular-nums; color: var(--text); font-weight: var(--fw-semi); }
+  .ys-uyari { font-size: var(--fs-meta); line-height: 1.45; color: var(--text); background: var(--warning-bg);
+              border-left: 3px solid var(--warning); border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3);
+              margin: var(--sp-2) 0; }
+  .ys-uyari b { color: var(--warning); font-weight: var(--fw-semi); }
+  #legend .ys-uyari { margin: 0 0 var(--sp-2); }
   .ys-w-note { font-size: var(--fs-meta); color: var(--text-3); min-height: 1em; margin-top: var(--sp-1); }
   .ys-w-note.err { color: var(--error); }
 
@@ -1937,6 +1942,7 @@ function ysUnhover() {
 
 function ysLegend(st, box) {
   const a = st.analiz;
+  if (a.doygunluk && a.doygunluk.uyari) box.appendChild(ysUyari(a));
   box.appendChild(el("div", "lg-label", `Uygunluk skoru (${ysAlan(a)}, 0–100)`));
   const scale = el("div", "lg-scale");
   const cls = st.ysClasses || [];
@@ -1962,6 +1968,17 @@ function ysLegend(st, box) {
   const w = a.agirlik;
   box.appendChild(el("div", "lg-note", `Ağırlıklar: talep %${Math.round(w.talep * 100)} · rekabet %${Math.round(w.rekabet * 100)}`
     + ` · erişim %${Math.round(w.erisim * 100)}. Bir göstergedir, yatırım tavsiyesi değildir.`));
+}
+
+// Doygunluk uyarısı (sunucu: site_selection.doygunluk): skor alan içinde göreli; alanın kendisi doygunsa söyler.
+function ysUyari(a) {
+  const d = a && a.doygunluk;
+  const box = el("div", "ys-uyari");
+  box.setAttribute("role", "note");
+  if (!d || !d.uyari || !d.metin) { box.hidden = true; return box; }
+  box.appendChild(el("b", null, "Doygunluk uyarısı. "));
+  box.appendChild(document.createTextNode(d.metin));
+  return box;
 }
 
 function ysSummary(st) {
@@ -2078,6 +2095,7 @@ async function ysYenile(t, w, note) {
     const st = prepare(t.data);
     t.state = st;
     t.ysList.replaceWith((t.ysList = ysAdayListesi(st)));
+    if (t.ysUyari) t.ysUyari.replaceWith((t.ysUyari = ysUyari(analiz)));   // en iyi aday değişince mesafe de değişir
     if (t.summaryEl) t.summaryEl.textContent = ysSummary(st);
     t.ysDl.replaceWith((t.ysDl = exportMenu(ysExportData(t.data))));
     if (wasCurrent) draw(st, { fit: false });   // harita görünümü korunur, yalnızca boyama ve adaylar değişir
@@ -2638,7 +2656,9 @@ function renderSuccess(t, data) {
     node.appendChild(d);
   }
   if (data.analiz && res && res.rows.length) {
-    // Yer seçimi: gerekçeli aday listesi + ağırlık kaydırıcıları (değişince yalnızca /api/yer-secimi, LLM yok)
+    // Yer seçimi: doygunluk uyarısı + gerekçeli aday listesi + ağırlık kaydırıcıları (değişince yalnızca
+    // /api/yer-secimi, LLM yok)
+    node.appendChild(t.ysUyari = ysUyari(data.analiz));
     node.appendChild(t.ysList = ysAdayListesi(st));
     node.appendChild(ysAgirliklar(t));
     t.qn.title = "Bu sonucu haritada göster";

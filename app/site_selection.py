@@ -22,6 +22,12 @@ from .scorecard import METRIKLER
 H3_RES = 9
 YARICAP_M = 500          # talep ve rekabet yarıçapı, adaylar arası en kısa uzaklık
 MASKE_ESIK = 0.5         # hücrenin yarısından fazlası su / OSB / park ise aday değildir
+# Doygunluk uyarısı: skorlar alan içinde göreli; alanın kendisi doygunsa en iyi aday bile kötü olabilir.
+DOYGUNLUK = {
+    "oran_kat": 1.5,      # alandaki 10 bin kişiye düşen yer sayısı ≥ İstanbul ortalamasının bu katı
+    "en_yakin_m": 100,    # ya da en iyi adayın en yakın rakibine uzaklığı bundan az
+    "min_nufus": 5000,    # oran ancak alanda en az bu kadar kişi yaşıyorsa anlamlı (küçük daireler)
+}
 VARSAYILAN_YARICAP_M = 1000  # bir yerin çevresinde analiz: yarıçap söylenmemişse
 YARICAP_SINIR = (300, 5000)  # daire en az ~2 hücre, en çok ~670 hücre
 MIN_TALEP = 100         # 500 m içinde bundan az kişi yaşayan hücre aday olamaz ("nüfus ≈ 0")
@@ -311,6 +317,14 @@ class HucreVerisi:
         # harita için altıgen köşeleri (6 basamak ≈ 10 cm)
         self.halka = [[[round(a, 6), round(b, 6)] for a, b in shapely.from_wkb(bytes(w)).exterior.coords]
                       for w in kol[12]]
+        # Tüm hücrelerin nüfusu (aday olmayanlar dahil): alanın nüfusu ve İstanbul toplamı (doygunluk oranı)
+        _, tum = query("SELECT x, y, nufus, ilce_norm FROM aday_hucreler")
+        kt = list(zip(*tum))
+        self.tum_x = np.array(kt[0], dtype=float)
+        self.tum_y = np.array(kt[1], dtype=float)
+        self.tum_nufus = np.array(kt[2], dtype=float)
+        self.tum_ilce_norm = np.array(kt[3], dtype=object)
+        self.toplam_nufus = float(self.tum_nufus.sum())
         self._poi: dict[str, tuple] = {}
         self._rayli = None
 
@@ -399,6 +413,59 @@ def gerekce(a: dict, kategori_ad: str) -> str:
     parca.append(rayli if a["rayli_m"] <= 1000 or a["otobus_m"] >= a["rayli_m"]
                  else f"otobüs durağına {_mesafe(a['otobus_m'])}")
     return " · ".join(parca)
+
+
+YONELME = {"eczane": "eczaneye", "market": "markete", "kafe": "kafeye", "restoran": "restorana",
+           "saglik_merkezi": "sağlık merkezine", "kutuphane": "kütüphaneye", "anaokulu": "anaokuluna"}
+
+
+def _ondalik(v: float) -> str:
+    return f"{v:.1f}".replace(".", ",")
+
+
+def doygunluk(kategori: str, alan_sayi: int | None, alan_nufus: float | None, ist_sayi: int, ist_nufus: float,
+              en_iyi_rakip_m: int | None, merkez: dict | None = None, ilce: str | None = None) -> dict:
+    """Analiz alanı doygun mu? Skorlar alan içinde göreli olduğundan doygun bir alanda en iyi aday bile kötü
+    olabilir. Eşikler DOYGUNLUK'ta. Dönüş: {uyari, metin, oneri, nedenler, oran_10b, istanbul_10b, alan_nufus,
+    alan_sayi, en_iyi_rakip_m}. Tüm İstanbul analizinde (alan_nufus None) oran karşılaştırması yapılmaz."""
+    kad = KATEGORILER[kategori]
+    ist = ist_sayi * 10000 / ist_nufus if ist_nufus else None
+    oran = alan_sayi * 10000 / alan_nufus if alan_nufus else None
+    nedenler = []
+    if (oran is not None and ist and alan_nufus >= DOYGUNLUK["min_nufus"]
+            and oran >= DOYGUNLUK["oran_kat"] * ist):
+        nedenler.append("oran")
+    if en_iyi_rakip_m is not None and en_iyi_rakip_m < DOYGUNLUK["en_yakin_m"]:
+        nedenler.append("mesafe")
+    out = {"uyari": bool(nedenler), "metin": None, "oneri": None, "nedenler": nedenler,
+           "oran_10b": None if oran is None else round(oran, 2), "istanbul_10b": None if ist is None else round(ist, 2),
+           "alan_nufus": None if alan_nufus is None else round(alan_nufus), "alan_sayi": alan_sayi,
+           "en_iyi_rakip_m": en_iyi_rakip_m}
+    if not nedenler:
+        return out
+    yer = "Bu çevre" if merkez else "Bu ilçe"
+    oranli = oran is not None and bool(ist)
+    oran_txt = f"10 bin kişiye {_ondalik(oran)} {kad} (İstanbul ortalaması {_ondalik(ist)})" if oranli else None
+    mesafe_txt = f"en iyi aday bile en yakın {YONELME[kategori]} {en_iyi_rakip_m} m" if "mesafe" in nedenler else None
+    if "oran" in nedenler:
+        metin = f"{yer} {kad} açısından doygun görünüyor: {oran_txt}."
+        if mesafe_txt:
+            metin += f" {mesafe_txt[0].upper()}{mesafe_txt[1:]}."
+    else:
+        metin = f"{'Bu çevrede' if merkez else 'Bu ilçede'} rakipten uzak bir nokta yok: {mesafe_txt}" \
+                + (f" (10 bin kişiye {_ondalik(oran)} {kad}, İstanbul ortalaması {_ondalik(ist)})." if oranli else ".")
+    if merkez:  # daha geniş bir alan öner: ilçe geneli ya da iki kat yarıçap
+        r2 = min(merkez["yaricap_m"] * 2, YARICAP_SINIR[1])
+        secenek = ([f"{yaricap_metni(r2)} çevresinde"] if r2 > merkez["yaricap_m"] else []) \
+            + ([f"{ilce} genelinde"] if ilce else [])
+        if secenek:
+            metin += f" Daha geniş bir alana bak: {' ya da '.join(secenek)}."
+        if ilce:
+            out["oneri"] = f"{ilce} genelinde yeni {kad} nereye açılmalı?"
+        elif r2 > merkez["yaricap_m"]:
+            out["oneri"] = f"{merkez['ad']} çevresinde {yaricap_metni(r2)} içinde yeni {kad} nereye açılmalı?"
+    out["metin"] = metin
+    return out
 
 
 def yaricap_metni(m: float) -> str:
@@ -521,9 +588,23 @@ def score(veri: HucreVerisi, kategori: str, ilce: str | None = None, n: int = 10
          "properties": {"ad": p_ad[j], "kategori": kategori, "ilce": p_ilce[j]}}
         for j in range(len(pg))
         if (j in yakin if yakin is not None else (ilce_ad is None or p_ilce[j] == ilce_ad))]}
+
+    # Alanın mutlak durumu: 10 bin kişiye düşen yer sayısı (tüm hücrelerin nüfusu, aday olmayanlar dahil)
+    if merkez is not None:
+        dx, dy = veri.tum_x - merkez["x"], veri.tum_y - merkez["y"]
+        alan_nufus = float(veri.tum_nufus[dx * dx + dy * dy <= yaricap_m ** 2].sum())
+        alan_sayi = int(shapely.dwithin(pg, shapely.Point(merkez["x"], merkez["y"]), yaricap_m).sum()) if len(pg) else 0
+    elif ilce_norm:
+        alan_nufus = float(veri.tum_nufus[veri.tum_ilce_norm == ilce_norm].sum())
+        alan_sayi = sum(1 for i in p_ilce if i == ilce_ad)
+    else:
+        alan_nufus, alan_sayi = None, None
+    doygun = doygunluk(kategori, alan_sayi, alan_nufus, len(pg), veri.toplam_nufus,
+                       adaylar[0]["rakip_m"] if adaylar else None,
+                       merkez=alan, ilce=ilce_ad if merkez is None else (merkez.get("ilce") or None))
     out = {
         "tur": "yer_secimi", "kategori": kategori, "kategori_ad": kad, "ilce": ilce_ad, "merkez": alan,
-        "baslik": baslik, "istek": istek,
+        "baslik": baslik, "istek": istek, "doygunluk": doygun,
         "agirlik": w, "n": n, "hucre_sayisi": len(sec), "mevcut_sayisi": len(mevcut["features"]),
         "adaylar": adaylar, "hucreler": hucreler, "mevcut": mevcut,
         "sure_ms": round((time.time() - t0) * 1000),

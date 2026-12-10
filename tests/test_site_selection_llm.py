@@ -274,3 +274,23 @@ def test_api_ask_place_not_found_is_answered_by_server(monkeypatch):
                 {"tur": "yer_secimi", "kategori": "kafe", "merkez": "Taksimm"}, fake_benzer)
     assert "Bunlardan birini mi demek istediniz: Taksim (Beyoğlu)?" in d["aciklama"]
     assert d["oneri"] == "Taksim çevresinde yeni kafe nereye açılmalı?"
+
+
+def test_api_ask_saturation_warning_sets_oneri(monkeypatch):
+    """Doygun alan: uyarı analiz alanında gelir, öneri daha geniş alan / ilçe geneli olur."""
+    doygun = {"uyari": True, "metin": "Bu çevre eczane açısından doygun görünüyor: ...",
+              "oneri": "Kadıköy genelinde yeni eczane nereye açılmalı?", "nedenler": ["oran", "mesafe"]}
+
+    def fake(kategori, ilce, n=10, agirlik=None, merkez=None, yaricap_m=None, doygunluk=doygun):
+        return {"kategori": kategori, "ilce": "Kadıköy", "doygunluk": doygunluk, "sonuc": SONUC,
+                "merkez": {"ad": "Kadıköy İskelesi", "tur": "iskele", "lon": 29.02, "lat": 40.99,
+                           "yaricap_m": 1000}}
+    d, _ = _ask(monkeypatch, "kadıköy iskelede en iyi nereye eczane açabilirim",
+                {"tur": "yer_secimi", "kategori": "eczane", "merkez": "Kadıköy İskelesi"}, fake)
+    assert d["analiz"]["doygunluk"]["uyari"] and d["oneri"] == "Kadıköy genelinde yeni eczane nereye açılmalı?"
+
+    def fake_ok(*a, **k):
+        return fake(*a, **k, doygunluk={"uyari": False, "metin": None, "oneri": None, "nedenler": []})
+    d, _ = _ask(monkeypatch, "Esenyurt'ta market açmak için en uygun yerler",
+                {"tur": "yer_secimi", "kategori": "market", "ilce": "Esenyurt"}, fake_ok)
+    assert d["oneri"] is None and d["analiz"]["doygunluk"]["uyari"] is False   # modelin önerisi (yok) kalır

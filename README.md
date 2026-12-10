@@ -155,6 +155,28 @@ area: *"Kadıköy İskelesi çevresinde (1 km) yeni eczane için uygun yerler"*.
 narrow (500 m around Taksim holds 6 cells and 3 candidates 500 m apart), and in a dense centre every cell has
 competition nearby: the best spot inside the circle can still be close to an existing place.
 
+**Saturation warning (doygunluk uyarısı).** Because the scores are relative to the analysed area, the best
+candidate of a saturated area can still be a poor spot. The server therefore also looks at the area in absolute
+terms and adds a short warning to the answer and to the result card when either holds:
+
+| Condition | Threshold (`DOYGUNLUK` in [`app/site_selection.py`](app/site_selection.py)) |
+|---|---|
+| places of that type per 10,000 residents in the area ≥ this multiple of the İstanbul average | `oran_kat` = 1.5 |
+| … counted only if the area has at least this many residents (a small circle gives an unstable ratio) | `min_nufus` = 5,000 |
+| the best candidate's nearest competitor is closer than | `en_yakin_m` = 100 m |
+
+The area's population is the sum of all its cells (candidates or not: the circle, or the whole district), its
+places are those inside the circle or the district, and the İstanbul average is all places of that type over
+the city's population. Example: *"Bu çevre eczane açısından doygun görünüyor: 10 bin kişiye 20,6 eczane (İstanbul
+ortalaması 3,2). En iyi aday bile en yakın eczaneye 28 m. Daha geniş bir alana bak: 2 km çevresinde ya da Kadıköy
+genelinde."* For an area around a place the suggested question becomes the district-wide analysis (or, if the
+district is unknown, twice the radius). Esenyurt / market gets no warning (0.55 markets per 10,000 against 2.6;
+best candidate 1,035 m from the nearest market). Over the 39 districts the warning appears in 4 (eczane) to 9
+(market, restoran) per category. The ratio uses residents only, so commercial centres look extremely saturated
+for cafés and restaurants (500 m around Taksim: 97 cafés per 10,000 residents), where visitors and workers are
+the real customers. The warning follows the weights: with the sliders the best candidate changes, and so does
+the distance part.
+
 **Candidate cells.** `02_build_db.py` (or `python scripts/06_build_candidates.py` alone; the app must not hold
 the database open) builds the table `aday_hucreler` from H3 resolution 9 hexagons (about 0.12 km², edge ≈ 175 m)
 with DuckDB's `h3` community extension. Water (sea, lakes, reservoirs, riverbanks) and organised industrial zones

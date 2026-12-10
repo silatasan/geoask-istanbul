@@ -317,3 +317,49 @@ def test_api_around_place(mini_yer, monkeypatch):
                                      "analiz": {"kategori": "eczane", "merkez": "Meydan", "yaricap_m": 800, "n": 3}})
     assert r4.status_code == 200, r4.text
     assert sum(ln.startswith("hucre;") for ln in r4.content.decode("utf-8-sig").splitlines()) == d["hucre_sayisi"]
+
+
+# ---------------- doygunluk uyarısı ----------------
+def test_doygunluk_thresholds():
+    ist = (4917, 15_750_000)   # İstanbul: ~3,1 eczane / 10 bin
+    merkez = {"ad": "Kadıköy İskelesi", "yaricap_m": 1000}
+    # 1 km çevresinde 63 eczane / 30 600 kişi, en iyi aday 28 m: iki neden de
+    d = ss.doygunluk("eczane", 63, 30604, *ist, 28, merkez=merkez, ilce="Kadıköy")
+    assert d["uyari"] and d["nedenler"] == ["oran", "mesafe"]
+    assert d["metin"] == ("Bu çevre eczane açısından doygun görünüyor: 10 bin kişiye 20,6 eczane (İstanbul "
+                          "ortalaması 3,1). En iyi aday bile en yakın eczaneye 28 m. Daha geniş bir alana bak: "
+                          "2 km çevresinde ya da Kadıköy genelinde.")
+    assert d["oneri"] == "Kadıköy genelinde yeni eczane nereye açılmalı?"
+    # Esenyurt / market: oran ortalamanın altında, en iyi aday rakipten 1 km uzak
+    d = ss.doygunluk("market", 54, 988826, 3971, 15_750_000, 1035, ilce="Esenyurt")
+    assert not d["uyari"] and d["metin"] is None and d["oneri"] is None and d["oran_10b"] == 0.55
+    # eşik sınırları (DOYGUNLUK tek yerde)
+    assert ss.DOYGUNLUK == {"oran_kat": 1.5, "en_yakin_m": 100, "min_nufus": 5000}
+    # İstanbul: 100 yer / 100 milyon kişi; alan 10 milyon kişi → 14 yer 1,4 kat, 15 yer tam 1,5 kat
+    assert ss.doygunluk("eczane", 14, 10_000_000, 100, 100_000_000, 500)["nedenler"] == []
+    assert ss.doygunluk("eczane", 15, 10_000_000, 100, 100_000_000, 500)["nedenler"] == ["oran"]
+    assert ss.doygunluk("eczane", 0, 10_000, 100, 100_000_000, 100)["nedenler"] == []
+    assert ss.doygunluk("eczane", 0, 10_000, 100, 100_000_000, 99)["nedenler"] == ["mesafe"]
+    assert ss.doygunluk("eczane", 5, 4999, 100, 100_000_000, 500)["nedenler"] == []                 # az nüfus
+    assert ss.doygunluk("eczane", 5, None, 100, 100_000_000, None)["uyari"] is False                # tüm İstanbul
+    # yalnız mesafe: ilçe için öneri yok, metin rakibi söyler
+    d = ss.doygunluk("market", 10, 100_000, 3971, 15_750_000, 40)
+    assert d["metin"] == ("Bu ilçede rakipten uzak bir nokta yok: en iyi aday bile en yakın markete 40 m "
+                          "(10 bin kişiye 1,0 market, İstanbul ortalaması 2,5).") and d["oneri"] is None
+    # ilçesi bilinmeyen merkez: iki kat yarıçap önerilir
+    d = ss.doygunluk("kafe", 77, 7909, 4111, 15_750_000, 194, merkez={"ad": "Taksim", "yaricap_m": 500})
+    assert d["oneri"] == "Taksim çevresinde 1 km içinde yeni kafe nereye açılmalı?"
+
+
+def test_score_has_doygunluk(mini_yer):
+    from app.places import yer_bul
+    con, _ = mini_yer
+    db = _DB(con)
+    veri = ss.HucreVerisi(db.query)
+    r = ss.score(veri, "eczane", "Deneme", ilce_norm="deneme")
+    d = r["doygunluk"]
+    assert d["alan_sayi"] == 2 and abs(d["alan_nufus"] - 12000) <= 5     # ilçenin tüm hücreleri
+    assert d["oran_10b"] == d["istanbul_10b"]                              # tek ilçe = İstanbul
+    assert d["en_iyi_rakip_m"] == r["adaylar"][0]["rakip_m"]
+    r = ss.score(veri, "eczane", merkez=yer_bul(db.query, "Meydan"), yaricap_m=1000)
+    assert r["doygunluk"]["alan_nufus"] < 12000 and r["doygunluk"]["alan_sayi"] == 2
