@@ -427,7 +427,7 @@
   .loc-bar button { display: flex; align-items: center; gap: 6px; border: 0; background: none; border-radius: var(--r-sm);
     padding: 6px 10px; font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--text-2);
     cursor: pointer; white-space: nowrap; transition: background var(--dur) var(--ease), color var(--dur) var(--ease); }
-  .loc-bar button[hidden] { display: none; }
+  .loc-bar button[hidden], .loc-bar [hidden] { display: none; }
   .loc-bar button:hover { background: var(--surface-hover); color: var(--text); }
   .loc-bar button:disabled { opacity: .5; cursor: wait; }
   .loc-bar button.on { background: var(--accent-soft); color: var(--accent-strong); }
@@ -509,6 +509,8 @@
   .summary { font-size: var(--fs-body); font-weight: var(--fw-semi); color: var(--text); margin: 0 0 var(--sp-1);
     line-height: 1.4; font-variant-numeric: tabular-nums; }
   .summary + .prose { margin-top: 0; }
+  .summary.loading { color: var(--text-3); }
+  .summary.err { color: var(--error); }
   .route-note { display: flex; align-items: flex-start; gap: var(--sp-2); margin: var(--sp-3) 0 0; padding: var(--sp-2) var(--sp-3);
     border: 1px solid var(--accent-line); border-radius: var(--r-md); background: var(--accent-soft); color: var(--accent-strong);
     font-size: var(--fs-sm); font-weight: var(--fw-medium); line-height: 1.4; }
@@ -688,8 +690,8 @@
             <span class="lbl">Temizle</span>
           </button>
         </div>
-        <span class="tb-sep" aria-hidden="true"></span>
-        <div class="tb-group seg" role="group" aria-label="Yol tarifi türü">
+        <span class="tb-sep" id="mode-sep" aria-hidden="true" hidden></span>
+        <div class="tb-group seg" id="mode-bar" role="group" aria-label="Yol tarifi türü" hidden>
           <button type="button" id="mode-foot" class="on" aria-pressed="true" title="Yol tarifi: yürüyerek">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.8" cy="2.6" r="1.3"/><path d="M8.4 5.2L7 9.6l2.3 2.2.7 3M7 9.6l-1.6 1.8-1 3.1M8.4 5.2l-2.4 1-1 2.2M8.4 5.2l1.4 2.4 2.2.9"/></svg>
             <span class="lbl">Yaya</span>
@@ -1097,7 +1099,7 @@ function refFeatures(data) {
   for (const r of (data && data.referans) || []) {
     if (!r.geometry || r.geometry.type !== "Point") continue;
     const [lon, lat] = r.geometry.coordinates;
-    const props = { ad: r.ad, tur: r.tur, mesafe: r.mesafe_m || null };
+    const props = { ad: yerAdi(r.ad, r.tur), tur: r.tur, mesafe: r.mesafe_m || null };
     features.push({ type: "Feature", properties: { ...props, img: refImg(r.tur) }, geometry: r.geometry });
     if (r.mesafe_m > 0) features.push({ type: "Feature", properties: props, geometry: circlePoly(lon, lat, r.mesafe_m) });
   }
@@ -1214,6 +1216,7 @@ function setLocation(lon, lat) {
     meMarker.setLngLat([lon, lat]);
   }
   $("loc-clear").hidden = false;
+  modBari();
   locNote(inIstanbul(userLoc) ? "" : "Bu nokta İstanbul dışında; sorularda kullanılmayacak.", !inIstanbul(userLoc));
   // Konum beklenen bir yol tarifi varsa şimdi çiz; konum taşındıysa mevcut rotayı yenile.
   resortCurrent();
@@ -1226,6 +1229,7 @@ function clearLocation() {
   userLoc = null;
   if (meMarker) { meMarker.remove(); meMarker = null; }
   $("loc-clear").hidden = true;
+  modBari();
   setPicking(false);
   locNote("");
   resortCurrent();
@@ -1338,12 +1342,19 @@ function clearRoute() {
   route = null;
   pendingRoute = null;
   $("route").hidden = true;
+  modBari();
   if (mapReady) map.getSource("route").setData(EMPTY);
   if (pinnedId === null) setSelected(null);  // rotanın hedefi artık seçili değil
 }
 // Rota kapatılınca harita tekrar tüm sonuçlara sığar.
 $("rt-close").onclick = () => { clearRoute(); fitResults(current); };
 
+// Yaya / Araç seçimi yalnızca anlamlıyken: konum seçiliyken ya da bir rota çizilir / beklenirken.
+function modBari() {
+  const goster = !!(userLoc || route || pendingRoute);
+  $("mode-bar").hidden = !goster;
+  $("mode-sep").hidden = !goster;
+}
 function setMode(mode) {
   travelMode = mode;
   for (const [id, m] of [["mode-foot", "foot"], ["mode-car", "car"]]) {
@@ -1423,6 +1434,7 @@ async function routeTo(f, cb, st) {
   if (!userLoc) {
     if (!f && !st) return;
     pendingRoute = { f, cb, st };
+    modBari();
     const what = !st && f ? `“${displayName(f.properties).text}” için yol tarifi` : "Yol tarifi";
     showRoute({ sub: `${what}: önce başlangıç konumunu seç (“Konumumu kullan” ya da “Haritadan seç”).` });
     flashLoc();
@@ -1438,6 +1450,7 @@ async function routeTo(f, cb, st) {
   const target = repPoint(f.geometry);
   const from = [userLoc.lon, userLoc.lat];
   route = { f, mode, cb, st, done: false };
+  modBari();
   if (mapReady) map.getSource("route").setData(EMPTY);  // yeni rota eskisini siler
   showRoute({ sub: `${MODE_AD[mode]} rota hesaplanıyor…`, loading: true });
 
@@ -1490,9 +1503,22 @@ const filled = (v) => v !== undefined && v !== null && v !== "" && v !== "null";
 const katAd = (k) => KAT_AD[k] || String(k).replace(/_/g, " ");
 
 // __kat: sonuçta kategori sütunu yoksa SQL'in süzdüğü tek kategori (prepare'de eklenir)
+// OSM'de iskele ve istasyonlar çoğu zaman yalnızca semt adıyla kayıtlı ("Kadıköy"); başlık, tablo, liste,
+// ipucu ve rota kartı hep aynı adı göstersin diye tür adı eklenir ("Kadıköy İskelesi"). Ad türü zaten
+// içeriyorsa ("Kadıköy Turyol İskelesi", "Kadıköy Metro İstasyonu") dokunulmaz.
+const AD_EKI = {
+  iskele: [/iskele/, "İskelesi"], metro_istasyonu: [/istasyon|metro/, "Metro İstasyonu"],
+  tren_istasyonu: [/istasyon|\bgar/, "Tren İstasyonu"], tramvay_duragi: [/dura[kğ]|tramvay|istasyon/, "Tramvay Durağı"],
+  metrobus_duragi: [/dura[kğ]|metrob[uü]s|istasyon/, "Metrobüs Durağı"], funikuler: [/füniküler|istasyon/, "Füniküler İstasyonu"],
+};
+function yerAdi(ad, kat) {
+  const s = String(ad).trim();
+  const ek = AD_EKI[kat];
+  return ek && !ek[0].test(s.toLocaleLowerCase("tr")) ? `${s} ${ek[1]}` : s;
+}
 function displayName(p) {
-  if (filled(p.ad)) return { text: String(p.ad), named: true };
   const k = filled(p.kategori) ? p.kategori : p.__kat;
+  if (filled(p.ad)) return { text: yerAdi(p.ad, k), named: true };
   if (filled(k)) return { text: "Adsız " + katAd(k), named: false };
   return { text: "Adsız kayıt", named: false };
 }
@@ -2202,7 +2228,7 @@ function ysHover(e) {
   }
   if (poi) {   // mevcut yer: adı ve türü
     const box = el("div", "mtip");
-    box.appendChild(el("b", null, filled(poi.properties.ad) ? poi.properties.ad : "Adsız " + katAd(poi.properties.kategori)));
+    box.appendChild(el("b", null, filled(poi.properties.ad) ? yerAdi(poi.properties.ad, poi.properties.kategori) : "Adsız " + katAd(poi.properties.kategori)));
     box.appendChild(el("span", null, "mevcut " + katAd(poi.properties.kategori)));
     tipPopup.setLngLat(e.lngLat).setDOMContent(box).addTo(map);
   } else if (cell) {
@@ -2978,16 +3004,16 @@ function renderLegend(st) {
     box.appendChild(el("div", "lg-label", colLabel("deger", st)));
     const scale = el("div", "lg-scale");
     const lo = Math.min(...st.vals), hi = Math.max(...st.vals);
-    scale.appendChild(el("span", null, fmt0(lo)));
+    scale.appendChild(el("span", null, fmt(lo)));   // liste, tablo ve ipucuyla aynı yuvarlama
     const bar = el("div", "lg-bar");
     st.classes.forEach((c) => {
       const i = el("i");
       i.style.background = c.color;
-      i.title = `${fmt0(c.from)} – ${fmt0(c.to)}`;
+      i.title = `${fmt(c.from)} – ${fmt(c.to)}`;
       bar.appendChild(i);
     });
     scale.appendChild(bar);
-    if (hi !== lo) scale.appendChild(el("span", null, fmt0(hi)));
+    if (hi !== lo) scale.appendChild(el("span", null, fmt(hi)));
     box.appendChild(scale);
   } else if (st.multiCat) {
     const cats = el("div", "lg-cats");
@@ -3336,17 +3362,23 @@ function routeLabel(f) {
 
 // Açık yol tarifi isteği: verilen objeye, verilmezse konuma en yakın isimli kayda rota çizer ve sohbete
 // tek satır ekler. Hedef konum seçildiğinde belirlenebileceği için satır metni sonuçla birlikte yazılır.
-function routeWithNote(t, text, f = null) {
+// ozet verilirse (soru zaten yol tarifiyse) ayrı satır eklenmez: cevabın özet satırı rota özetine dönüşür,
+// böylece kuş uçuşu "en yakın" mesafesi ile rota mesafesi yan yana iki farklı sayı olarak görünmez.
+function routeWithNote(t, text, f = null, ozet = null) {
   turns.forEach((x) => x.node.classList.toggle("inactive", x !== t));
   if (current !== t.state) { draw(t.state); history.replaceState(null, "", "?q=" + encodeURIComponent(t.q)); }
   const mode = modeFromText(text);
   if (mode) setMode(mode);
-  const note = el("div", "route-note loading");
-  note.innerHTML = ICON_GO;
-  const span = el("span", null, f ? `${routeLabel(f)} hesaplanıyor…` : "Yol tarifi hesaplanıyor…");
-  note.appendChild(span);
-  $("thread").appendChild(note);
-  note.scrollIntoView({ block: "end" });
+  const note = ozet || el("div", "route-note");
+  note.classList.add("loading");
+  const span = ozet || el("span");
+  span.textContent = f ? `${routeLabel(f)} hesaplanıyor…` : "Yol tarifi hesaplanıyor…";
+  if (!ozet) {
+    note.innerHTML = ICON_GO;
+    note.appendChild(span);
+    $("thread").appendChild(note);
+    note.scrollIntoView({ block: "end" });
+  }
   routeTo(f, (r) => {
     const label = r.f ? routeLabel(r.f) : "Yol tarifi";
     note.classList.toggle("loading", false);
@@ -3390,8 +3422,9 @@ function resultTable(st, res) {
       cols.forEach((c) => {
         const v = r.props[c];
         const num = typeof v === "number";
-        if (c === "ad" && !filled(v)) {  // adsız kayıt: "Adsız eczane", gri/italik
-          tr.appendChild(el("td", "unnamed", displayName(r.props).text));
+        if (c === "ad") {  // haritadaki adın aynısı ("Kadıköy İskelesi"); adsız kayıt: "Adsız eczane", gri/italik
+          const n = displayName(r.props);
+          tr.appendChild(el("td", n.named ? "" : "unnamed", n.text));
           return;
         }
         if (c === "kategori" && filled(v) && !num) {  // okunur ad ("Tramvay durağı") + varsa ikon
@@ -3510,7 +3543,7 @@ async function ask(q) {
     data._konum = konum;              // harita sonucu konumla birlikte sığdırsın
     renderSuccess(t, data);
     // Model açıkça yol tarifi istendiğini söylediyse ilk sonuca rota çiz (konum yoksa önce konum istenir).
-    if (data.rota && data.sonuc && data.sonuc.row_count > 0 && hasResults(t)) routeWithNote(t, q);
+    if (data.rota && data.sonuc && data.sonuc.row_count > 0 && hasResults(t)) routeWithNote(t, q, null, t.summaryEl || null);
   } catch (e) {
     renderError(t, null, null);
   } finally {
