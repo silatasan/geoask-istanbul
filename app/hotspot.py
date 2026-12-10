@@ -41,11 +41,15 @@ from .site_selection import AnalizHatasi, bulunma_eki, karne_sorusu
 
 COZUNURLUK = {"istanbul": 8, "ilce": 9}   # İstanbul geneli / ilçe
 K_ARALIK = range(1, 7)                     # denenen H3 k-ring halka sayıları (artımsal Moran's I)
-PERMUTASYON = 999                          # koşullu permütasyon sayısı (en küçük sözde p = 2 / 1000)
+PERMUTASYON = 9999                         # koşullu permütasyon sayısı (en küçük sözde p = 2 / 10 000)
+# Tepe yoksa k: Moran z eğrisinin düzleştiği ilk k. k → k+1 artışı, ilk adımdaki (1 → 2) artışın
+# DUZLESME_ORANI katının altına düşünce orada durulur; en çok DUZLESME_UST_K halka.
+DUZLESME_ORANI = 0.25
+DUZLESME_UST_K = 4
 TOHUM = 12345                              # sabit rastgele tohum: aynı soru aynı sonucu verir
 SONUC_ONBELLEK = 32                        # bellekte tutulan analiz sonucu (kategori, ölçü, ilçe)
 GUVEN = (0.99, 0.95, 0.90)                 # sınıflar: %99 / %95 / %90 güven (FDR düzeltmeli)
-MIN_NUFUS = 200                            # "nüfusa göre" ölçüde bundan az kişi yaşayan hücreler dışarıda
+MIN_NUFUS = 200                            # çalışma alanı: bundan az kişi yaşayan (yerleşik olmayan) hücreler dışarıda
 EB_ORAN = 0.4                              # ampirik Bayes K = EB_ORAN × dahil hücrelerin medyan nüfusu
 #                                            (karnede K = 5.000 ≈ 0,4 × mahalle nüfusu medyanı 12.489)
 OLCULER = ("yogunluk", "nufus")
@@ -227,13 +231,28 @@ def halka_km(res: int, k: int) -> float:
     return k * h3.average_hexagon_edge_length(res, unit="km") * math.sqrt(3.0)
 
 
-def k_sec(egri: list[dict]) -> tuple[int, str]:
-    """Artımsal Moran's I eğrisinden k: ilk tepe (z, iki komşu k'dan da yüksek), yoksa en yüksek z."""
+def k_sec(egri: list[dict], kural: str = "duzlesme") -> tuple[int, str]:
+    """Artımsal Moran's I eğrisinden k ve gerekçesi. Önce ilk tepe (z, iki komşu k'dan da yüksek): "tepe".
+    Tepe yoksa (kural = "duzlesme"):
+      - eğri ilk adımda artıyorsa, k → k+1 artışının ilk adımdaki artışın DUZLESME_ORANI katının altına
+        düştüğü ilk k: "duzlesme"; DUZLESME_UST_K'ya kadar düzleşmezse DUZLESME_UST_K: "ust_sinir";
+      - eğri baştan düşüyorsa (yayılım küçük ölçekte en güçlü), DUZLESME_UST_K'ya kadar en yüksek z: "en_yuksek".
+    kural = "en_yuksek": tepe yoksa tüm aralıkta en yüksek z (önceki sürüm, karşılaştırma için)."""
     zs = [e["z"] if e["z"] is not None else -math.inf for e in egri]
     for a in range(1, len(zs) - 1):
         if zs[a] > zs[a - 1] and zs[a] > zs[a + 1]:
             return egri[a]["k"], "tepe"
-    return egri[int(np.argmax(zs))]["k"], "en_yuksek"
+    if kural == "en_yuksek":
+        return egri[int(np.argmax(zs))]["k"], "en_yuksek"
+    ust = [a for a, e in enumerate(egri) if e["k"] <= DUZLESME_UST_K]
+    ilk_artis = zs[1] - zs[0] if len(zs) > 1 else 0.0
+    if not math.isfinite(ilk_artis) or ilk_artis <= 0:
+        a = max(ust, key=lambda a: zs[a])
+        return egri[a]["k"], "en_yuksek"
+    for a in ust[1:]:
+        if a + 1 >= len(zs) or zs[a + 1] - zs[a] < DUZLESME_ORANI * ilk_artis:
+            return egri[a]["k"], "duzlesme"
+    return egri[ust[-1]]["k"], "ust_sinir"
 
 
 def komsu_ciftleri(hucreler: list[str], k: int = 1, kendisi: bool = True):
@@ -325,7 +344,8 @@ class SicakVeri:
 
 
 def hesapla(veri: SicakVeri, kategori: str, olcu: str = "yogunluk", ilce_norm: str | None = None,
-            k_sabit: int | None = None, permutasyon: int = PERMUTASYON) -> dict:
+            k_sabit: int | None = None, permutasyon: int = PERMUTASYON, yerlesik: bool = True,
+            k_kurali: str = "duzlesme") -> dict:
     """Çalışma alanını kurar, k'yı seçer (artımsal Moran's I; k_sabit verilirse o) ve Gi* / koşullu permütasyon
     / FDR / Moran'ı hesaplar. permutasyon = 0: normal yaklaşım (yalnızca karşılaştırma için). Dönüş: hücre
     dizileri (indeks, h3, x, z, p, q, sınıf, sayı, nüfus) ve özet sayılar. ilce_norm None ise İstanbul geneli
@@ -333,43 +353,46 @@ def hesapla(veri: SicakVeri, kategori: str, olcu: str = "yogunluk", ilce_norm: s
     if olcu not in OLCULER:
         raise ValueError(f"olcu: {', '.join(OLCULER)}")
     # Sonuç belirlenimci (sabit tohum): aynı analiz önbellekten gelir (İstanbul geneli k = 6'da ~5 sn sürer).
-    anahtar = (kategori, olcu, ilce_norm, k_sabit, permutasyon)
+    anahtar = (kategori, olcu, ilce_norm, k_sabit, permutasyon, yerlesik, k_kurali)
     if anahtar in veri._sonuc:
         veri._sonuc.move_to_end(anahtar)
         return veri._sonuc[anahtar]
-    sonuc = _hesapla(veri, kategori, olcu, ilce_norm, k_sabit, permutasyon)
+    sonuc = _hesapla(veri, kategori, olcu, ilce_norm, k_sabit, permutasyon, yerlesik, k_kurali)
     veri._sonuc[anahtar] = sonuc
     while len(veri._sonuc) > SONUC_ONBELLEK:
         veri._sonuc.popitem(last=False)
     return sonuc
 
 
-def _hesapla(veri, kategori, olcu, ilce_norm, k_sabit, permutasyon) -> dict:
+def _hesapla(veri, kategori, olcu, ilce_norm, k_sabit, permutasyon, yerlesik=True, k_kurali="duzlesme") -> dict:
     res = COZUNURLUK["ilce"] if ilce_norm else COZUNURLUK["istanbul"]
     d = veri.cozunurluk[res]
     alan = np.flatnonzero(d["ilce_norm"] == ilce_norm) if ilce_norm else np.arange(len(d["h3"]))
     sayi_tum, disarida = veri.sayilar(kategori, res)
     sayi, nufus = sayi_tum[alan], d["nufus"][alan]           # disarida: hiçbir kara hücresine düşmeyenler
+    # Çalışma alanı: yerleşik hücreler (nüfus ≥ MIN_NUFUS), iki ölçüde de. Ormanda, boş arazide, gölde hizmet
+    # olmaması bir bulgu değildir; bu hücreler kalırsa her kırsal alan "soğuk nokta" çıkar.
+    # yerlesik=False: eski davranış (yoğunlukta tüm kara hücreleri), yalnızca karşılaştırma için.
+    dahil = nufus >= MIN_NUFUS if (yerlesik or olcu == "nufus") else np.ones(len(alan), dtype=bool)
+    yerlesik_disi_yer = int(sayi[~dahil].sum())
     eb_k = None
     if olcu == "nufus":
-        # önsel: hücrenin ilçesinin oranı (tüm hücreleri, karnedeki gibi); düşük nüfuslu hücreler dışarıda
+        # önsel: hücrenin ilçesinin oranı (alandaki tüm hücreler, karnedeki gibi)
         ilce_ad = d["ilce_norm"][alan]
         onsel = np.zeros(len(alan))
         for i in set(ilce_ad):
             m = ilce_ad == i
             onsel[m] = sayi[m].sum() / nufus[m].sum() if nufus[m].sum() > 0 else 0.0
-        dahil = nufus >= MIN_NUFUS
         eb_k = EB_ORAN * float(np.median(nufus[dahil])) if dahil.any() else 0.0
         x = eb_oran(sayi[dahil], nufus[dahil], onsel[dahil], eb_k)
-        secim = alan[dahil]
-        sayi, nufus = sayi[dahil], nufus[dahil]
     else:
-        secim = alan
-        x = sayi
+        x = sayi[dahil]
+    secim = alan[dahil]
+    sayi, nufus = sayi[dahil], nufus[dahil]
     if len(secim) < 4:
         raise ValueError("Çalışma alanında analiz için yeterli hücre yok.")
     egri = veri.artimsal_moran(res, secim, x)
-    k, k_gerekce = (k_sabit, "sabit") if k_sabit else k_sec(egri)
+    k, k_gerekce = (k_sabit, "sabit") if k_sabit else k_sec(egri, k_kurali)
     i, j = veri.komsular(res, secim, kendisi=True, k=k)
     z, p_normal = gi_star(x, i, j)
     if permutasyon:
@@ -384,6 +407,7 @@ def _hesapla(veri, kategori, olcu, ilce_norm, k_sabit, permutasyon) -> dict:
             "permutasyon": permutasyon,
             "sinif": sinif, "sayi": sayi, "nufus": nufus, "moran": moran(x, mi, mj),
             "alan_hucre": len(alan), "haric_hucre": len(alan) - len(secim), "disarida": disarida, "eb_k": eb_k,
+            "yerlesik_disi_yer": yerlesik_disi_yer,
             "mahalle": [d["mahalle"][n] for n in secim], "ilce": [d["ilce"][n] for n in secim]}
 
 
@@ -452,9 +476,13 @@ def komsuluk_metni(k: int, km: float, gerekce: str) -> str:
     halka = f"komşuluk: {k} halka ≈ {_ondalik(km, 1)} km"
     if gerekce == "tepe":
         return f"{halka}, Moran's I'nın tepe yaptığı mesafe"
+    if gerekce == "duzlesme":
+        return f"{halka}; Moran's I'da tepe yok, eğrinin düzleştiği mesafe seçildi"
+    if gerekce == "ust_sinir":
+        return (f"{halka}; Moran's I'da tepe yok ve eğri {DUZLESME_UST_K} halkaya kadar düzleşmedi, "
+                f"üst sınır seçildi")
     if gerekce == "en_yuksek":
-        return (f"{halka}; {K_ARALIK[0]}–{K_ARALIK[-1]} halka arasında Moran's I'nın tepesi yok, "
-                f"z-skorunun en yüksek olduğu mesafe")
+        return f"{halka}; Moran's I'da tepe yok, z-skorunun en yüksek olduğu mesafe"
     return halka
 
 
@@ -520,7 +548,8 @@ def sicak_nokta(veri: SicakVeri, kategori: str, olcu: str = "yogunluk", ilce: st
         "k_km": round(r["k_km"], 2), "k_gerekce": r["k_gerekce"], "moran_egrisi": r["egri"],
         "permutasyon": r["permutasyon"], "tohum": TOHUM,
         "komsuluk": komsuluk_metni(r["k"], r["k_km"], r["k_gerekce"]),
-        "guven": list(GUVEN), "fdr": True, "min_nufus": MIN_NUFUS if nufus_olcu else None,
+        "guven": list(GUVEN), "fdr": True, "min_nufus": MIN_NUFUS,
+        "yerlesik_disi_yer": r["yerlesik_disi_yer"],
         "eb_k": None if r["eb_k"] is None else round(r["eb_k"], 1),
         "hucre_sayisi": len(features), "haric_hucre": r["haric_hucre"], "alan_disi_yer": r["disarida"],
         "toplam_sayi": int(r["sayi"].sum()), "sinif_sayilari": sayim,

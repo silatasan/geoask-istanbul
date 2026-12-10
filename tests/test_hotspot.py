@@ -118,9 +118,15 @@ def test_kosullu_permutasyon():
 def test_k_sec():
     e = lambda zs: [{"k": k + 1, "z": z} for k, z in enumerate(zs)]  # noqa: E731
     assert hs.k_sec(e([2, 5, 4, 6, 3, 1])) == (2, "tepe")          # ilk tepe (sonraki daha yüksek olsa da)
-    assert hs.k_sec(e([1, 2, 3, 4, 5, 6])) == (6, "en_yuksek")     # tepe yok: en yüksek z
+    # tepe yok, eğri düzleşiyor: ilk adım +10; 3 → 4 artışı 2 < 0,25 × 10 → k = 3
+    assert hs.k_sec(e([10, 20, 26, 28, 29, 30])) == (3, "duzlesme")
+    # tepe yok, düzleşmiyor: üst sınır
+    assert hs.k_sec(e([1, 2, 3, 4, 5, 6])) == (hs.DUZLESME_UST_K, "ust_sinir")
+    # baştan düşüyor: üst sınıra kadar en yüksek z
     assert hs.k_sec(e([6, 5, 4, 3, 2, 1])) == (1, "en_yuksek")
     assert hs.k_sec(e([None, 3, 1, 2, 2, 2])) == (2, "tepe")
+    assert hs.k_sec(e([1, 2, 3, 4, 5, 6]), "en_yuksek") == (6, "en_yuksek")   # önceki kural
+    assert "eğrinin düzleştiği mesafe seçildi" in hs.komsuluk_metni(3, 2.8, "duzlesme")
     assert hs.halka_km(9, 2) == pytest.approx(2 * 0.3, rel=0.2)    # çözünürlük 9 komşu merkezleri ~0,3 km
 
 

@@ -2239,7 +2239,9 @@ function snLegend(st, box) {
   const komsu = a.komsuluk ? a.komsuluk.replace(/^komşuluk/, "Komşuluk") : `Komşuluk: ${a.k} halka`;
   const notlar = [`H3 çözünürlük ${a.cozunurluk} (${alan}). ${komsu}.`,
                   `Anlamlılık: ${fmt(a.permutasyon || 0)} koşullu permütasyon, Benjamini–Hochberg FDR.`];
-  if (a.olcu === "nufus" && a.haric_hucre > 0) notlar.push(`${fmt(a.min_nufus)} kişiden az nüfuslu ${fmt(a.haric_hucre)} hücre dışarıda.`);
+  if (a.haric_hucre > 0) notlar.push(`Çalışma alanı yerleşik hücreler: ${fmt(a.min_nufus)} kişiden az nüfuslu `
+    + `${fmt(a.haric_hucre)} hücre analiz dışı (haritada çizilmez)`
+    + (a.yerlesik_disi_yer ? `; içlerindeki ${fmt(a.yerlesik_disi_yer)} ${a.kategori_ad} sayılmadı.` : "."));
   notlar.push("Sıcak nokta yalnızca yoğun bir yer değil, istatistiksel olarak anlamlı bir kümedir.");
   box.appendChild(el("div", "lg-note", notlar.join(" ")));
 }
