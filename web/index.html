@@ -37,7 +37,7 @@
     /* tipografi */
     --font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     --mono: ui-monospace, "SF Mono", Consolas, Menlo, monospace;   /* yalnızca SQL */
-    --fs-display: 24px; --fs-title: 20px; --fs-body: 15px; --fs-sm: 13px; --fs-xs: 12px; --fs-meta: 11px;
+    --fs-display: 24px; --fs-title: 20px; --fs-body: 15px; --fs-sm: 13px; --fs-xs: 12px; --fs-meta: 12px;
     --lh-tight: 1.3; --lh: 1.5;
     --fw-regular: 400; --fw-medium: 500; --fw-semi: 600;
 
@@ -235,7 +235,7 @@
   .ex .go { grid-column: 2; grid-row: 1; line-height: 1; }
   .ex .t { grid-column: 1 / -1; grid-row: 2; font-size: var(--fs-sm); font-weight: var(--fw-medium); line-height: 1.35;
     overflow-wrap: anywhere; }
-  .ex .go { color: var(--text-4); font-size: var(--fs-body); transition: color var(--dur) var(--ease), transform var(--dur) var(--ease); }
+  .ex .go { color: var(--text-3); font-size: var(--fs-body); transition: color var(--dur) var(--ease), transform var(--dur) var(--ease); }
   .ex:hover .go { color: var(--accent); transform: translateX(2px); }
   .ex:hover .k { color: var(--accent-strong); }   /* açık turkuaz zeminde 4.5:1 üstü */
 
@@ -344,9 +344,9 @@
     cursor: pointer; transition: transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
   .ys-pin:hover, .ys-pin.on { transform: scale(1.18); box-shadow: 0 0 0 3px var(--accent), 0 1px 4px rgba(0,0,0,.35); z-index: 2; }
   .ys-no { width: 20px; height: 20px; border-radius: 50%; background: var(--gray-900); color: #fff; flex: none;
-    display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700;
     font-variant-numeric: tabular-nums; }
-  .ys-no.sm { width: 16px; height: 16px; font-size: 9px; }
+  .ys-no.sm { width: 18px; height: 18px; font-size: 12px; }
   .lg-row.ys-faded .ico { opacity: .5; }
   .item.aday { height: auto; min-height: 44px; padding-top: var(--sp-2); padding-bottom: var(--sp-2); align-items: flex-start; }
   .item .sub.wrap { white-space: normal; overflow: visible; }
@@ -458,7 +458,7 @@
   .rt-attr[hidden] { display: none; }
   .rt-attr a { color: inherit; }
   #rt-close { flex: none; width: 24px; height: 24px; border: 0; border-radius: var(--r-sm); background: none; cursor: pointer;
-    color: var(--text-3); font-size: 16px; line-height: 1; }
+    color: var(--text-2); font-size: 18px; line-height: 1; }
   #rt-close:hover { background: rgba(0, 0, 0, .06); color: var(--text); }
   .item .go { flex: none; width: 28px; height: 28px; border: 0; border-radius: var(--r-sm); background: none; cursor: pointer;
     color: var(--text-3); display: grid; place-items: center; padding: 0; }
@@ -582,8 +582,17 @@
   .kr-msg.err { color: var(--error); }
 
   .sheet-grip { display: none; }
-  @media (max-width: 760px) {
-    /* karne: alttan açılan sayfa, sohbet sayfasının üstünde */
+  /* dokunmatik / dar ekran: dokunma hedefleri en az 44 px (küçük düğmelerde görünmez genişletilmiş alan) */
+  @media (max-width: 760px), (pointer: coarse) {
+    .icon-btn, #rt-close, .item .go, #go { position: relative; }
+    .icon-btn::after, #rt-close::after, .item .go::after, #go::after,
+    .maplibregl-ctrl-attrib-button::after { content: ""; position: absolute; left: 50%; top: 50%;
+      width: 44px; height: 44px; transform: translate(-50%, -50%); }
+    .loc-bar button { min-width: 44px; min-height: 44px; justify-content: center; }
+    .maplibregl-ctrl-group button { width: 44px; height: 44px; }
+    .dl summary, .lg-yontem summary, .more, .step { min-height: 44px; }
+  }
+  @media (max-width: 760px) {    /* karne: alttan açılan sayfa, sohbet sayfasının üstünde */
     #karne { position: fixed; top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 50%; z-index: 10;
       border-radius: 16px 16px 0 0; box-shadow: 0 -6px 24px rgba(16, 24, 40, .18); }
     #karne.show { animation: sheet-up 260ms var(--ease) both; }
@@ -602,7 +611,7 @@
     .head { padding-top: 2px; padding-bottom: var(--sp-2); }
     .intro { padding-top: var(--sp-3); }
     /* kart: araç çubuğunun altında, başlığa dokununca açılır/kapanır; sayfanın üstünde kalır */
-    #card { top: 56px; left: var(--sp-2); right: var(--sp-2); bottom: auto; width: auto; max-height: calc(42% - 72px); }
+    #card { top: 68px; left: var(--sp-2); right: var(--sp-2); bottom: auto; width: auto; max-height: calc(42% - 84px); }
     #app.sheet-min #card { max-height: calc(100% - 200px); }
     .card-head { cursor: pointer; }
     .card-head .chev { display: block; }
@@ -862,6 +871,11 @@ const map = new maplibregl.Map({
   attributionControl: { customAttribution: '<a href="https://www.tuik.gov.tr/" target="_blank" rel="noopener">Nüfus: TÜİK</a>' },
 });
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+// Açılır atıf ilk yüklemede açık gelir ve dar haritada sonuçların üstüne biner: kapalı başlasın, (i) açar.
+map.once("idle", () => {
+  const a = document.querySelector(".maplibregl-ctrl-attrib.maplibregl-compact");
+  if (a) { a.classList.remove("maplibregl-compact-show"); a.removeAttribute("open"); }
+});
 
 const isPoly = ["match", ["geometry-type"], ["Polygon", "MultiPolygon"], true, false];
 const isLine = ["match", ["geometry-type"], ["LineString", "MultiLineString"], true, false];
@@ -934,16 +948,19 @@ const mapReadyP = new Promise((r) => { resolveMapReady = r; });
 
 // Katmanlar stil yüklenince eklenir; altlık karolarının hepsinin inmesini ("load") beklemeye gerek yok.
 map.once("style.load", () => {
+  // Dolgu katmanları altlığın ilk etiket katmanının altına girer: ilçe, mahalle ve yol adları
+  // koroplet ve sonuç dolgularının üstünde okunur kalır. Çizgiler, noktalar ve ikonlar en üstte.
+  const ETIKET = (map.getStyle().layers.find((l) => l.type === "symbol") || {}).id;
   // Mahalle sınırları (karne için): sonuç katmanlarının altında, yalnızca yakında görünür.
   map.addSource("mah", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "mah-fill", type: "fill", source: "mah", minzoom: MAH_MINZOOM,
-    paint: { "fill-color": ACCENT, "fill-opacity": ["case", isSel, 0.10, isHover, 0.06, 0] } });
+    paint: { "fill-color": ACCENT, "fill-opacity": ["case", isSel, 0.10, isHover, 0.06, 0] } }, ETIKET);
   map.addLayer({ id: "mah-line", type: "line", source: "mah", minzoom: MAH_MINZOOM,
     paint: { "line-color": cssVar("--gray-500"), "line-width": 0.7, "line-opacity": 0.55 } });
   // Açık karnenin mahallesi: karnenin kendi (sadeleştirilmemiş) geometrisinden, her zoomda görünür.
   map.addSource("karne-sel", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "karne-sel-fill", type: "fill", source: "karne-sel",
-    paint: { "fill-color": ACCENT, "fill-opacity": 0.08 } });
+    paint: { "fill-color": ACCENT, "fill-opacity": 0.08 } }, ETIKET);
   map.addLayer({ id: "karne-sel-casing", type: "line", source: "karne-sel",
     layout: { "line-join": "round" }, paint: { "line-color": "#ffffff", "line-width": 5, "line-opacity": 0.9 } });
   map.addLayer({ id: "karne-sel-line", type: "line", source: "karne-sel",
@@ -951,7 +968,7 @@ map.once("style.load", () => {
   // Yer seçimi: uygunluk skoru altıgenleri (koroplet) ve aynı kategorideki mevcut yerler (soluk).
   map.addSource("ys-cell", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "ys-cell-fill", type: "fill", source: "ys-cell",
-    paint: { "fill-color": CARTO_TEAL[5][2], "fill-opacity": ["case", isHover, 0.92, 0.72] } });
+    paint: { "fill-color": CARTO_TEAL[5][2], "fill-opacity": ["case", isHover, 0.92, 0.72] } }, ETIKET);
   map.addLayer({ id: "ys-cell-line", type: "line", source: "ys-cell",
     paint: { "line-color": ["case", isHot, INK, "#ffffff"], "line-width": ["case", isHot, 2, 0.4],
              "line-opacity": ["case", isHot, 1, 0.6] } });
@@ -964,7 +981,7 @@ map.once("style.load", () => {
              "circle-stroke-opacity": ["interpolate", ["linear"], ["zoom"], 13.5, 0.8, 14, 0] } });
   map.addSource("res", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "res-fill", type: "fill", source: "res", filter: isPoly,
-    paint: { "fill-color": ACCENT, "fill-opacity": 0.3 } });
+    paint: { "fill-color": ACCENT, "fill-opacity": 0.3 } }, ETIKET);
   map.addLayer({ id: "res-line", type: "line", source: "res", filter: ["any", isPoly, isLine],
     paint: { "line-color": "#ffffff", "line-width": 0.6 } });
   map.addLayer({ id: "res-hover", type: "line", source: "res", filter: isPoly,
