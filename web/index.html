@@ -183,6 +183,10 @@
   .oneri:hover { border-color: var(--accent-line); background: var(--accent-soft); }
   .oneri:disabled { opacity: .5; cursor: wait; }
   .oneri .ar { color: var(--accent); font-size: var(--fs-sm); flex: none; }
+  /* son cevabın önerisi soru kutusunun hemen üstünde (kaydırmadan görünür) */
+  .suggest { margin: 0 0 var(--sp-2); }
+  .suggest:empty, .oneri-slot:empty { display: none; }
+  .suggest .oneri { margin: 0; }
   .more { font-size: var(--fs-xs); color: var(--text-3); background: none; border: 0; cursor: pointer; padding: var(--sp-2) 0; }
   .more:hover { color: var(--text); }
   .more.to-card { color: var(--accent-strong); font-weight: var(--fw-medium); }
@@ -713,6 +717,7 @@
     </div>
 
     <div class="composer">
+      <div class="suggest" id="suggest" aria-live="polite"></div>
       <form id="form">
         <input id="q" type="text" maxlength="300" autocomplete="off" placeholder="İstanbul hakkında bir soru sor…" aria-label="Soru" />
         <button id="go" type="submit" aria-label="Sor">
@@ -2324,9 +2329,7 @@ async function ysYenile(t, w, note) {
     // Sunucunun takip önerisi en iyi adaya bağlı olabilir ("… Mahallesi'nin karnesi"): ağırlıkla birlikte güncellenir
     if (analiz.oneri && analiz.oneri !== t.data.oneri) {
       t.data.oneri = analiz.oneri;
-      const chip = oneriChip(t, analiz.oneri);
-      if (t.oneriEl) t.oneriEl.replaceWith(chip); else t.ysDl.before(chip);
-      t.oneriEl = chip;
+      placeOneri(t, oneriChip(t, analiz.oneri));
     }
     if (t.summaryEl) t.summaryEl.textContent = ysSummary(st);
     t.ysDl.replaceWith((t.ysDl = exportMenu(ysExportData(t.data))));
@@ -2984,6 +2987,7 @@ function sqlDrawer(sql) {
 }
 
 function newTurn(q) {
+  parkOneri();
   $("intro").style.display = "none";
   turns.forEach((t) => t.node.classList.add("inactive"));
   const node = el("div", "turn");
@@ -3154,16 +3158,27 @@ function renderSuccess(t, data) {
   t.qn.onclick = () => activate(t);
   keyActivate(t.qn);
   draw(st);
+  // Öneri: son cevapta soru kutusunun üstünde; sonraki soruda bu yuvaya (cevabın içine) taşınır.
+  node.appendChild(t.oneriSlot = el("div", "oneri-slot"));
   const oneri = shownOneri(data);
-  if (oneri) {
-    node.appendChild(t.oneriEl = oneriChip(t, oneri));
-  }
+  if (oneri) placeOneri(t, oneriChip(t, oneri));
   if (st.sicak) node.appendChild(exportMenu(st.acik ? acExportData(data) : snExportData(data)));
   else if (st.analiz && res && res.rows.length) node.appendChild(t.ysDl = exportMenu(ysExportData(data)));
   else if (res && res.rows.length) node.appendChild(exportMenu(data));
   // Cevap panele sığmıyorsa başından göster (özet satırı görünsün), sığıyorsa sonuna kaydır.
   const tall = t.node.getBoundingClientRect().height > $("thread").clientHeight;
   t.node.scrollIntoView({ block: tall ? "start" : "end" });
+}
+
+// Son turun önerisi #suggest'te (soru kutusunun üstü), eski turlarınki kendi cevabındaki yuvada.
+function placeOneri(t, chip) {
+  if (t.oneriEl && t.oneriEl !== chip) t.oneriEl.remove();
+  t.oneriEl = chip;
+  (turns[turns.length - 1] === t ? $("suggest") : t.oneriSlot).appendChild(chip);
+}
+// Yeni soru sorulurken: soru kutusunun üstündeki öneri kendi cevabına döner.
+function parkOneri() {
+  turns.forEach((x) => { if (x.oneriEl && x.oneriEl.parentNode === $("suggest")) x.oneriSlot.appendChild(x.oneriEl); });
 }
 
 function oneriChip(t, oneri) {
@@ -3408,6 +3423,7 @@ async function ask(q) {
       t.loader.finish();
       t.node.remove();
       turns.splice(turns.indexOf(t), 1);
+      if (prev.oneriEl) placeOneri(prev, prev.oneriEl);   // önceki tur yine son tur: önerisi soru kutusuna döner
       routeWithNote(prev, q, displayName(dup.properties).named ? dup : null);
       return;
     }
@@ -3440,6 +3456,7 @@ $("form").addEventListener("submit", (e) => {
 
 $("new").onclick = () => {
   turns.splice(0).forEach((t) => t.node.remove());
+  $("suggest").textContent = "";
   $("intro").style.display = "";
   current = null;
   unhover();
