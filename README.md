@@ -119,6 +119,78 @@ on the card.
   60% of the score) and Fatih's own district rate, which they are pulled towards, is the highest in İstanbul.
 - Assembly areas (*toplanma alanı*) are not used: OSM coverage is far too sparse (129 in all of İstanbul).
 
+## Site selection (yer seçimi)
+*"Kadıköy'de yeni bir eczane nereye açılmalı?"* is answered by a suitability analysis instead of SQL: the model
+fills an `analiz` object (`{"tur": "yer_secimi", "kategori": …, "ilce": …}`) in its tool call, and the server
+scores every candidate cell in the district and returns the best locations in the same answer format (table,
+map, İndir). The same analysis is available directly:
+
+```
+GET /api/yer-secimi?kategori=eczane&ilce=Kadıköy&n=10&w_talep=0.4&w_rekabet=0.4&w_erisim=0.2
+```
+
+Categories: `eczane`, `market`, `kafe`, `restoran`, `saglik_merkezi`, `kutuphane`, `anaokulu`. `ilce` is
+required: scoring all of İstanbul takes about 0.2 s, but the response (every cell as a polygon) is 7 MB, against
+26–48 ms and 0.1 MB for one district. If the question names no district, or a place type that is not supported,
+the server asks back instead of letting the model guess. The endpoint has its own rate limit
+(`ANALYSIS_RATE_LIMIT_PER_HOUR`, default 1200 per IP).
+
+**Candidate cells.** `02_build_db.py` (or `python scripts/06_build_candidates.py` alone; the app must not hold
+the database open) builds the table `aday_hucreler` from H3 resolution 9 hexagons (about 0.12 km², edge ≈ 175 m)
+with DuckDB's `h3` community extension. Water (sea, lakes, reservoirs, riverbanks) and organised industrial zones
+(OSB) are cut out with `data/raw/maskeler.geojson` from `python scripts/05_extract_masks.py`; parks are cut out
+with the park polygons in `poi`. A cell is a candidate if its centre is inside a neighbourhood and on land, at
+most half of it is masked, and at least 100 people live within 500 m. For İstanbul: 47,759 cells, 18,734
+candidates, built in about 27 s.
+
+**Population per cell** is areal-weighted: each neighbourhood's population is spread evenly over its habitable
+area (the neighbourhood minus the masks), and a cell receives density × the habitable area it covers. The cell
+totals add up to the neighbourhood total (15,753,639 vs 15,753,640). This is an approximation: real population
+is concentrated in buildings, not spread evenly across a neighbourhood.
+
+**Criteria** (each turned into a percentile among the district's candidate cells, 0–100, higher is better, ties
+share the middle percentile, as in the scorecard):
+
+| Criterion | Measured as | Default weight |
+|---|---|---:|
+| Demand (*talep*) | population within 500 m of the cell centre | 0.4 |
+| Competition (*rekabet*) | ½ distance to the nearest existing place of that type (larger is better) + ½ number of them within 500 m (fewer is better), computed at request time | 0.4 |
+| Access (*erişim*) | 0.6 distance to the nearest rail / rapid transit stop + 0.4 distance to the nearest bus stop (smaller is better) | 0.2 |
+
+The weights are normalised to sum to 1, and the score (0–100) is the weighted mean of the percentiles. The
+top N cells are picked greedily, best first, skipping any cell within 500 m of one already picked, so the
+candidates do not cluster. Each candidate has a reason line (*"500 m içinde 12.400 kişi · en yakın eczane
+640 m · metroya 220 m"*). On the map, all cells are drawn as a choropleth with the existing places faded and
+the candidates numbered; three sliders change the weights and re-run only `/api/yer-secimi`.
+
+**Method check** (`python scripts/07_validate_site_selection.py`). If the score measures something real,
+existing places should sit in cells that score high on demand and access. Each district was scored for every
+category, every existing place was mapped to the candidate cell it lies in, and the mean score of those cells
+was compared with the mean of all cells (50 by construction). Without competition (weights ⅔ demand, ⅓ access),
+existing pharmacies and markets sit in cells averaging 67, 79–80% of them in the upper half and 48% in the top
+fifth. With the default weights they drop below 50, as expected: they are the competition.
+
+| Category | Places | Mean of their cells, no competition | Upper half | Top 20% | Mean of their cells, default weights | Outside candidate cells |
+|---|---:|---:|---:|---:|---:|---:|
+| eczane | 4,917 | 67.3 | 79% | 48% | 47.3 | 132 |
+| market | 3,971 | 67.4 | 80% | 48% | 46.6 | 116 |
+| kafe | 4,111 | 56.3 | 55% | 31% | 39.3 | 311 |
+| restoran | 5,209 | 56.1 | 56% | 31% | 40.1 | 428 |
+| saglik_merkezi | 690 | 63.5 | 72% | 38% | 42.0 | 30 |
+| kutuphane | 285 | 59.5 | 62% | 39% | 38.5 | 14 |
+| anaokulu | 216 | 63.6 | 71% | 43% | 40.1 | 3 |
+
+Cafés and restaurants follow residents less closely; they gather on shopping streets, the waterfront and
+around offices, which residential population does not capture.
+
+**Limitations.** The result is a screening aid, **not investment advice**.
+- Cell population is an areal approximation (see above), not a count of residents.
+- All distances are straight-line (*kuş uçuşu*), not along streets.
+- Competition and access come from OpenStreetMap, which is incomplete in places: Esenyurt, for example, has only
+  54 markets in OSM, so competition there looks weaker than it is.
+- Rent, footfall, visibility, zoning, licensing rules (e.g. pharmacy distance rules) and daytime population
+  (offices, students, tourists) are not considered.
+
 ## Export
 
 Every answer and the result card have an **İndir** menu. Results open directly in ArcGIS Pro, QGIS or Excel:
@@ -221,6 +293,7 @@ not redistributed in this repo; download it yourself:
 ```bash
 # save the MEDAS export as data/raw/mahalle_nufus_tuik.xls, then
 python scripts/03_prepare_population.py   # → data/raw/mahalle_nufus.csv (ilce,mahalle,nufus)
+python scripts/05_extract_masks.py        # water / OSB masks for site selection (needs the OSM PBF)
 python scripts/02_build_db.py             # rebuild; matches population to OSM neighbourhoods
 ```
 
