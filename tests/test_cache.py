@@ -102,3 +102,11 @@ def test_ui_examples_match_backend_list():
     block = re.search(r"const EXAMPLES = \[(.*?)\n\];", html, re.S).group(1)
     ui = re.findall(r'\["[^"]+", "([^"]+)"\]', block)
     assert ui == main.UI_EXAMPLES
+    assert len(ui) == 8
+
+
+def test_every_ui_example_is_cacheable(tmp_path):
+    # Önbellek ısıtılınca boş ekrandaki her örnek kartın cevabı saklanabilmeli.
+    cache, _ = make_cache(tmp_path)
+    assert all(cache.eligible(q) for q in main.UI_EXAMPLES)
+    assert len({normalize(q) for q in main.UI_EXAMPLES}) == len(main.UI_EXAMPLES)

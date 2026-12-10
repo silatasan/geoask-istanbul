@@ -189,7 +189,7 @@ def test_ask_sicak_nokta_atlanan_ilce(monkeypatch):
     assert calls == [("kafe", "Kadıköy", "yogunluk")]
 
 
-def _acik_sohbet(monkeypatch, soru, analiz):
+def _acik_sohbet(monkeypatch, soru, analiz, cache=None):
     calls = []
 
     def fake(kategori, ilce, arz="oran"):
@@ -206,7 +206,7 @@ def _acik_sohbet(monkeypatch, soru, analiz):
     client = FakeAnthropic([{"sql": "", "explanation": "Açığa baktım.", "baslik": "Model", "analiz": analiz}])
     monkeypatch.setitem(main.state, "db", SimpleNamespace())
     monkeypatch.setitem(main.state, "gen", SqlGenerator(AnthropicBackend("sys", "m", client=client)))
-    monkeypatch.setitem(main.state, "cache", None)
+    monkeypatch.setitem(main.state, "cache", cache)
     main.limiter.hits.clear()
     r = TestClient(main.app).post("/api/ask", json={"soru": soru})
     assert r.status_code == 200, r.text
@@ -225,6 +225,22 @@ def test_ask_hizmet_acigi(monkeypatch):
     _, calls = _acik_sohbet(monkeypatch, "İstanbul'da eczane açığı en büyük bölgeler",
                             {"tur": "hizmet_acigi", "kategori": "eczane", "ilce": "Kadıköy"})
     assert calls == [("eczane", None, "oran")]
+
+
+def test_analysis_example_is_cached(monkeypatch, tmp_path):
+    # Boş ekrandaki analiz örneği (sql yok, analiz var) önbelleğe girer; ikinci kez ne LLM'e ne analize gidilir.
+    from app.cache import AnswerCache
+    db = tmp_path / "istanbul.duckdb"
+    db.write_bytes(b"v1")
+    cache = AnswerCache(tmp_path / "cache", db, "prompt", main.UI_EXAMPLES)
+    soru = "Esenyurt'ta park açığı olan yerler"
+    assert soru in main.UI_EXAMPLES
+    analiz = {"tur": "hizmet_acigi", "kategori": "park", "ilce": "Esenyurt"}
+    first, calls = _acik_sohbet(monkeypatch, soru, analiz, cache)
+    assert calls == [("park", "Esenyurt", "oran")] and first["onbellek"] is False
+    second, calls = _acik_sohbet(monkeypatch, soru, analiz, cache)
+    assert calls == [] and second["onbellek"] is True
+    assert second["analiz"] == first["analiz"] and second["sonuc"] == first["sonuc"]
 
 
 @pytest.mark.parametrize("fmt", ["gpkg", "csv"])

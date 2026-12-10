@@ -47,10 +47,14 @@ EXAMPLES = [
 
 # Arayüzün boş durumundaki örnek kartlar (web/index.html → EXAMPLES). Bir test ikisinin aynı kaldığını denetler.
 UI_EXAMPLES = [
-    "İlçelere göre 10 bin kişiye düşen eczane sayısı",
     "Beşiktaş'ta metro istasyonuna 500 metreden yakın okullar",
+    "İlçelere göre 10 bin kişiye düşen eczane sayısı",
     "Taksim'e 1 km içindeki metro ve tramvay durakları",
     "Kadıköy iskelesine yürüyerek yol tarifi",
+    "Caferağa mahallesinin karnesi",
+    "Kadıköy'de yeni eczane nereye açılmalı?",
+    "Kadıköy'de kafeler nerede kümeleniyor?",
+    "Esenyurt'ta park açığı olan yerler",
 ]
 
 state: dict = {}
@@ -404,7 +408,8 @@ def ask(body: AskIn, request: Request):
             answer["referans"] = [{"ad": m["ad"], "tur": m["tur"], "mesafe_m": m["yaricap_m"],
                                    "geometry": {"type": "Point", "coordinates": [m["lon"], m["lat"]]}}]
     # Yalnızca gerçekten sonuç üreten cevaplar saklanır ("cevaplanamıyor" cevabı bir dahakine düzelebilir).
-    if cacheable and out.sql and out.result and out.result["row_count"] > 0:
+    # Analiz cevaplarında SQL yoktur; sonuçları (adaylar / hücreler) varsa onlar da saklanır.
+    if cacheable and (out.sql or out.analiz) and out.result and out.result["row_count"] > 0:
         cache.put(body.soru, answer)
     return answer
 

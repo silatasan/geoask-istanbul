@@ -218,16 +218,20 @@
   .meta, .intro .label { font-size: var(--fs-meta); font-weight: var(--fw-semi); color: var(--text-3);
     text-transform: uppercase; letter-spacing: .06em; }
   .intro .label { margin-bottom: var(--sp-2); }
-  #examples { display: grid; gap: var(--sp-2); }
-  .ex { display: grid; grid-template-columns: 1fr auto; align-items: end; column-gap: var(--sp-3); row-gap: var(--sp-1);
-    width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
-    padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-4); cursor: pointer; color: var(--text); box-shadow: var(--shadow-sm);
+  /* 8 örnek: iki sütun (her yetenek bir kart; panel kaydırmadan sığsın) */
+  #examples { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); }
+  .ex { display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto 1fr; align-items: start;
+    column-gap: var(--sp-2); row-gap: var(--sp-1); width: 100%; min-width: 0; text-align: left; background: var(--surface);
+    border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-2) var(--sp-3) var(--sp-3);
+    cursor: pointer; color: var(--text); box-shadow: var(--shadow-sm);
     transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease), transform var(--dur) var(--ease); }
   .ex:hover { border-color: var(--accent-line); background: var(--accent-soft); }
   .ex:active { transform: translateY(1px); }
-  .ex .k { grid-column: 1 / -1; font-size: var(--fs-meta); font-weight: var(--fw-semi); color: var(--accent);
-    text-transform: uppercase; letter-spacing: .06em; }
-  .ex .t { font-size: var(--fs-sm); font-weight: var(--fw-medium); line-height: 1.4; }
+  .ex .k { grid-column: 1; grid-row: 1; font-size: var(--fs-meta); font-weight: var(--fw-semi); color: var(--accent);
+    text-transform: uppercase; letter-spacing: .06em; align-self: center; }
+  .ex .go { grid-column: 2; grid-row: 1; line-height: 1; }
+  .ex .t { grid-column: 1 / -1; grid-row: 2; font-size: var(--fs-sm); font-weight: var(--fw-medium); line-height: 1.35;
+    overflow-wrap: anywhere; }
   .ex .go { color: var(--text-4); font-size: var(--fs-body); transition: color var(--dur) var(--ease), transform var(--dur) var(--ease); }
   .ex:hover .go { color: var(--accent); transform: translateX(2px); }
   .ex:hover .k { color: var(--accent-strong); }   /* açık turkuaz zeminde 4.5:1 üstü */
@@ -3356,12 +3360,16 @@ $("gis-copy").onclick = () => {
   }, () => { $("gis-copy").textContent = "Kopyalanamadı"; });
 };
 
-// Boş durumdaki 4 örnek: uygulamanın farklı yeteneklerini gösterir (nüfus oranı, mesafe, çevre, rota).
+// Boş durumdaki 8 örnek: her biri bir yeteneği gösterir (sorgular ve sunucudaki analizler).
 const EXAMPLES = [
-  ["Nüfusa oranla", "İlçelere göre 10 bin kişiye düşen eczane sayısı"],
   ["Mesafe filtresi", "Beşiktaş'ta metro istasyonuna 500 metreden yakın okullar"],
+  ["Nüfusa oranla", "İlçelere göre 10 bin kişiye düşen eczane sayısı"],
   ["Çevre taraması", "Taksim'e 1 km içindeki metro ve tramvay durakları"],
   ["Yol tarifi", "Kadıköy iskelesine yürüyerek yol tarifi"],
+  ["Mahalle karnesi", "Caferağa mahallesinin karnesi"],
+  ["Yer seçimi", "Kadıköy'de yeni eczane nereye açılmalı?"],
+  ["Kümelenme", "Kadıköy'de kafeler nerede kümeleniyor?"],
+  ["Hizmet açığı", "Esenyurt'ta park açığı olan yerler"],
 ];
 EXAMPLES.forEach(([k, q]) => {
   const b = el("button", "ex");
