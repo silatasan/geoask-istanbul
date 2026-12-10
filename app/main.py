@@ -247,6 +247,8 @@ def ask(body: AskIn, request: Request):
         metin = " ".join([body.soru] + [str(t.get(k) or "") for t in history for k in ("soru", "oneri")])
         if a.get("tur") == "sicak_nokta":
             return sicak_nokta_sohbet(kategori, ilce, str(a.get("olcu") or "").strip(), metin)
+        if a.get("tur") == "hizmet_acigi":
+            return sicak_nokta_sohbet(kategori, ilce, "", metin, acik=True)
         if merkez and not soruda_geciyor(merkez, metin):
             merkez = ""
         if merkez and ilce and katla(ilce) not in katla(metin):
@@ -292,14 +294,17 @@ def ask(body: AskIn, request: Request):
             params.update(merkez=res["merkez"]["ad"], yaricap_m=res["merkez"]["yaricap_m"])
         return params, res["sonuc"]
 
-    def sicak_nokta_sohbet(kategori: str, ilce: str, olcu: str, metin: str):
+    def sicak_nokta_sohbet(kategori: str, ilce: str, olcu: str, metin: str, acik: bool = False):
+        """Sıcak nokta (acik=False) ya da hizmet açığı (acik=True): ikisi de aynı kategori ve ilçe kurallarıyla."""
         kmetin = katla(metin)
         if kategori not in hotspot.KATEGORILER or not any(k in kmetin for k in hotspot.KATEGORILER[kategori][2]):
             # model kategori uydurmasın: kullanıcının yazdığı türlerden biri olmalı
             secenek = ", ".join(v[1] for v in hotspot.KATEGORILER.values())
-            raise AnalysisNeedsInput(f"sicak_nokta: kategori {kategori!r} not in the question",
-                                     f"Sıcak nokta analizini şu yer türleri için yapabiliyorum: {secenek}.",
-                                     "İstanbul'da eczanelerin sıcak noktaları", "Desteklenmeyen yer türü")
+            ad, ornek = (("Hizmet açığı", "İstanbul'da eczane açığı en büyük bölgeler") if acik
+                         else ("Sıcak nokta", "İstanbul'da eczanelerin sıcak noktaları"))
+            raise AnalysisNeedsInput(f"{'hizmet_acigi' if acik else 'sicak_nokta'}: kategori {kategori!r} not in "
+                                     "the question", f"{ad} analizini şu yer türleri için yapabiliyorum: {secenek}.",
+                                     ornek, "Desteklenmeyen yer türü")
         if ilce and katla(ilce) not in kmetin:
             ilce = ""  # ilçe soruda yoksa İstanbul geneli
         if olcu not in hotspot.OLCULER:
@@ -308,11 +313,12 @@ def ask(body: AskIn, request: Request):
             if not ilce:  # boş ilçe İstanbul geneli demek: model sorudaki ilçeyi atladıysa sunucu bulur
                 adlar = hotspot.sorudaki_ilceler(_sicak_verisi(), body.soru)
                 ilce = adlar[0] if len(adlar) == 1 else ""
-            res = sicak_nokta_calistir(kategori, ilce or None, olcu)
+            res = (hizmet_acigi_calistir(kategori, ilce or None) if acik
+                   else sicak_nokta_calistir(kategori, ilce or None, olcu))
         except AnalizHatasi as e:
             if e.durum == 503:
                 raise HTTPException(503, str(e)) from e
-            raise AnalysisError(f"Hot spot analysis failed: {e}. Use one of the categories "
+            raise AnalysisError(f"{'Service gap' if acik else 'Hot spot'} analysis failed: {e}. Use one of the categories "
                                 f"{', '.join(hotspot.KATEGORILER)} and an Istanbul district name, or an empty "
                                 "ilce for all of Istanbul.") from e
         analiz_sonucu.update(res)
@@ -512,11 +518,16 @@ def hizmet_acigi_api(request: Request, kategori: str = Query(max_length=40),
     client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?")
     analiz_limiter.check(client_ip.split(",")[0].strip())
     try:
-        ilce = (ilce or "").strip() or None
-        ilce_norm = state["db"].query("SELECT norm(?)", [ilce])[1][0][0] if ilce else None
-        return hotspot.hizmet_acigi(_sicak_verisi(), kategori, ilce, ilce_norm, arz)
+        return hizmet_acigi_calistir(kategori, ilce, arz)
     except AnalizHatasi as e:
         raise HTTPException(e.durum, str(e)) from e
+
+
+def hizmet_acigi_calistir(kategori: str, ilce: str | None, arz: str = "oran") -> dict:
+    """/api/hizmet-acigi, sohbet ve dışa aktarma için ortak giriş. AnalizHatasi fırlatabilir."""
+    ilce = (ilce or "").strip() or None
+    ilce_norm = state["db"].query("SELECT norm(?)", [ilce])[1][0][0] if ilce else None
+    return hotspot.hizmet_acigi(_sicak_verisi(), kategori, ilce, ilce_norm, arz)
 
 
 def _round_coords(c, nd=5):
@@ -554,9 +565,11 @@ def mahalle_sinirlari():
 
 class AnalizExportIn(BaseModel):
     """Analiz sonucunu dışa aktarmak için parametreler (sunucu analizi yeniden çalıştırır).
-    tur = yer_secimi (adaylar + hücreler) ya da sicak_nokta (tüm hücreler, olcu ile)."""
-    tur: Literal["yer_secimi", "sicak_nokta"] = "yer_secimi"
+    tur = yer_secimi (adaylar + hücreler), sicak_nokta (tüm hücreler, olcu ile) ya da hizmet_acigi (tüm
+    hücreler, arz ile)."""
+    tur: Literal["yer_secimi", "sicak_nokta", "hizmet_acigi"] = "yer_secimi"
     olcu: Literal["yogunluk", "nufus"] = "yogunluk"
+    arz: Literal["oran", "sayi"] = "oran"
     kategori: str = Field(max_length=40)
     ilce: str | None = Field(default=None, max_length=80)
     merkez: str | None = Field(default=None, max_length=120)
@@ -600,6 +613,8 @@ def export(body: ExportIn, request: Request):
         try:
             if a.tur == "sicak_nokta":
                 res = hotspot.disa_aktarim(sicak_nokta_calistir(a.kategori, a.ilce, a.olcu))
+            elif a.tur == "hizmet_acigi":
+                res = hotspot.acik_disa_aktarim(hizmet_acigi_calistir(a.kategori, a.ilce, a.arz))
             else:
                 res = disa_aktarim(yer_secimi_calistir(a.kategori, a.ilce, a.n,
                                                         agirliklar(a.w_talep, a.w_rekabet, a.w_erisim),

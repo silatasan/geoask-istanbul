@@ -50,7 +50,7 @@ def test_schema_has_analiz_with_categories():
     a = TOOL["input_schema"]["properties"]["analiz"]
     # kategori enum değil (yer seçimi ve sıcak nokta farklı kategori kümeleri kullanır); açıklamada listelenir
     assert all(k in a["properties"]["kategori"]["description"] for k in KATEGORILER)
-    assert a["properties"]["tur"]["enum"] == ["yer_secimi", "sicak_nokta"]
+    assert a["properties"]["tur"]["enum"] == ["yer_secimi", "sicak_nokta", "hizmet_acigi"]
     assert "analiz" not in TOOL["input_schema"]["required"]
 
 
@@ -105,7 +105,7 @@ def test_gemini_analysis_instead_of_sql():
     out = SqlGenerator(be).ask("Esenyurt'ta market açmak için en uygun yerler", _no_sql, analyze=_analyze_ok(seen))
     assert out.analiz == {"tur": "yer_secimi", "kategori": "market", "ilce": "Esenyurt"} and out.sql is None
     props = seen_http[0]["tools"][0]["function"]["parameters"]["properties"]
-    assert props["analiz"]["properties"]["tur"]["enum"] == ["yer_secimi", "sicak_nokta"]
+    assert props["analiz"]["properties"]["tur"]["enum"] == ["yer_secimi", "sicak_nokta", "hizmet_acigi"]
 
 
 def test_gemini_analiz_as_json_string_and_feedback():

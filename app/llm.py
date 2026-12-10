@@ -193,18 +193,30 @@ SITE SELECTION (analiz)
 - Questions about EXISTING places ("Kadıköy'deki eczaneler", "eczanesi az mahalleler") stay normal SQL.
 
 HOT SPOTS (analiz)
-- Questions about where places of one kind are statistically clustered, or where they are scarce / insufficient
-  relative to population ("İstanbul'da kafelerin sıcak noktaları", "eczanelerin kümelendiği yerler",
-  "Esenyurt'ta parklar nüfusa göre nerede yetersiz", "soğuk noktalar") are answered by the server's hot spot
-  analysis (Getis-Ord Gi* on H3 hexagons with FDR correction, plus global Moran's I), not by SQL. Set
-  analiz = {{"tur": "sicak_nokta", "kategori": <category>, "ilce": <district as written, or "" for all of
-  Istanbul>, "olcu": "yogunluk" | "nufus"}} and sql = "". Categories: {hotspot_categories}.
-- olcu = "nufus" when the user relates the places to population (nüfusa göre, kişi başına, yetersiz, yeterli);
-  otherwise "yogunluk" (number of places per hexagon).
+- Questions about where places of one kind are statistically clustered ("İstanbul'da kafelerin sıcak
+  noktaları", "eczanelerin kümelendiği yerler", "soğuk noktalar", "nüfusa göre eczane sıcak noktaları") are
+  answered by the server's hot spot analysis (Getis-Ord Gi* on H3 hexagons with FDR correction, plus global
+  Moran's I), not by SQL. Set analiz = {{"tur": "sicak_nokta", "kategori": <category>, "ilce": <district as
+  written, or "" for all of Istanbul>, "olcu": "yogunluk" | "nufus"}} and sql = "". Categories:
+  {hotspot_categories}.
+- olcu = "nufus" when the user relates the places to population (nüfusa göre, kişi başına); otherwise
+  "yogunluk" (number of places per hexagon).
 - Explanation: 1–2 sentences saying that a hot spot is a statistically significant cluster of high values, not
   just a dense area, and that a cold spot is a cluster of low values. The server writes the findings and replaces
   baslik; leave oneri empty. Do not state numbers or neighbourhood names yourself.
 - Plain counts or rankings ("en çok kafeye sahip 10 mahalle", "eczanesi az mahalleler") stay normal SQL.
+
+SERVICE GAPS (analiz)
+- Questions about where places of one kind are insufficient, missing or lacking for the people living there
+  ("İstanbul'da eczane açığı en büyük bölgeler", "Esenyurt'ta park açığı", "Kadıköy'de nerede kafe eksik",
+  "parklar nerede yetersiz", "hangi bölgelerde sağlık merkezi ihtiyacı var") are answered by the server's
+  service gap analysis (bivariate local Moran: population in the surrounding ring vs. places per 10,000 people),
+  not by SQL. Set analiz = {{"tur": "hizmet_acigi", "kategori": <category>, "ilce": <district as written, or
+  "" for all of Istanbul>}} and sql = "". Same categories as hot spots.
+- Explanation: 1–2 sentences: a service gap is an area where many people live but, relative to that population,
+  there are significantly few places of this kind nearby. The server writes the findings and replaces baslik;
+  leave oneri empty. Do not state numbers or neighbourhood names yourself.
+- "Where should a new X be opened" stays site selection (yer_secimi), not a service gap.
 
 CONVERSATION CONTEXT
 - The user message may start with a <gecmis> block: earlier turns of this conversation, oldest first
@@ -372,16 +384,18 @@ TOOL = {
             "analiz": {
                 "type": "object",
                 "description": "Only for 'where should a new X be opened in district Y' questions (tur = "
-                               "yer_secimi) and hot spot / clustering questions (tur = sicak_nokta): the server runs "
-                               "its analysis instead of SQL (then sql = \"\"). Omit otherwise.",
+                               "yer_secimi), hot spot / clustering questions (tur = sicak_nokta) and service gap "
+                               "questions: where X is insufficient / missing / lacking (tur = hizmet_acigi): the "
+                               "server runs its analysis instead of SQL (then sql = \"\"). Omit otherwise.",
                 "properties": {
-                    "tur": {"type": "string", "enum": ["yer_secimi", "sicak_nokta"]},
+                    "tur": {"type": "string", "enum": ["yer_secimi", "sicak_nokta", "hizmet_acigi"]},
                     "kategori": {"type": "string",
                                  "description": "poi.kategori value. yer_secimi: " + ", ".join(SITE_CATEGORIES)
-                                                + ". sicak_nokta: " + ", ".join(HOTSPOT_CATEGORIES) + "."},
+                                                + ". sicak_nokta and hizmet_acigi: " + ", ".join(HOTSPOT_CATEGORIES)
+                                                + "."},
                     "olcu": {"type": "string", "enum": ["yogunluk", "nufus"],
                              "description": "sicak_nokta only: 'nufus' if the user relates the places to population "
-                                            "(nüfusa göre, kişi başına, yetersiz, yeterli), otherwise 'yogunluk'."},
+                                            "(nüfusa göre, kişi başına), otherwise 'yogunluk'."},
                     "ilce": {"type": "string", "description": "District name as the user wrote it; empty if the "
                                                               "user named none."},
                     "merkez": {"type": "string",
@@ -416,7 +430,7 @@ class AskResult:
     analiz: dict | None = None  # sunucu analizi çalıştıysa parametreleri ({tur, kategori, ilce[, merkez, yaricap_m]})
 
 
-ANALIZ_TURLERI = ("yer_secimi", "sicak_nokta")
+ANALIZ_TURLERI = ("yer_secimi", "sicak_nokta", "hizmet_acigi")
 
 
 def _analiz_arg(value) -> dict | None:

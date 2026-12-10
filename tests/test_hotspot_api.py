@@ -124,8 +124,10 @@ def test_schema_and_prompt():
     assert "sicak_nokta" in a["properties"]["tur"]["enum"] and a["properties"]["olcu"]["enum"] == list(hs.OLCULER)
     assert all(k in a["properties"]["kategori"]["description"] for k in hs.KATEGORILER)
     p = build_system_prompt("SCHEMA")
-    assert "HOT SPOTS" in p and "toplanma_alani" in p
+    assert "HOT SPOTS" in p and "SERVICE GAPS" in p and "toplanma_alani" in p
+    assert "hizmet_acigi" in a["properties"]["tur"]["enum"]
     assert _analiz_arg({"tur": " sicak_nokta ", "kategori": "kafe"})["tur"] == "sicak_nokta"
+    assert _analiz_arg({"tur": "hizmet_acigi", "kategori": "park"})["tur"] == "hizmet_acigi"
     assert _analiz_arg({"tur": "baska"}) is None
 
 
@@ -185,6 +187,57 @@ def test_ask_sicak_nokta_atlanan_ilce(monkeypatch):
     _, calls, _ = _sohbet(monkeypatch, "Kadıköy'de kafelerin sıcak noktaları",
                           {"tur": "sicak_nokta", "kategori": "kafe", "ilce": ""})
     assert calls == [("kafe", "Kadıköy", "yogunluk")]
+
+
+def _acik_sohbet(monkeypatch, soru, analiz):
+    calls = []
+
+    def fake(kategori, ilce, arz="oran"):
+        calls.append((kategori, ilce, arz))
+        return {"tur": "hizmet_acigi", "kategori": kategori, "ilce": ilce, "baslik": "Hizmet açığı: park (Esenyurt)",
+                "oneri": "Esenyurt X Mahallesi'nin karnesi", "ozet": "Özet.",
+                "istek": {"tur": "hizmet_acigi", "kategori": kategori, "ilce": ilce, "arz": arz},
+                "sonuc": {"columns": ["sinif"], "rows": [{"sinif": "acik"}], "row_count": 1, "truncated": False,
+                          "geojson": None}}
+
+    monkeypatch.setattr(main, "hizmet_acigi_calistir", fake)
+    monkeypatch.setattr(main, "sicak_nokta_calistir", lambda *a, **k: pytest.fail("sıcak noktaya gitmemeli"))
+    monkeypatch.setattr(main, "_sicak_verisi", lambda: _ILCELER)
+    client = FakeAnthropic([{"sql": "", "explanation": "Açığa baktım.", "baslik": "Model", "analiz": analiz}])
+    monkeypatch.setitem(main.state, "db", SimpleNamespace())
+    monkeypatch.setitem(main.state, "gen", SqlGenerator(AnthropicBackend("sys", "m", client=client)))
+    monkeypatch.setitem(main.state, "cache", None)
+    main.limiter.hits.clear()
+    r = TestClient(main.app).post("/api/ask", json={"soru": soru})
+    assert r.status_code == 200, r.text
+    return r.json(), calls
+
+
+def test_ask_hizmet_acigi(monkeypatch):
+    d, calls = _acik_sohbet(monkeypatch, "Esenyurt'ta park açığı",
+                            {"tur": "hizmet_acigi", "kategori": "park", "ilce": "Esenyurt"})
+    assert calls == [("park", "Esenyurt", "oran")]
+    assert d["analiz"]["tur"] == "hizmet_acigi" and d["baslik"] == "Hizmet açığı: park (Esenyurt)"
+    assert d["oneri"] == "Esenyurt X Mahallesi'nin karnesi" and d["sonuc"]["row_count"] == 1
+    # model ilçeyi atladı: sorudaki tek ilçe kullanılır; soruda olmayan ilçe atılır
+    _, calls = _acik_sohbet(monkeypatch, "Kadıköy'de nerede kafe eksik", {"tur": "hizmet_acigi", "kategori": "kafe"})
+    assert calls == [("kafe", "Kadıköy", "oran")]
+    _, calls = _acik_sohbet(monkeypatch, "İstanbul'da eczane açığı en büyük bölgeler",
+                            {"tur": "hizmet_acigi", "kategori": "eczane", "ilce": "Kadıköy"})
+    assert calls == [("eczane", None, "oran")]
+
+
+@pytest.mark.parametrize("fmt", ["gpkg", "csv"])
+def test_export_hizmet_acigi(istemci, fmt):
+    analiz = {"tur": "hizmet_acigi", "kategori": "eczane", "ilce": "Deneme"}
+    n = istemci.get("/api/hizmet-acigi", params={"kategori": "eczane", "ilce": "Deneme"}).json()["hucre_sayisi"]
+    r = istemci.post("/api/export", json={"format": fmt, "ad": "deneme", "analiz": analiz})
+    assert r.status_code == 200, r.text
+    if fmt == "csv":
+        lines = r.content.decode("utf-8-sig").strip().splitlines()
+        assert len(lines) == n + 1 and lines[0].split(";")[:len(hs.ACIK_KOLONLAR)] == list(hs.ACIK_KOLONLAR)
+    else:
+        assert r.content[:16] == b"SQLite format 3\x00"
 
 
 def test_ask_sicak_nokta_uydurma_kategori(monkeypatch):

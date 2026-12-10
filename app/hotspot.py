@@ -463,6 +463,19 @@ def disa_aktarim(cevap: dict) -> dict:
             "truncated": False, "geojson": {"type": "FeatureCollection", "features": features}}
 
 
+ACIK_KOLONLAR = ("h3", "sinif", "sinif_ad", "talep", "arz", "arz_10b", "nufus", "sayi", "I", "p", "p_fdr",
+                 "mahalle", "ilce")
+
+
+def acik_disa_aktarim(cevap: dict) -> dict:
+    """Hizmet açığı dışa aktarma: analizdeki tüm hücreler (anlamsızlar dahil) tek katman."""
+    fc = cevap["sonuc"]["geojson"]
+    features = [{**f, "properties": {c: f["properties"][c] for c in ACIK_KOLONLAR}} for f in fc["features"]]
+    return {"columns": list(ACIK_KOLONLAR), "rows": [f["properties"] for f in features],
+            "row_count": len(features), "truncated": False,
+            "geojson": {"type": "FeatureCollection", "features": features}}
+
+
 def sorudaki_ilceler(veri: SicakVeri, metin: str) -> list[str]:
     """Metinde (katla() edilmiş) kelime başında geçen ilçe adları: "Kadıköy'de", "Esenyurt'taki", "kadikoyde".
     Boş ilçe İstanbul geneli demek olduğundan, modelin atladığı ilçe sunucuda buradan bulunur."""
