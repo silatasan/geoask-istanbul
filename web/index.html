@@ -1712,7 +1712,7 @@ function renderCard(st) {
   renderList(st);
   renderLegend(st);
   $("card-dl").textContent = "";
-  $("card-dl").appendChild(st.analiz ? exportMenu(ysExportData(st.data), { server: false }) : exportMenu(st.data));
+  $("card-dl").appendChild(st.analiz ? exportMenu(ysExportData(st.data)) : exportMenu(st.data));
 }
 
 /* ---------------- dışa aktarma ---------------- */
@@ -1737,8 +1737,9 @@ async function exportServer(data, format, btn, note, crs = "EPSG:4326") {
   note.className = "dl-note";
   note.textContent = "hazırlanıyor…";
   try {
+    const src = data.exportAnaliz ? { analiz: data.exportAnaliz } : { sql: data.sql };
     const r = await fetch("/api/export", { method: "POST", headers: { "Content-Type": "application/json" },
-                                           body: JSON.stringify({ sql: data.sql, format, ad: stem, crs }) });
+                                           body: JSON.stringify({ ...src, format, ad: stem, crs }) });
     if (!r.ok) {
       let msg = `Dışa aktarılamadı (${r.status}).`;
       try { const j = await r.json(); msg = (j.detail && (j.detail.mesaj || j.detail)) || msg; } catch (e) { /* düz metin */ }
@@ -1754,10 +1755,12 @@ async function exportServer(data, format, btn, note, crs = "EPSG:4326") {
   }
 }
 
-// server=false: yalnızca tarayıcıda üretilen biçimler (GeoJSON, CSV); SQL'i olmayan veriler için (ör. karne).
+// server=false: yalnızca tarayıcıda üretilen biçimler (GeoJSON, CSV); sunucuda yeniden üretilemeyen veriler için
+// (ör. karne). Sunucu kaynağı: sorgunun SQL'i ya da yer seçimi parametreleri (exportAnaliz).
 function exportMenu(data, { server = true } = {}) {
   const res = data.sonuc;
   const geo = !!(res && res.geojson && res.geojson.features.length);
+  const kaynak = !!(data.sql || data.exportAnaliz);
   const box = el("details", "dl");
   const sum = el("summary");
   sum.innerHTML = ICON_DL;
@@ -1768,7 +1771,7 @@ function exportMenu(data, { server = true } = {}) {
   // Koordinat sistemi: yalnızca sunucuda üretilen dosyalar için (SQL'i olan sonuçlar). Varsayılan WGS84.
   let crs = "EPSG:4326";
   const info = el("div", "dl-info");
-  if (server && geo && data.sql) {
+  if (server && geo && kaynak) {
     const lab = el("label", "dl-crs");
     lab.appendChild(el("span", null, "Koordinat sistemi"));
     const sel = el("select");
@@ -1809,9 +1812,10 @@ function exportMenu(data, { server = true } = {}) {
         ? saveBlob(new Blob([GeoExport.toCSV(res)], { type: "text/csv;charset=utf-8" }), `${GeoExport.fileStem(data)}-wgs84.csv`)
         : exportServer(data, "csv", b, note, crs)));
   if (server) {
-    add("Shapefile", "ArcGIS Pro / QGIS için .zip (her geometri tipi ayrı katman)", geo && !!data.sql,
+    const katman = data.exportAnaliz ? "adaylar ve hücreler ayrı katman" : "her geometri tipi ayrı katman";
+    add("Shapefile", `ArcGIS Pro / QGIS için .zip (${katman})`, geo && kaynak,
         (b) => exportServer(data, "shp", b, note, crs));
-    add("GeoPackage", "ArcGIS Pro / QGIS için tek dosya (.gpkg)", geo && !!data.sql,
+    add("GeoPackage", `ArcGIS Pro / QGIS için tek dosya (.gpkg; ${katman})`, geo && kaynak,
         (b) => exportServer(data, "gpkg", b, note, crs));
   }
   opts.appendChild(note);
@@ -2065,7 +2069,7 @@ async function ysYenile(t, w, note) {
     t.state = st;
     t.ysList.replaceWith((t.ysList = ysAdayListesi(st)));
     if (t.summaryEl) t.summaryEl.textContent = ysSummary(st);
-    t.ysDl.replaceWith((t.ysDl = exportMenu(ysExportData(t.data), { server: false })));
+    t.ysDl.replaceWith((t.ysDl = exportMenu(ysExportData(t.data))));
     if (wasCurrent) draw(st, { fit: false });   // harita görünümü korunur, yalnızca boyama ve adaylar değişir
     note.textContent = "";
   } catch (e) {
@@ -2075,12 +2079,13 @@ async function ysYenile(t, w, note) {
   }
 }
 
-// İndir: adaylar (nokta) + tüm hücreler (altıgen) tek sonuçta; "katman" kolonu ayırır. GeoJSON ve CSV
-// tarayıcıda üretilir (Shapefile / GeoPackage sunucuda SQL'den üretildiği için bu sonuçta yok).
+// İndir: adaylar (nokta) + tüm hücreler (altıgen) tek sonuçta; "katman" kolonu ayırır. GeoJSON ve WGS84 CSV
+// tarayıcıda üretilir. Shapefile, GeoPackage ve projeksiyonlu CSV'yi sunucu aynı parametrelerle analizi yeniden
+// çalıştırarak üretir (app/site_selection.py disa_aktarim; kolonlar burayla aynı).
 function ysExportData(data) {
   const a = data.analiz;
-  const aday = data.sonuc.geojson.features.map((f) => ({ type: "Feature", geometry: f.geometry,
-    properties: { katman: "aday", h3: null, ...f.properties } }));
+  const aday = data.sonuc.geojson.features.map((f, i) => ({ type: "Feature", geometry: f.geometry,
+    properties: { katman: "aday", ...f.properties, h3: (a.adaylar[i] || {}).h3 || null } }));
   const hucre = a.hucreler.features.map((f) => ({ type: "Feature", geometry: f.geometry, properties: {
     katman: "hucre", h3: f.properties.h3, sira: f.properties.sira, mahalle: null, skor: f.properties.skor,
     nufus_500m: f.properties.talep_500, en_yakin_rakip_m: f.properties.rakip_m, rakip_500m: f.properties.rakip_500,
@@ -2088,7 +2093,10 @@ function ysExportData(data) {
   const features = [...aday, ...hucre];
   const columns = ["katman", "sira", "mahalle", "skor", "nufus_500m", "en_yakin_rakip_m", "rakip_500m", "rayli_m",
                    "otobus_m", "gerekce", "h3"];
-  return { ...data, deger_etiketi: null, sonuc: { columns, rows: features.map((f) => f.properties),
+  const w = a.agirlik || {};
+  return { ...data, sql: null, deger_etiketi: null,
+    exportAnaliz: { kategori: a.kategori, ilce: a.ilce, n: a.n, w_talep: w.talep, w_rekabet: w.rekabet, w_erisim: w.erisim },
+    sonuc: { columns, rows: features.map((f) => f.properties),
     row_count: features.length, truncated: false, geojson: { type: "FeatureCollection", features } } };
 }
 
@@ -2643,7 +2651,7 @@ function renderSuccess(t, data) {
     chip.onclick = () => (isRouteText(oneri) && hasResults(t) ? routeWithNote(t, oneri) : ask(oneri));
     node.appendChild(chip);
   }
-  if (data.analiz && res && res.rows.length) node.appendChild(t.ysDl = exportMenu(ysExportData(data), { server: false }));
+  if (data.analiz && res && res.rows.length) node.appendChild(t.ysDl = exportMenu(ysExportData(data)));
   else if (res && res.rows.length) node.appendChild(exportMenu(data));
   // Cevap panele sığmıyorsa başından göster (özet satırı görünsün), sığıyorsa sonuna kaydır.
   const tall = t.node.getBoundingClientRect().height > $("thread").clientHeight;

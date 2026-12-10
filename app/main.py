@@ -26,7 +26,7 @@ from .llm import (HISTORY_LIMITS, HISTORY_MAX_TURNS, SIMILAR_MIN, AskFailed, LLM
 from .schema import build_schema_text
 from .scorecard import karne
 from .site_selection import (KATEGORILER, VARSAYILAN_AGIRLIK, AnalizHatasi, HucreVerisi, agirliklar,
-                             bulunma_eki, katla, soru_uyumu)
+                             bulunma_eki, disa_aktarim, katla, soru_uyumu)
 from .site_selection import score as site_score
 
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
@@ -403,11 +403,28 @@ def mahalle_sinirlari():
                      headers={"Cache-Control": "public, max-age=3600"})
 
 
+class AnalizExportIn(BaseModel):
+    """Yer seçimi sonucunu dışa aktarmak için analiz parametreleri (sunucu analizi yeniden çalıştırır)."""
+    kategori: str = Field(max_length=40)
+    ilce: str = Field(max_length=80)
+    n: int = Field(10, ge=1, le=50)
+    w_talep: float | None = None
+    w_rekabet: float | None = None
+    w_erisim: float | None = None
+
+
 class ExportIn(BaseModel):
-    sql: str = Field(min_length=1, max_length=20000)
+    sql: str | None = Field(default=None, min_length=1, max_length=20000)
+    analiz: AnalizExportIn | None = None  # sql yerine: yer seçimi (adaylar + hücreler, iki katman)
     format: Literal["shp", "gpkg", "csv"]
     ad: str | None = Field(default=None, max_length=200)  # dosya adı kökü; sunucuda yeniden temizlenir
     crs: Literal["EPSG:4326", "EPSG:32635", "EPSG:5254", "EPSG:5253"] = "EPSG:4326"
+
+    @model_validator(mode="after")
+    def _tek_kaynak(self):
+        if (self.sql is None) == (self.analiz is None):
+            raise ValueError("sql ya da analiz alanlarından tam olarak biri verilmeli")
+        return self
 
 
 EXPORT_TYPES = {"shp": ("application/zip", "zip"), "gpkg": ("application/geopackage+sqlite3", "gpkg"),
@@ -417,15 +434,26 @@ EXPORT_TYPES = {"shp": ("application/zip", "zip"), "gpkg": ("application/geopack
 @app.post("/api/export")
 def export(body: ExportIn, request: Request):
     """Sonucu Shapefile (zip), GeoPackage ya da CSV olarak, seçilen koordinat sisteminde döndürür. SQL istemciden
-    gelir: güvenilmez, guard'dan geçer ve /api/ask ile aynı satır limiti, zaman aşımı ve rate limit uygulanır."""
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?")
-    limiter.check(client_ip.split(",")[0].strip())
+    gelir: güvenilmez, guard'dan geçer ve /api/ask ile aynı satır limiti, zaman aşımı ve rate limit uygulanır.
+    sql yerine analiz verilirse yer seçimi /api/yer-secimi ile aynı kurallarla yeniden çalıştırılır; Shapefile ve
+    GeoPackage'da adaylar ve hücreler ayrı katmandır."""
+    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?").split(",")[0].strip()
 
     t0 = time.perf_counter()
-    try:
-        res = state["db"].run(validate(body.sql))
-    except RecoverableError as e:
-        raise HTTPException(422, {"mesaj": f"Sorgu dışa aktarılamadı: {e}"}) from e
+    if body.analiz is not None:
+        analiz_limiter.check(client_ip)
+        a = body.analiz
+        try:
+            res = disa_aktarim(yer_secimi_calistir(a.kategori, a.ilce, a.n,
+                                                    agirliklar(a.w_talep, a.w_rekabet, a.w_erisim)))
+        except AnalizHatasi as e:
+            raise HTTPException(e.durum, {"mesaj": str(e)}) from e
+    else:
+        limiter.check(client_ip)
+        try:
+            res = state["db"].run(validate(body.sql))
+        except RecoverableError as e:
+            raise HTTPException(422, {"mesaj": f"Sorgu dışa aktarılamadı: {e}"}) from e
 
     stem = crs_stem(safe_stem(body.ad), body.crs)
     try:
@@ -433,12 +461,13 @@ def export(body: ExportIn, request: Request):
             data = to_csv(res, body.crs)
         else:
             fn = to_shapefile_zip if body.format == "shp" else to_geopackage
-            data = fn(res["geojson"], res["columns"], stem, body.crs)
+            data = fn(res["geojson"], res["columns"], stem, body.crs, layers=res.get("layers"))
     except ExportError as e:
         raise HTTPException(422, {"mesaj": str(e)}) from e
 
     # Loga SQL yazılmaz: kullanıcı konumunun koordinatlarını içerebilir.
     _log({"export": body.format, "crs": body.crs, "rows": res["row_count"], "truncated": res["truncated"],
+          **({"analiz": body.analiz.kategori} if body.analiz else {}),
           "ms": round((time.perf_counter() - t0) * 1000)})
     media, ext = EXPORT_TYPES[body.format]
     filename = f"{stem}.{ext}"

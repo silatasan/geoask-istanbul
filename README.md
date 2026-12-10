@@ -163,6 +163,13 @@ candidates do not cluster. Each candidate has a reason line (*"500 m içinde 12.
 640 m · metroya 220 m"*). On the map, all cells are drawn as a choropleth with the existing places faded and
 the candidates numbered; three sliders change the weights and re-run only `/api/yer-secimi`.
 
+**Download.** The İndir menu offers the same formats and coordinate systems as for query results. GeoJSON and
+CSV hold the candidates and all cells in one table with a `katman` column (`aday` / `hucre`); Shapefile and
+GeoPackage write them as two layers (`…_aday` points, `…_hucre` hexagons). For the server-made files the
+browser sends the analysis parameters with the current slider weights instead of SQL
+(`POST /api/export {analiz: {kategori, ilce, n, w_talep, w_rekabet, w_erisim}, format, crs}`), and the server
+re-runs the analysis with the same rules and rate limit as `/api/yer-secimi`.
+
 **Method check** (`python scripts/07_validate_site_selection.py`). If the score measures something real,
 existing places should sit in cells that score high on demand and access. Each district was scored for every
 category, every existing place was mapped to the candidate cell it lies in, and the mean score of those cells

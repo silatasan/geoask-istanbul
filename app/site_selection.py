@@ -501,3 +501,29 @@ def aday_tablosu(res: dict) -> dict:
                          "properties": row})
     return {"columns": list(TABLO_KOLONLARI), "rows": rows, "row_count": len(rows), "truncated": False,
             "geojson": {"type": "FeatureCollection", "features": features}}
+
+
+# Dışa aktarma (İndir): adaylar (nokta) + tüm hücreler (altıgen). Shapefile / GeoPackage'da iki ayrı katman;
+# CSV / GeoJSON'da tek tablo, "katman" kolonu ayırır (web/index.html ysExportData ile aynı kolonlar).
+DISA_KOLONLAR = ("katman",) + TABLO_KOLONLARI + ("h3",)
+HUCRE_KOLONLARI = ("sira", "skor", "nufus_500m", "en_yakin_rakip_m", "rakip_500m", "h3")
+
+
+def disa_aktarim(res: dict) -> dict:
+    """score() sonucu → {columns, rows, row_count, truncated, geojson, layers}. layers: export.named_layers girdisi."""
+    aday = [{"type": "Feature", "geometry": f["geometry"],
+             "properties": {"katman": "aday", **f["properties"], "h3": a["h3"]}}
+            for f, a in zip(res["sonuc"]["geojson"]["features"], res["adaylar"])]
+    hucre = []
+    for f in res["hucreler"]["features"]:
+        p = f["properties"]
+        props = dict.fromkeys(DISA_KOLONLAR)
+        props.update(katman="hucre", sira=p["sira"], skor=p["skor"], nufus_500m=p["talep_500"],
+                     en_yakin_rakip_m=p["rakip_m"], rakip_500m=p["rakip_500"], h3=p["h3"])
+        hucre.append({"type": "Feature", "geometry": f["geometry"], "properties": props})
+    features = aday + hucre
+    fc = lambda feats: {"type": "FeatureCollection", "features": feats}  # noqa: E731
+    return {"columns": list(DISA_KOLONLAR), "rows": [f["properties"] for f in features],
+            "row_count": len(features), "truncated": False, "geojson": fc(features),
+            "layers": {"aday": (fc(aday), list(TABLO_KOLONLARI) + ["h3"]),
+                       "hucre": (fc(hucre), list(HUCRE_KOLONLARI))}}

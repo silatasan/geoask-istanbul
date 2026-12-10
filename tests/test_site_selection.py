@@ -180,3 +180,58 @@ def test_api(mini, monkeypatch):
     assert c.get("/api/yer-secimi", params={"kategori": "eczane", "ilce": "Deneme", "n": 0}).status_code == 422
     assert c.get("/api/yer-secimi", params={"kategori": "eczane", "ilce": "Deneme",
                                             "w_talep": 0, "w_rekabet": 0, "w_erisim": 0}).status_code == 400
+
+
+def test_api_export(mini, monkeypatch, tmp_path):
+    """Yer seçimi sonucu Shapefile / GeoPackage (adaylar + hücreler ayrı katman) ve projeksiyonlu CSV olarak."""
+    import io
+    import zipfile
+
+    import pyogrio
+    from fastapi.testclient import TestClient
+
+    from app import main
+    con, _ = mini
+    monkeypatch.setitem(main.state, "db", _DB(con))
+    main.analiz_limiter.hits.clear()
+    c = TestClient(main.app)
+    params = {"kategori": "eczane", "ilce": "Deneme", "n": 2, "w_talep": 0.6667, "w_rekabet": 0, "w_erisim": 0.3333}
+    ys = c.get("/api/yer-secimi", params=params).json()
+
+    def post(fmt, crs="EPSG:4326", **kw):
+        return c.post("/api/export", json={"format": fmt, "crs": crs, "ad": "deneme-eczane", **kw})
+
+    r = post("shp", "EPSG:5254", analiz=params)
+    assert r.status_code == 200, r.text
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    names = set(z.namelist())
+    assert {"deneme-eczane-tm30_aday.shp", "deneme-eczane-tm30_hucre.shp", "alanlar.txt"} <= names
+    z.extractall(tmp_path)
+    aday = pyogrio.read_dataframe(tmp_path / "deneme-eczane-tm30_aday.shp")
+    hucre = pyogrio.read_dataframe(tmp_path / "deneme-eczane-tm30_hucre.shp")
+    assert list(aday["sira"]) == [a["sira"] for a in ys["adaylar"]]      # aynı parametre → aynı adaylar
+    assert list(aday["h3"]) == [a["h3"] for a in ys["adaylar"]]
+    assert "gerekce" in aday.columns and "gerekce" not in hucre.columns
+    assert len(hucre) == ys["hucre_sayisi"] and set(hucre.geom_type) == {"Polygon"}
+    assert "TM30" in aday.crs.to_wkt() or aday.crs.to_epsg() == 5254
+    assert aday.geometry.x.min() > 100000                                   # metre, derece değil
+
+    r = post("gpkg", "EPSG:32635", analiz=params)
+    assert r.status_code == 200, r.text
+    p = tmp_path / "s.gpkg"
+    p.write_bytes(r.content)
+    layers = dict(pyogrio.list_layers(p))
+    assert set(layers) == {"deneme-eczane-utm35n_aday", "deneme-eczane-utm35n_hucre"}
+    assert pyogrio.read_info(p, layer="deneme-eczane-utm35n_aday")["crs"] == "EPSG:32635"
+
+    r = post("csv", "EPSG:5254", analiz=params)
+    assert r.status_code == 200, r.text
+    lines = r.content.decode("utf-8-sig").splitlines()
+    assert lines[0].split(";")[:2] == ["katman", "sira"] and lines[0].endswith("x;y;wkt")
+    assert sum(ln.startswith("aday;") for ln in lines) == len(ys["adaylar"])
+    assert sum(ln.startswith("hucre;") for ln in lines) == ys["hucre_sayisi"]
+
+    assert post("shp", analiz={**params, "ilce": "Yok"}).status_code == 404
+    assert post("shp", analiz={**params, "w_talep": 0, "w_erisim": 0}).status_code == 400
+    assert post("shp").status_code == 422                                   # sql de analiz de yok
+    assert post("shp", sql="SELECT 1", analiz=params).status_code == 422    # ikisi birden

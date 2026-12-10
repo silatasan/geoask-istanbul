@@ -117,21 +117,51 @@ def split_by_geometry(fc: dict, columns: list[str]) -> dict[str, gpd.GeoDataFram
     return out
 
 
+def named_layers(layers: dict[str, tuple[dict, list[str]]]) -> dict[str, gpd.GeoDataFrame]:
+    """{katman adı: (FeatureCollection, kolonlar)} → {katman adı: GeoDataFrame}. Her katman tek geometri ailesi
+    olmalı (ör. yer seçimi: aday noktaları + hücre altıgenleri). Boş katmanlar atlanır."""
+    out = {}
+    for name, (fc, cols) in layers.items():
+        feats = [f for f in fc.get("features", []) if FAMILY.get((f.get("geometry") or {}).get("type"))]
+        if not feats:
+            continue
+        gdf = gpd.GeoDataFrame.from_features(feats, crs=CRS)
+        for c in cols:
+            if c not in gdf.columns:
+                gdf[c] = None
+        out[name] = gdf[list(cols) + ["geometry"]]
+    if not out:
+        raise ExportError("Bu sonuçta dışa aktarılacak geometri yok.")
+    return out
+
+
+def _family(gdf: gpd.GeoDataFrame) -> str:
+    return FAMILY.get(gdf.geom_type.iloc[0], "")
+
+
 def _write(gdf: gpd.GeoDataFrame, path: Path, driver: str, layer: str, **kw):
     types = set(gdf.geom_type)
     mixed = len(types) > 1  # ör. Polygon + MultiPolygon: hepsi Multi'ye yükseltilir
     pyogrio.write_dataframe(gdf, path, layer=layer, driver=driver, promote_to_multi=True if mixed else None, **kw)
 
 
-def to_shapefile_zip(fc: dict, columns: list[str], stem: str, crs: str = CRS) -> bytes:
+def _groups(fc, columns, layers):
+    """layers verilmişse adlı katmanlar (her biri ayrı dosya/katman), yoksa geometri ailesine göre bölme."""
+    if layers:
+        return named_layers(layers), True
     groups = split_by_geometry(fc, columns)
+    return groups, len(groups) > 1
+
+
+def to_shapefile_zip(fc: dict, columns: list[str], stem: str, crs: str = CRS,
+                     layers: dict[str, tuple[dict, list[str]]] | None = None) -> bytes:
+    groups, multi = _groups(fc, columns, layers)
     names = shp_field_names(columns)
-    multi = len(groups) > 1
     buf = io.BytesIO()
     with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        layers = []
-        for fam, gdf in groups.items():
-            layer = f"{stem}_{fam}" if multi else stem
+        written = []
+        for key, gdf in groups.items():
+            layer = f"{stem}_{key}" if multi else stem
             path = Path(tmp) / f"{layer}.shp"
             _write(reproject(gdf, crs).rename(columns=names), path, "ESRI Shapefile", layer, encoding="UTF-8")
             cpg = path.with_suffix(".cpg")
@@ -139,8 +169,8 @@ def to_shapefile_zip(fc: dict, columns: list[str], stem: str, crs: str = CRS) ->
                 cpg.write_text("UTF-8", encoding="ascii")
             for ext in SHP_PARTS:
                 z.write(path.with_suffix(ext), f"{layer}{ext}")
-            layers.append((layer, fam, len(gdf)))
-        z.writestr("alanlar.txt", _fields_txt(columns, names, layers, crs).encode("utf-8"))
+            written.append((layer, _family(gdf), len(gdf)))
+        z.writestr("alanlar.txt", _fields_txt(columns, names, written, crs).encode("utf-8"))
     return buf.getvalue()
 
 
@@ -154,13 +184,13 @@ def _fields_txt(columns, names, layers, crs=CRS) -> str:
     return "\n".join(lines) + "\n"
 
 
-def to_geopackage(fc: dict, columns: list[str], stem: str, crs: str = CRS) -> bytes:
-    groups = split_by_geometry(fc, columns)
-    multi = len(groups) > 1
+def to_geopackage(fc: dict, columns: list[str], stem: str, crs: str = CRS,
+                  layers: dict[str, tuple[dict, list[str]]] | None = None) -> bytes:
+    groups, multi = _groups(fc, columns, layers)
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / f"{stem}.gpkg"
-        for fam, gdf in groups.items():
-            _write(reproject(gdf, crs), path, "GPKG", f"{stem}_{fam}" if multi else stem)
+        for key, gdf in groups.items():
+            _write(reproject(gdf, crs), path, "GPKG", f"{stem}_{key}" if multi else stem)
         return path.read_bytes()
 
 
