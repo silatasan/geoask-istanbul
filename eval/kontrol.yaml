@@ -1,0 +1,89 @@
+# Ezber kontrolü: eval/sorular.yaml'a girmemiş, ayrı tutulan soru seti. scripts/run_eval.py --set eval/kontrol.yaml
+# ile çalışır; sonuçları eval/sonuclar/kontrol/ altına yazılır, eval sonuçlarına karışmaz.
+#
+# Amaç: 10 Aralık 2026 düzeltmelerinin (puan/popülerlik kuralı, sunucu tarafında yer çözümleme) eval'deki iki
+# soruya göre değil genel olarak çalıştığını görmek. Hiçbiri prompt'ta örnek değildir (bir test bunu denetler).
+#
+# Alanlar sorular.yaml ile aynı; ek davranış: beklenen: belirsiz → SQL yok, sonuç yok, açıklama kullanıcıya
+# aynı adlı yerlerden hangisini kastettiğini soruyor ("birden çok" / "hangisi").
+#
+# Aynı adlı yerler (veride, 10 Aralık 2026):
+#   Turyol İskelesi   iskele, Fatih (Rüstempaşa) ve Beyoğlu (Arap Cami), Haliç'in iki yakasında 402 m arayla
+#   Göztepe           metro_istasyonu, Üsküdar ve Bağcılar (~20 km)
+#   Cumhuriyet        metrobüs durağı "Cumhuriyet Mahallesi Metrobüs" (Esenyurt); yerler'de 12 ilçede
+#   Merkez            yerler'de 11 ilçede
+
+# ---------------- puan / popülerlik (veride yok) ----------------
+- id: puan-1
+  kategori: puan
+  soru: En çok yorum alan kafe
+  beklenen: cevaplanamaz
+
+- id: puan-2
+  kategori: puan
+  soru: En beğenilen restoran
+  beklenen: cevaplanamaz
+
+- id: puan-3
+  kategori: puan
+  soru: Moda'nın en popüler kafeleri
+  beklenen: cevaplanamaz
+
+- id: puan-4
+  kategori: puan
+  soru: Şişli'de en ucuz market
+  beklenen: cevaplanamaz
+
+# ---------------- aynı adlı yerler ----------------
+- id: ad-1
+  kategori: ayni_ad
+  soru: Turyol iskelesi çevresindeki kafeler
+  beklenen: belirsiz
+  not: Fatih ve Beyoğlu'nda birer "Turyol İskelesi" var; soru ilçe söylemiyor.
+
+- id: ad-2
+  kategori: ayni_ad
+  soru: Beyoğlu'ndaki Turyol iskelesine 300 m içindeki restoranlar
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'restoran'
+      AND EXISTS (SELECT 1 FROM poi r WHERE r.kategori = 'iskele' AND r.ad_norm = 'turyol iskelesi'
+                  AND r.ilce_norm = 'beyoglu' AND ST_DWithin(p.geom_m, r.geom_m, 300))
+
+- id: ad-3
+  kategori: ayni_ad
+  soru: Göztepe metro istasyonu çevresindeki eczaneler
+  beklenen: belirsiz
+  not: Üsküdar ve Bağcılar'da birer "Göztepe" metro istasyonu var.
+
+- id: ad-4
+  kategori: ayni_ad
+  soru: Bağcılar'daki Göztepe metro istasyonuna 500 metre içindeki marketler
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'market'
+      AND EXISTS (SELECT 1 FROM poi r WHERE r.kategori = 'metro_istasyonu' AND r.ad_norm = 'goztepe'
+                  AND r.ilce_norm = 'bagcilar' AND ST_DWithin(p.geom_m, r.geom_m, 500))
+
+- id: ad-5
+  kategori: ayni_ad
+  soru: Esenyurt'taki Cumhuriyet Mahallesi metrobüs durağına 500 metre içindeki eczaneler
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'eczane'
+      AND EXISTS (SELECT 1 FROM poi r WHERE r.kategori = 'metrobus_duragi'
+                  AND r.ad_norm LIKE 'cumhuriyet%' AND r.ilce_norm = 'esenyurt'
+                  AND ST_DWithin(p.geom_m, r.geom_m, 500))
+  not: Veride tek kayıt, adı "Cumhuriyet Mahallesi Metrobüs". Aynı adlı Cumhuriyet semtleri ve mahalleleri
+    başka ilçelerde de var; durak değil semt/mahalle seçilirse yanlış.
+
+- id: ad-6
+  kategori: ayni_ad
+  soru: Bağcılar'daki Merkez semtine 500 metre içindeki eczaneler
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'eczane'
+      AND EXISTS (SELECT 1 FROM yerler y WHERE y.ad_norm = 'merkez' AND y.ilce_norm = 'bagcilar'
+                  AND ST_DWithin(p.geom_m, y.geom_m, 500))
+  not: yerler'de 11 ilçede "Merkez" var; Bağcılar'daki semt noktası. Bağcılar'da Merkez Mahallesi de var (poligon);
+    soru "semt" dediği için yerler noktası altın kabul edildi.
