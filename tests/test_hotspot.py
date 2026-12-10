@@ -82,15 +82,46 @@ def test_moran_sign():
     assert abs(hs.moran(rng.permutation(x), i, j)["I"]) < 0.1
 
 
+def _perm_sinif(x, i, j, P=hs.PERMUTASYON):
+    b, k, yon = hs.kosullu_permutasyon(x, i, j, P)
+    return hs.siniflar(yon, hs.p_permutasyon(b, k, P))
+
+
 def test_permutation_sanity():
     """Değerler beş kez karıştırılınca (mekânsal yapı yok) FDR sonrası anlamlı hücre oranı en gevşek FDR
     düzeyinin (%10) altında kalır; gerçek kümede belirgin biçimde daha yüksektir."""
     hucreler, x = _alan(delik=False)
     i, j = hs.komsu_ciftleri(hucreler)
-    gercek = (hs.siniflar(*hs.gi_star(x, i, j)) != 0).mean()
+    gercek = (_perm_sinif(x, i, j) != 0).mean()
     rng = np.random.default_rng(7)
-    oranlar = [(hs.siniflar(*hs.gi_star(rng.permutation(x), i, j)) != 0).mean() for _ in range(5)]
-    assert np.mean(oranlar) <= 1 - min(hs.GUVEN) and gercek > 3 * np.mean(oranlar)
+    oranlar = [(_perm_sinif(rng.permutation(x), i, j) != 0).mean() for _ in range(5)]
+    assert np.mean(oranlar) <= 1 - min(hs.GUVEN) and gercek > 0.03 and gercek > 3 * np.mean(oranlar)
+
+
+def test_kosullu_permutasyon():
+    hucreler, x = _alan(delik=True)
+    i, j = hs.komsu_ciftleri(hucreler)
+    b, k, yon = hs.kosullu_permutasyon(x, i, j, 199)
+    assert ((b >= 0) & (b <= 199) & (k <= 199)).all() and (b + k >= 199).all()   # her permütasyon ≥ ya da ≤
+    # aynı tohum aynı sonuç; küme merkezi üst uçta
+    b2, k2, _ = hs.kosullu_permutasyon(x, i, j, 199)
+    assert (b == b2).all() and (k == k2).all()
+    m = hucreler.index(h3.latlng_to_cell(40.98, 29.02, 9))
+    assert yon[m] == 1 and b[m] == 0
+    p = hs.p_permutasyon(b, k, 199)
+    assert p[m] == pytest.approx(2 / 200) and p.max() <= 1
+    # ada (komşusu yok): rastgele toplam kendi değeri, p = 1
+    bi, ki, _ = hs.kosullu_permutasyon(np.array([1.0, 5.0]), np.array([0, 1]), np.array([0, 1]), 9)
+    assert hs.p_permutasyon(bi, ki, 9).tolist() == [1.0, 1.0]
+
+
+def test_k_sec():
+    e = lambda zs: [{"k": k + 1, "z": z} for k, z in enumerate(zs)]  # noqa: E731
+    assert hs.k_sec(e([2, 5, 4, 6, 3, 1])) == (2, "tepe")          # ilk tepe (sonraki daha yüksek olsa da)
+    assert hs.k_sec(e([1, 2, 3, 4, 5, 6])) == (6, "en_yuksek")     # tepe yok: en yüksek z
+    assert hs.k_sec(e([6, 5, 4, 3, 2, 1])) == (1, "en_yuksek")
+    assert hs.k_sec(e([None, 3, 1, 2, 2, 2])) == (2, "tepe")
+    assert hs.halka_km(9, 2) == pytest.approx(2 * 0.3, rel=0.2)    # çözünürlük 9 komşu merkezleri ~0,3 km
 
 
 # ---------------- PySAL esda ile karşılaştırma ----------------
@@ -112,6 +143,25 @@ def test_gi_star_matches_esda(seed):
     z, p = hs.gi_star(x, *hs.komsu_ciftleri(hucreler))
     np.testing.assert_allclose(z, g.Zs, rtol=1e-9, atol=1e-9)
     np.testing.assert_allclose(p, 2 * g.p_norm, rtol=1e-9, atol=1e-12)   # esda p_norm tek yönlü
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_permutation_matches_esda(seed):
+    """Koşullu permütasyon: esda'nın kimlik tablosuyla, esda G_Local(star=True) p_sim ("directed": gözlenenin
+    düştüğü uçtaki permütasyon sayısı) birebir aynı; iki yönlü p bunun iki katıdır."""
+    esda = pytest.importorskip("esda")
+    from esda.crand import vec_permutations
+    hucreler, x = _alan(seed)
+    w = _w(hucreler)
+    P, tohum = 199, 100 + seed
+    g = esda.G_Local(x, w, transform="B", star=True, permutations=P, seed=tohum, n_jobs=1,
+                     keep_simulations=False)
+    i, j = hs.komsu_ciftleri(hucreler)
+    kimlik = vec_permutations(int(np.bincount(i[i != j]).max()), len(x), P, tohum)
+    b, k, _ = hs.kosullu_permutasyon(x, i, j, P, kimlikler=kimlik)
+    yonlu = (np.minimum(b, P - b) + 1) / (P + 1)
+    np.testing.assert_allclose(yonlu, g.p_sim, rtol=1e-6)
+    assert (hs.p_permutasyon(b, k, P) >= yonlu).all()
 
 
 @pytest.mark.parametrize("seed", [0, 1, 2])

@@ -28,7 +28,9 @@ def test_sicak_nokta_cevap(mini):  # noqa: F811
     fc = r["sonuc"]["geojson"]
     assert r["hucre_sayisi"] == len(fc["features"]) == r["sonuc"]["row_count"] > 4
     assert sum(r["sinif_sayilari"].values()) == r["hucre_sayisi"]
-    assert r["toplam_sayi"] == 2 and r["cozunurluk"] == 9 and r["k"] == hs.K_KOMSU
+    assert r["toplam_sayi"] == 2 and r["cozunurluk"] == 9 and r["k"] in hs.K_ARALIK
+    assert len(r["moran_egrisi"]) == len(hs.K_ARALIK) and r["komsuluk"].startswith(f"komşuluk: {r['k']} halka")
+    assert r["permutasyon"] == hs.PERMUTASYON and r["k_gerekce"] in ("tepe", "en_yuksek")
     p = fc["features"][0]["properties"]
     assert {"h3", "sinif", "sinif_ad", "z", "p", "p_fdr", "sayi", "nufus", "mahalle", "ilce"} <= set(p)
     ring = fc["features"][0]["geometry"]["coordinates"][0]

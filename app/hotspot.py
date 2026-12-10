@@ -10,23 +10,29 @@ olanlar da (sıfırları atlamak ortalamayı ve varyansı bozar, her yer "sıcak
   nufus:    10 bin kişiye düşen sayı, mahalle karnesindeki ampirik Bayes düzeltmesiyle:
             (sayı + K × ilçe oranı) / (nüfus + K); nüfusu MIN_NUFUS'tan az hücreler dışarıda kalır.
 
-Komşuluk: H3 k-ring (K_KOMSU halka, hücrenin kendisi dahil: Gi* tanımı), ikili ağırlık. Komşular çalışma alanıyla
-sınırlıdır (denizdeki / alan dışındaki hücreler komşu sayılmaz).
+Komşuluk: H3 k-ring (k halka, Gi* için hücrenin kendisi dahil), ikili ağırlık. Komşular çalışma alanıyla
+sınırlıdır (denizdeki / alan dışındaki hücreler komşu sayılmaz). k sabit değil, her analizde seçilir
+(ArcGIS Incremental Spatial Autocorrelation): K_ARALIK'taki her k için küresel Moran's I z-skoru hesaplanır,
+ilk tepe noktası (z'nin iki komşu k'dan da yüksek olduğu k) seçilir; tepe yoksa z'nin en yüksek olduğu k.
 
-Gi* z-skoru (Getis & Ord 1995; ArcGIS Hot Spot Analysis ile aynı):
+Gi* z-skoru (Getis & Ord 1995; ArcGIS Hot Spot Analysis ile aynı), haritada ve tabloda gösterilir:
     z_i = (Σ_j w_ij x_j − x̄ W_i) / (S √((n W_i − W_i²) / (n − 1))),  W_i = Σ_j w_ij,  S² = Σ x²/n − x̄²
-p-değerleri iki yönlü normal; çoklu test için Benjamini-Hochberg FDR (ArcGIS'teki FDR seçeneğinin karşılığı):
-her güven düzeyi (%99/%95/%90) için BH eşiği bulunur, hücre geçtiği en yüksek düzeyin sınıfını alır.
+Anlamlılık normal yaklaşımdan değil, koşullu permütasyondan gelir (PERMUTASYON kez, sabit TOHUM): hücrenin kendi
+değeri sabit tutulur, komşularının değerleri diğer hücrelerden rastgele çekilir; sözde p iki yönlüdür.
+Normal yaklaşım çarpık sayılarda (binlerce sıfır, birkaç çok yüksek hücre) gereğinden cömerttir. Çoklu test için
+Benjamini-Hochberg FDR (ArcGIS'teki FDR seçeneğinin karşılığı): her güven düzeyi (%99/%95/%90) için BH eşiği
+bulunur, hücre geçtiği en yüksek düzeyin sınıfını alır.
 
 Moran's I: aynı k-ring komşuluğu (kendisi hariç), satır standardize; p-değeri rastgeleleştirme varsayımıyla
-(Cliff & Ord), iki yönlü. PySAL esda'nın G_Local (star=True) ve Moran sonuçlarıyla karşılaştırılır
-(tests/test_hotspot.py).
+(Cliff & Ord), iki yönlü. PySAL esda'nın G_Local (star=True, koşullu permütasyon) ve Moran sonuçlarıyla
+karşılaştırılır (tests/test_hotspot.py).
 
 h3 (Python) yalnızca hücre kimliği → üst hücre, k-ring ve sınır için kullanılır; hesap numpy'dir.
 """
 import math
 import re
 import time
+from collections import OrderedDict
 
 import numpy as np
 
@@ -34,7 +40,10 @@ from .site_selection import KATEGORILER as YER_SECIMI_KATEGORILERI
 from .site_selection import AnalizHatasi, bulunma_eki, karne_sorusu
 
 COZUNURLUK = {"istanbul": 8, "ilce": 9}   # İstanbul geneli / ilçe
-K_KOMSU = 1                                # H3 k-ring halkası (Gi* için hücrenin kendisi de dahil)
+K_ARALIK = range(1, 7)                     # denenen H3 k-ring halka sayıları (artımsal Moran's I)
+PERMUTASYON = 999                          # koşullu permütasyon sayısı (en küçük sözde p = 2 / 1000)
+TOHUM = 12345                              # sabit rastgele tohum: aynı soru aynı sonucu verir
+SONUC_ONBELLEK = 32                        # bellekte tutulan analiz sonucu (kategori, ölçü, ilçe)
 GUVEN = (0.99, 0.95, 0.90)                 # sınıflar: %99 / %95 / %90 güven (FDR düzeltmeli)
 MIN_NUFUS = 200                            # "nüfusa göre" ölçüde bundan az kişi yaşayan hücreler dışarıda
 EB_ORAN = 0.4                              # ampirik Bayes K = EB_ORAN × dahil hücrelerin medyan nüfusu
@@ -152,7 +161,82 @@ def moran(x, i, j) -> dict:
     return {"I": float(I), "beklenen": float(EI), "z": float(zI), "p": float(_normal_p([zI])[0])}
 
 
-def komsu_ciftleri(hucreler: list[str], k: int = K_KOMSU, kendisi: bool = True):
+def permutasyon_kimlikleri(n: int, en_cok: int, permutasyon: int = PERMUTASYON, tohum: int = TOHUM) -> np.ndarray:
+    """(permutasyon, en_cok) kimlik tablosu: her satır 0..n-2 arasından yerine koymadan çekilmiş en_cok sayı.
+    Hücre i için kimlik r, "i hariç" dizideki r. eleman demektir (esda.crand ile aynı kurgu)."""
+    rng = np.random.default_rng(tohum)
+    en_cok = min(en_cok, n - 1)
+    return np.stack([rng.choice(n - 1, size=en_cok, replace=False) for _ in range(permutasyon)])
+
+
+def kosullu_permutasyon(x, i, j, permutasyon: int = PERMUTASYON, tohum: int = TOHUM, kimlikler=None,
+                        parti: int = 2_000_000):
+    """Gi* için koşullu permütasyon (vektörleştirilmiş). i, j: kendisi dahil komşu çiftleri, ikili ağırlık.
+    Hücre i'nin değeri sabit kalır; c_i komşusunun değerleri, i dışındaki hücrelerden aynı kimlik tablosuyla
+    çekilir. S ve x̄ permütasyonda değişmediğinden Gi* z'yi karşılaştırmak toplamı karşılaştırmakla aynıdır.
+    Dönüş: (buyuk, kucuk, yon): rastgele toplamların gözlenenden ≥ / ≤ olduğu permütasyon sayısı ve yön
+    (+1 gözlenen rastgelelerin ortalamasından büyük, -1 küçük). kimlikler: dışarıdan tablo (esda testi)."""
+    x = np.asarray(x, dtype=float)
+    n = len(x)
+    gozlenen = np.bincount(i, weights=x[j], minlength=n)
+    kendi = i == j
+    kard = np.bincount(i[~kendi], minlength=n)                       # kendisi hariç komşu sayısı
+    if kimlikler is None:
+        kimlikler = permutasyon_kimlikleri(n, int(kard.max()) if n else 0, permutasyon, tohum)
+    P = kimlikler.shape[0]
+    buyuk, kucuk = np.zeros(n, dtype=np.int64), np.zeros(n, dtype=np.int64)
+    yon = np.zeros(n)
+    tol = 1e-9 * (np.abs(x).sum() + 1.0)                             # kayan nokta eşitlikleri
+    for c in np.unique(kard):
+        hucre = np.flatnonzero(kard == c)
+        if c == 0:                                                   # ada: rastgele toplam = kendi değeri
+            buyuk[hucre] = kucuk[hucre] = P
+            continue
+        # "i hariç" dizideki r. eleman gerçek indekste r (r < i) ya da r + 1 (r ≥ i). Bu yüzden hücre i'nin
+        # rastgele toplamı = Σ x[r] + Σ_{r ≥ i} (x[r+1] − x[r]). Satır başına kimlikler sıralanıp farkların
+        # sonek toplamı alınınca ikinci terim her hücre için bir searchsorted ile bulunur (hücre × komşu
+        # sayısı kadar toplama yerine).
+        s = np.sort(kimlikler[:, :c], axis=1)                               # (P, c)
+        taban = x[s].sum(axis=1)                                            # (P,)
+        fark = x[s + 1] - x[s]
+        sonek = np.zeros((P, c + 1))
+        sonek[:, :c] = np.cumsum(fark[:, ::-1], axis=1)[:, ::-1]            # sonek[p, m] = Σ_{t ≥ m} fark
+        satir = np.arange(P)[:, None]
+        duz = (s + satir * n).ravel()                                       # satırlar ayrık aralıklarda: sıralı
+        adim = max(1, parti // P)
+        for b in range(0, len(hucre), adim):
+            h = hucre[b:b + adim]
+            konum = np.searchsorted(duz, (h[None, :] + satir * n).ravel()).reshape(P, len(h)) - satir * c
+            rast = taban[:, None] + sonek[satir, konum] + x[h][None, :]     # (P, B)
+            g = gozlenen[h][None, :]
+            buyuk[h] = (rast >= g - tol).sum(axis=0)
+            kucuk[h] = (rast <= g + tol).sum(axis=0)
+            yon[h] = np.sign(gozlenen[h] - rast.mean(axis=0))
+    return buyuk, kucuk, yon
+
+
+def p_permutasyon(buyuk, kucuk, permutasyon: int) -> np.ndarray:
+    """İki yönlü sözde p: 2 × (uçtaki permütasyon sayısı + 1) / (permütasyon + 1), en çok 1."""
+    uc = np.minimum(np.asarray(buyuk), np.asarray(kucuk))
+    return np.minimum(1.0, 2.0 * (uc + 1.0) / (permutasyon + 1.0))
+
+
+def halka_km(res: int, k: int) -> float:
+    """k halkanın yaklaşık uzunluğu: komşu iki hücre merkezi arası (ortalama kenar × √3) × k."""
+    import h3
+    return k * h3.average_hexagon_edge_length(res, unit="km") * math.sqrt(3.0)
+
+
+def k_sec(egri: list[dict]) -> tuple[int, str]:
+    """Artımsal Moran's I eğrisinden k: ilk tepe (z, iki komşu k'dan da yüksek), yoksa en yüksek z."""
+    zs = [e["z"] if e["z"] is not None else -math.inf for e in egri]
+    for a in range(1, len(zs) - 1):
+        if zs[a] > zs[a - 1] and zs[a] > zs[a + 1]:
+            return egri[a]["k"], "tepe"
+    return egri[int(np.argmax(zs))]["k"], "en_yuksek"
+
+
+def komsu_ciftleri(hucreler: list[str], k: int = 1, kendisi: bool = True):
     """H3 k-ring komşu çiftleri (i, j), yalnızca listedeki hücreler arasında. kendisi: (i, i) çiftleri dahil."""
     import h3
     sira = {h: n for n, h in enumerate(hucreler)}
@@ -196,6 +280,7 @@ class SicakVeri:
             d["ilce_norm"] = np.array(d["ilce_norm"], dtype=object)
         self._poi: dict[str, dict] = {}
         self._komsu: dict = {}
+        self._sonuc: OrderedDict = OrderedDict()   # hesapla() önbelleği (LRU)
 
     def sayilar(self, kategori: str, res: int) -> tuple[np.ndarray, int]:
         """Hücre başına yer sayısı (çalışma alanındaki tüm hücreler) ve alan dışında kalan yer sayısı."""
@@ -217,22 +302,49 @@ class SicakVeri:
                 x[n] += 1
         return x, disarida
 
-    def komsular(self, res: int, secim: np.ndarray, kendisi: bool):
-        """secim (hücre indeksleri) içindeki k-ring çiftleri; (res, seçim, kendisi) için önbellekli."""
-        anahtar = (res, secim.tobytes(), kendisi)
+    def komsular(self, res: int, secim: np.ndarray, kendisi: bool, k: int = 1):
+        """secim (hücre indeksleri) içindeki k-ring çiftleri; (res, seçim, k) için önbellekli."""
+        anahtar = (res, secim.tobytes(), k)
         if anahtar not in self._komsu:
-            if len(self._komsu) > 64:
+            if len(self._komsu) > 48:
                 self._komsu.clear()
             h = self.cozunurluk[res]["h3"]
-            self._komsu[anahtar] = komsu_ciftleri([h[n] for n in secim], K_KOMSU, kendisi)
-        return self._komsu[anahtar]
+            self._komsu[anahtar] = komsu_ciftleri([h[n] for n in secim], k, kendisi=True)
+        i, j = self._komsu[anahtar]
+        return (i, j) if kendisi else (i[i != j], j[i != j])
+
+    def artimsal_moran(self, res: int, secim: np.ndarray, x) -> list[dict]:
+        """K_ARALIK'taki her k için küresel Moran's I (ArcGIS Incremental Spatial Autocorrelation)."""
+        egri = []
+        for k in K_ARALIK:
+            m = moran(x, *self.komsular(res, secim, kendisi=False, k=k))
+            egri.append({"k": k, "mesafe_km": round(halka_km(res, k), 2),
+                         "I": None if m["I"] is None else round(m["I"], 6),
+                         "z": None if m["z"] is None else round(m["z"], 4)})
+        return egri
 
 
-def hesapla(veri: SicakVeri, kategori: str, olcu: str = "yogunluk", ilce_norm: str | None = None) -> dict:
-    """Çalışma alanını kurar ve Gi* / FDR / Moran'ı hesaplar. Dönüş: hücre dizileri (indeks, h3, x, z, p, q,
-    sınıf, sayı, nüfus) ve özet sayılar. ilce_norm None ise İstanbul geneli (çözünürlük 8)."""
+def hesapla(veri: SicakVeri, kategori: str, olcu: str = "yogunluk", ilce_norm: str | None = None,
+            k_sabit: int | None = None, permutasyon: int = PERMUTASYON) -> dict:
+    """Çalışma alanını kurar, k'yı seçer (artımsal Moran's I; k_sabit verilirse o) ve Gi* / koşullu permütasyon
+    / FDR / Moran'ı hesaplar. permutasyon = 0: normal yaklaşım (yalnızca karşılaştırma için). Dönüş: hücre
+    dizileri (indeks, h3, x, z, p, q, sınıf, sayı, nüfus) ve özet sayılar. ilce_norm None ise İstanbul geneli
+    (çözünürlük 8)."""
     if olcu not in OLCULER:
         raise ValueError(f"olcu: {', '.join(OLCULER)}")
+    # Sonuç belirlenimci (sabit tohum): aynı analiz önbellekten gelir (İstanbul geneli k = 6'da ~5 sn sürer).
+    anahtar = (kategori, olcu, ilce_norm, k_sabit, permutasyon)
+    if anahtar in veri._sonuc:
+        veri._sonuc.move_to_end(anahtar)
+        return veri._sonuc[anahtar]
+    sonuc = _hesapla(veri, kategori, olcu, ilce_norm, k_sabit, permutasyon)
+    veri._sonuc[anahtar] = sonuc
+    while len(veri._sonuc) > SONUC_ONBELLEK:
+        veri._sonuc.popitem(last=False)
+    return sonuc
+
+
+def _hesapla(veri, kategori, olcu, ilce_norm, k_sabit, permutasyon) -> dict:
     res = COZUNURLUK["ilce"] if ilce_norm else COZUNURLUK["istanbul"]
     d = veri.cozunurluk[res]
     alan = np.flatnonzero(d["ilce_norm"] == ilce_norm) if ilce_norm else np.arange(len(d["h3"]))
@@ -256,11 +368,20 @@ def hesapla(veri: SicakVeri, kategori: str, olcu: str = "yogunluk", ilce_norm: s
         x = sayi
     if len(secim) < 4:
         raise ValueError("Çalışma alanında analiz için yeterli hücre yok.")
-    i, j = veri.komsular(res, secim, kendisi=True)
-    z, p = gi_star(x, i, j)
-    sinif = siniflar(z, p)
-    mi, mj = veri.komsular(res, secim, kendisi=False)
+    egri = veri.artimsal_moran(res, secim, x)
+    k, k_gerekce = (k_sabit, "sabit") if k_sabit else k_sec(egri)
+    i, j = veri.komsular(res, secim, kendisi=True, k=k)
+    z, p_normal = gi_star(x, i, j)
+    if permutasyon:
+        buyuk, kucuk, yon = kosullu_permutasyon(x, i, j, permutasyon)
+        p = p_permutasyon(buyuk, kucuk, permutasyon)
+    else:                                   # karşılaştırma için: normal yaklaşım
+        p, yon = p_normal, z
+    sinif = siniflar(yon, p)
+    mi, mj = veri.komsular(res, secim, kendisi=False, k=k)
     return {"res": res, "secim": secim, "h3": [d["h3"][n] for n in secim], "x": x, "z": z, "p": p, "q": fdr_q(p),
+            "p_normal": p_normal, "k": k, "k_gerekce": k_gerekce, "k_km": halka_km(res, k), "egri": egri,
+            "permutasyon": permutasyon,
             "sinif": sinif, "sayi": sayi, "nufus": nufus, "moran": moran(x, mi, mj),
             "alan_hucre": len(alan), "haric_hucre": len(alan) - len(secim), "disarida": disarida, "eb_k": eb_k,
             "mahalle": [d["mahalle"][n] for n in secim], "ilce": [d["ilce"][n] for n in secim]}
@@ -326,6 +447,17 @@ def sorudaki_ilceler(veri: SicakVeri, metin: str) -> list[str]:
     return [a for a in adlar if re.search(r"(?<![a-z0-9])" + re.escape(katla(a)), m)]
 
 
+def komsuluk_metni(k: int, km: float, gerekce: str) -> str:
+    """"komşuluk: 3 halka ≈ 1,2 km, Moran's I'nın tepe yaptığı mesafe" (cevapta, lejantta ve README'de)."""
+    halka = f"komşuluk: {k} halka ≈ {_ondalik(km, 1)} km"
+    if gerekce == "tepe":
+        return f"{halka}, Moran's I'nın tepe yaptığı mesafe"
+    if gerekce == "en_yuksek":
+        return (f"{halka}; {K_ARALIK[0]}–{K_ARALIK[-1]} halka arasında Moran's I'nın tepesi yok, "
+                f"z-skorunun en yüksek olduğu mesafe")
+    return halka
+
+
 def moran_yorumu(m: dict) -> str:
     if m["I"] is None:
         return "küresel kümelenme hesaplanamadı"
@@ -377,14 +509,17 @@ def sicak_nokta(veri: SicakVeri, kategori: str, olcu: str = "yogunluk", ilce: st
         ozet += f" (Moran's I = {_ondalik(m['I'])}, {p_metni(m['p'])})"
     ozet += "."
     ozet += f" En güçlü sıcak noktalar: {adlar(sicak)}." if sicak else " Anlamlı sıcak nokta yok."
-    ozet += (f" En güçlü soğuk noktalar: {adlar(soguk)}." if soguk else
-             " Anlamlı soğuk nokta yok (değerlerin çoğu sıfıra yakın olduğunda düşük değer kümeleri "
-             "istatistiksel olarak ayırt edilemez).")
+    ozet += f" En güçlü soğuk noktalar: {adlar(soguk)}." if soguk else " Anlamlı soğuk nokta yok."
+    km = komsuluk_metni(r["k"], r["k_km"], r["k_gerekce"])
+    ozet += f" {km[0].upper()}{km[1:]}."
     baslik = f"Sıcak nokta analizi: {cogul} ({alan}{', 10 bin kişiye' if nufus_olcu else ''})"
 
     out = {
         "tur": "sicak_nokta", "kategori": kategori, "kategori_ad": tekil, "kategori_cogul": cogul,
-        "ilce": ilce if ilce_norm else None, "olcu": olcu, "cozunurluk": r["res"], "k": K_KOMSU,
+        "ilce": ilce if ilce_norm else None, "olcu": olcu, "cozunurluk": r["res"], "k": r["k"],
+        "k_km": round(r["k_km"], 2), "k_gerekce": r["k_gerekce"], "moran_egrisi": r["egri"],
+        "permutasyon": r["permutasyon"], "tohum": TOHUM,
+        "komsuluk": komsuluk_metni(r["k"], r["k_km"], r["k_gerekce"]),
         "guven": list(GUVEN), "fdr": True, "min_nufus": MIN_NUFUS if nufus_olcu else None,
         "eb_k": None if r["eb_k"] is None else round(r["eb_k"], 1),
         "hucre_sayisi": len(features), "haric_hucre": r["haric_hucre"], "alan_disi_yer": r["disarida"],
