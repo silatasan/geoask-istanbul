@@ -250,8 +250,9 @@ around offices, which residential population does not capture.
 ## Hot spot analysis (sıcak nokta)
 
 Questions about where places of one kind are clustered ("İstanbul'da kafelerin sıcak noktaları",
-"eczanelerin kümelendiği yerler") or where they are scarce relative to population ("Esenyurt'ta parklar nüfusa
-göre nerede yetersiz") run the server's hot spot analysis instead of SQL. The model only picks the category,
+"eczanelerin kümelendiği yerler", "nüfusa göre eczane sıcak noktaları") run the server's hot spot analysis
+instead of SQL. Questions about where they are insufficient or missing go to the
+[service gap analysis](#service-gaps-hizmet-açığı) instead. The model only picks the category,
 district and measure (`analiz = {tur: "sicak_nokta", kategori, ilce, olcu}`); the server computes everything,
 writes the findings and the follow-up suggestion. A hot spot found by Gi\* is **a statistically significant
 cluster of high values, not merely a dense area**: a cell is hot only if it *and its neighbours* together hold
@@ -350,12 +351,14 @@ Moran's I without cap, 999 permutations, all land cells for density. *Now*: flat
 | question | k now (choice) | hot / cold, first | hot / cold, previous | hot / cold, now | 99 % cells now (hot / cold) | strongest hot spots | strongest cold spots |
 |---|---|---:|---:|---:|---:|---|---|
 | İstanbul'da eczanelerin sıcak noktaları | 4 ≈ 3.7 km (no peak, cap) | 500 / 0 | 1,179 / 5,206 | 522 / 1,153 | 401 / 778 | Şahkulu (Beyoğlu), Koca Mustafapaşa (Fatih), Maltepe (Zeytinburnu) | Çavuşbaşı Çiftlik, Baklacı (Beykoz), Türkoba (Büyükçekmece) |
-| İstanbul'da eczaneler nüfusa göre nerede yetersiz | 4 ≈ 3.7 km (peak) | 96 / 0 | 149 / 432 | 162 / 446 | 98 / 131 | Küçük Ayasofya, Nişanca, Cankurtaran (Fatih) | Baklacı (Beykoz), Türkoba (Büyükçekmece), Çavuşbaşı Çiftlik (Beykoz) |
+| İstanbul'da eczanelerin nüfusa göre sıcak noktaları | 4 ≈ 3.7 km (peak) | 96 / 0 | 149 / 432 | 162 / 446 | 98 / 131 | Küçük Ayasofya, Nişanca, Cankurtaran (Fatih) | Baklacı (Beykoz), Türkoba (Büyükçekmece), Çavuşbaşı Çiftlik (Beykoz) |
 | Kadıköy'de kafelerin sıcak noktaları | 2 ≈ 0.7 km (peak) | 14 / 0 | 22 / 15 | 22 / 24 | 19 / 7 | Osmanağa, Caferağa, Rasimpaşa | Merdivenköy, Dumlupınar, Fikirtepe |
-| Esenyurt'ta parklar nüfusa göre | 1 ≈ 0.35 km (falling curve) | 14 / 0 | 0 / 9 | 0 / 14 | 0 / 0 | – | Necip Fazıl Kısakürek, İncirtepe, Şehitler |
+| Esenyurt'ta parkların nüfusa göre sıcak ve soğuk noktaları | 1 ≈ 0.35 km (falling curve) | 14 / 0 | 0 / 9 | 0 / 14 | 0 / 0 | – | Necip Fazıl Kısakürek, İncirtepe, Şehitler |
 
 The 14 park hot spots of the first version in Esenyurt were exactly the outlier effect described above and
 disappear under permutation. Esenyurt's park cold spots reach 95 % at most, even with 9,999 permutations.
+These questions were run through the chat as well (same numbers as the table, with the note on excluded
+cells in the legend; Esenyurt has no cell under 200 residents, so the note is absent there).
 
 **Map and API.** Cells are coloured with CARTOColors *TealRose* (diverging, colour-blind safe; teal = cold,
 rose = hot; CARTO has no pure blue–red diverging scheme), non-significant cells in a very faint grey. Clicking
@@ -377,6 +380,66 @@ cami, diger_ibadethane, akaryakit, polis, itfaiye, otobus_duragi, metro_istasyon
 - **OpenStreetMap gaps**: a missing place is indistinguishable from a real absence, and coverage is uneven
   between districts (see Site selection).
 - Cell population is an areal approximation, and the per-resident measure ignores daytime population.
+
+## Service gaps (hizmet açığı)
+
+A cold spot says "few places here"; it does not say whether many people live there. Questions about where a
+service is insufficient, missing or lacking ("İstanbul'da eczane açığı en büyük bölgeler", "Esenyurt'ta park
+açığı", "Kadıköy'de nerede kafe eksik") run a **bivariate local Moran's I** (bivariate LISA) that puts demand
+and supply side by side (`analiz = {tur: "hizmet_acigi", kategori, ilce}`; "where should a new X be opened"
+stays site selection).
+
+| parameter | value |
+|---|---|
+| cells, study area, k | the same as the hot spot analysis with the population measure: settled H3 cells (≥ 200 residents), k from the incremental Moran's I of the per-resident rate |
+| demand (x) | population living in the cell's k-ring (cell included) |
+| supply (y) | places per 10,000 residents in the k-ring, empirical Bayes rate (default, `arz=oran`); `arz=sayi` uses the raw count in the ring |
+| statistic | I = (n − 1) · z<sub>x</sub> · lag(z<sub>y</sub>) / Σ z<sub>x</sub>², row-standardised k-ring weights (PySAL `Moran_Local_BV`) |
+| significance | conditional permutation of y (the cell's own x and y stay), 9,999 permutations, fixed seed, Benjamini–Hochberg FDR at 5 % |
+| classes | **service gap** (high demand – low supply), high – high, low – low, low – high, not significant |
+
+`tests/test_hotspot.py` checks I, the quadrants and the permutation p-values against esda's `Moran_Local_BV`
+(given esda's permutation table), with and without the cell's own weight.
+
+**Why a rate and not a count.** Pharmacies, cafés and parks sit where people live, so the raw count in a ring
+rises with the ring's population: nearly every significant cell is high–high or low–low and there are hardly
+any gaps (pharmacies across İstanbul: 3 gap cells; parks in Esenyurt: none). Supply per resident asks the
+actual question: are there few places *for the number of people here*.
+
+**Results** (live data, chat; screenshots checked in the browser):
+
+| question | cells | k | gap cells | people in gap cells | largest gaps (people living in gap cells) | gap cells with the raw count |
+|---|---:|---|---:|---:|---|---:|
+| İstanbul'da eczane açığı en büyük bölgeler | 2,419 | 4 ≈ 3.7 km (peak) | 62 | 504,277 | Atatürk, Sancaktepe (47,793); Atakent, Küçükçekmece (44,502); İsmetpaşa, Sultangazi (43,044); Sultançiftliği, Sultangazi (33,583); İnönü, Sancaktepe (26,466) | 3 |
+| Esenyurt'ta park açığı | 370 | 1 ≈ 0.35 km (falling curve) | 9 | 54,618 | Necip Fazıl Kısakürek (18,155); İncirtepe (7,690); Şehitler (6,957); Hürriyet (6,294); Pınar (5,691) | 0 |
+| Kadıköy'de nerede kafe eksik | 227 | 3 ≈ 1.0 km (peak) | 42 | 96,824 | Merdivenköy (19,693); Sahrayıcedit (17,783); Göztepe (16,778); Eğitim (10,925); Erenköy (8,612) | 9 |
+
+In the pharmacy gap cells the ring has a median of 1.82 pharmacies per 10,000 residents, against 2.46 across
+all settled cells. The five Esenyurt gap areas have no park, or one, within ~0.35 km for 40–45 thousand people.
+In Kadıköy the cells around Caferağa and Osmanağa (the café hot spots) come out with high supply, and the gaps
+lie in the residential neighbourhoods to the east (Merdivenköy, Sahrayıcedit, Göztepe, Eğitim, Erenköy).
+
+**Answer and map.** The answer gives the number of gap cells, the people living in them and the largest gap
+neighbourhoods (gap cells grouped by neighbourhood, sorted by population); the follow-up suggestion is site
+selection in the largest gap if the category supports it, otherwise that neighbourhood's scorecard. The map uses
+the same TealRose palette: gaps dark rose, low–low light rose, high-supply classes teal, not significant faint
+grey; non-settled cells are not drawn. `GET /api/hizmet-acigi?kategori=eczane&ilce=Kadıköy&arz=oran|sayi`
+returns the answer without the LLM; İndir exports every cell (`POST /api/export {analiz: {tur:
+"hizmet_acigi", kategori, ilce, arz}}`).
+
+**Data coverage.** A gap can come from missing OpenStreetMap records as well as from a real shortage. An
+official per-district pharmacy count to measure OSM coverage was looked for and **not found** in a
+downloadable form (December 2026): İBB's open data portal has no pharmacy list (its only pharmacy-tagged
+dataset, *34 Dakika İstanbul Sağlık İndeksi*, is a hexagon index without counts); the Ministry of Health's
+*Sağlık İstatistikleri Yıllığı 2024* reports pharmacists per province, not pharmacies per district; the
+İstanbul Chamber of Pharmacists publishes on-duty lists and a name search, no counts. The answer therefore
+carries only a general note ("OSM'de eksik kayıt varsa açık olduğundan büyük görünebilir"), not a coverage
+percentage.
+
+**Limitations.** Everything listed for hot spots applies (MAUP, k heuristic, settled-cell threshold, edge
+effects, residents rather than daytime population). The ring is a straight-line neighbourhood: a motorway or the
+sea between a cell and a pharmacy is ignored. A significant gap is relative to the rest of the study area, not
+to a planning standard.
 
 ## Export
 
