@@ -25,8 +25,12 @@ Moran's I: aynı k-ring komşuluğu (kendisi hariç), satır standardize; p-değ
 h3 (Python) yalnızca hücre kimliği → üst hücre, k-ring ve sınır için kullanılır; hesap numpy'dir.
 """
 import math
+import time
 
 import numpy as np
+
+from .site_selection import KATEGORILER as YER_SECIMI_KATEGORILERI
+from .site_selection import AnalizHatasi, bulunma_eki, karne_sorusu
 
 COZUNURLUK = {"istanbul": 8, "ilce": 9}   # İstanbul geneli / ilçe
 K_KOMSU = 1                                # H3 k-ring halkası (Gi* için hücrenin kendisi de dahil)
@@ -259,6 +263,153 @@ def hesapla(veri: SicakVeri, kategori: str, olcu: str = "yogunluk", ilce_norm: s
             "sinif": sinif, "sayi": sayi, "nufus": nufus, "moran": moran(x, mi, mj),
             "alan_hucre": len(alan), "haric_hucre": len(alan) - len(secim), "disarida": disarida, "eb_k": eb_k,
             "mahalle": [d["mahalle"][n] for n in secim], "ilce": [d["ilce"][n] for n in secim]}
+
+
+# ======================================================================================
+# cevap (API ve sohbet)
+# ======================================================================================
+TABLO_KOLONLARI = ("sinif", "mahalle", "ilce", "z", "p", "p_fdr", "sayi", "nufus", "oran_10b", "h3")
+
+
+def _ondalik(v: float, nd: int = 2) -> str:
+    return f"{v:.{nd}f}".replace(".", ",")
+
+
+def p_metni(p: float) -> str:
+    return "p < 0,001" if p < 0.001 else f"p = {_ondalik(p, 3)}"
+
+
+def _kisa(mahalle: str | None) -> str:
+    m = (mahalle or "").strip()
+    return m[: -len(" Mahallesi")] if m.endswith(" Mahallesi") else m
+
+
+def _en_guclu(r: dict, isaret: int, adet: int = 3) -> list[dict]:
+    """Anlamlı sıcak (isaret=1) ya da soğuk (-1) hücrelerden en güçlüleri; aynı mahalle bir kez."""
+    aday = np.flatnonzero(r["sinif"] * isaret > 0)
+    out, gorulen = [], set()
+    for k in aday[np.argsort(-isaret * r["z"][aday])]:
+        anahtar = (r["mahalle"][k], r["ilce"][k])
+        if anahtar in gorulen:
+            continue
+        gorulen.add(anahtar)
+        out.append({"mahalle": r["mahalle"][k], "ilce": r["ilce"][k], "z": round(float(r["z"][k]), 2),
+                    "h3": r["h3"][k]})
+        if len(out) >= adet:
+            break
+    return out
+
+
+def _halka(h: str) -> list:
+    import h3
+    ring = [[round(lng, 5), round(lat, 5)] for lat, lng in h3.cell_to_boundary(h)]   # ~1 m
+    return ring + [ring[0]]
+
+
+def disa_aktarim(cevap: dict) -> dict:
+    """Dışa aktarma: analizdeki tüm hücreler (anlamsızlar dahil) tek katman, tüm öznitelikleriyle."""
+    fc = cevap["sonuc"]["geojson"]
+    kolonlar = [c for c in ("h3", "sinif", "sinif_ad", "z", "p", "p_fdr", "sayi", "nufus", "oran_10b", "mahalle",
+                            "ilce") if c != "oran_10b" or cevap["olcu"] == "nufus"]
+    features = [{**f, "properties": {c: f["properties"][c] for c in kolonlar}} for f in fc["features"]]
+    return {"columns": kolonlar, "rows": [f["properties"] for f in features], "row_count": len(features),
+            "truncated": False, "geojson": {"type": "FeatureCollection", "features": features}}
+
+
+def moran_yorumu(m: dict) -> str:
+    if m["I"] is None:
+        return "küresel kümelenme hesaplanamadı"
+    if m["p"] < 0.05:
+        return "anlamlı biçimde kümelenmiş" if m["I"] > m["beklenen"] else "anlamlı biçimde dağınık (düzenli)"
+    return "rastgele bir dağılımdan ayırt edilemiyor"
+
+
+def sicak_nokta(veri: SicakVeri, kategori: str, olcu: str = "yogunluk", ilce: str | None = None,
+                ilce_norm: str | None = None) -> dict:
+    """Sıcak nokta analizi cevabı: hücre sınıfları ve z-skorları (sonuc.geojson, haritada ve dışa aktarmada),
+    sınıf sayıları, en güçlü sıcak / soğuk noktaların mahalleleri, Moran's I, özet metni, başlık, öneri."""
+    t0 = time.time()
+    if kategori not in KATEGORILER:
+        raise AnalizHatasi(f"Bu kategori için sıcak nokta analizi yok: {kategori}. "
+                           f"Kategoriler: {', '.join(KATEGORILER)}")
+    if olcu not in OLCULER:
+        raise AnalizHatasi(f"Ölçü yogunluk ya da nufus olmalı: {olcu}")
+    tekil, cogul, _ = KATEGORILER[kategori]
+    if ilce_norm and ilce_norm not in set(veri.cozunurluk[COZUNURLUK["ilce"]]["ilce_norm"]):
+        raise AnalizHatasi(f"İlçe bulunamadı: {ilce}", 404)
+    try:
+        r = hesapla(veri, kategori, olcu, ilce_norm)
+    except ValueError as e:
+        raise AnalizHatasi(str(e), 404) from e
+    nufus_olcu = olcu == "nufus"
+    features, rows = [], []
+    for k, h in enumerate(r["h3"]):
+        props = {"h3": h, "sinif": int(r["sinif"][k]), "sinif_ad": SINIF_AD[int(r["sinif"][k])],
+                 "mahalle": r["mahalle"][k], "ilce": r["ilce"][k], "z": round(float(r["z"][k]), 3),
+                 "p": float(f"{r['p'][k]:.4g}"), "p_fdr": float(f"{r['q'][k]:.4g}"), "sayi": int(r["sayi"][k]),
+                 "nufus": int(round(r["nufus"][k])),
+                 "oran_10b": round(float(r["x"][k]), 2) if nufus_olcu else None}
+        features.append({"type": "Feature", "id": k, "geometry": {"type": "Polygon", "coordinates": [_halka(h)]},
+                         "properties": props})
+    onemli = sorted((f["properties"] for f in features if f["properties"]["sinif"]), key=lambda p: -abs(p["z"]))
+    rows = onemli[:200]
+
+    sayim = {str(s): int((r["sinif"] == s).sum()) for s in SINIF_AD}
+    sicak, soguk = _en_guclu(r, 1), _en_guclu(r, -1)
+    m = r["moran"]
+    alan = f"{ilce}" if ilce_norm else "İstanbul"
+    alan_ici = f"{bulunma_eki(ilce)}" if ilce_norm else "İstanbul genelinde"
+    adlar = (lambda ls: ", ".join(_kisa(x["mahalle"]) if ilce_norm else f"{_kisa(x['mahalle'])} ({x['ilce']})"
+                                  for x in ls))
+    olcu_metni = " 10 bin kişiye düşen sayı bakımından" if nufus_olcu else ""
+    ozet = f"{cogul[0].upper()}{cogul[1:]} {alan_ici}{olcu_metni} {moran_yorumu(m)}"
+    if m["I"] is not None:
+        ozet += f" (Moran's I = {_ondalik(m['I'])}, {p_metni(m['p'])})"
+    ozet += "."
+    ozet += f" En güçlü sıcak noktalar: {adlar(sicak)}." if sicak else " Anlamlı sıcak nokta yok."
+    ozet += (f" En güçlü soğuk noktalar: {adlar(soguk)}." if soguk else
+             " Anlamlı soğuk nokta yok (değerlerin çoğu sıfıra yakın olduğunda düşük değer kümeleri "
+             "istatistiksel olarak ayırt edilemez).")
+    baslik = f"Sıcak nokta analizi: {cogul} ({alan}{', 10 bin kişiye' if nufus_olcu else ''})"
+
+    out = {
+        "tur": "sicak_nokta", "kategori": kategori, "kategori_ad": tekil, "kategori_cogul": cogul,
+        "ilce": ilce if ilce_norm else None, "olcu": olcu, "cozunurluk": r["res"], "k": K_KOMSU,
+        "guven": list(GUVEN), "fdr": True, "min_nufus": MIN_NUFUS if nufus_olcu else None,
+        "eb_k": None if r["eb_k"] is None else round(r["eb_k"], 1),
+        "hucre_sayisi": len(features), "haric_hucre": r["haric_hucre"], "alan_disi_yer": r["disarida"],
+        "toplam_sayi": int(r["sayi"].sum()), "sinif_sayilari": sayim,
+        "sicak_sayisi": int((r["sinif"] > 0).sum()), "soguk_sayisi": int((r["sinif"] < 0).sum()),
+        "en_sicak": sicak, "en_soguk": soguk,
+        "moran": {**{k: (None if v is None else round(v, 6)) for k, v in m.items()}, "yorum": moran_yorumu(m)},
+        "ozet": ozet, "baslik": baslik,
+        "istek": {"tur": "sicak_nokta", "kategori": kategori, "ilce": ilce if ilce_norm else None, "olcu": olcu},
+        "oneri": takip_onerisi(kategori, olcu, sicak, soguk, ilce if ilce_norm else None),
+        "sure_ms": round((time.time() - t0) * 1000),
+    }
+    out["sonuc"] = {"columns": [c for c in TABLO_KOLONLARI if nufus_olcu or c != "oran_10b"], "rows": rows,
+                    "row_count": len(features), "truncated": False,
+                    "geojson": {"type": "FeatureCollection", "features": features}}
+    return out
+
+
+def takip_onerisi(kategori: str, olcu: str, sicak: list, soguk: list, ilce: str | None) -> str | None:
+    """Sunucunun önerisi (modelin değil), analizdeki alan ve kategoriyle tutarlı:
+    nüfusa göre bir soğuk nokta varsa (ve yer seçimi bu kategoriyi destekliyorsa) orada yeni yer seçimi;
+    nüfusa göre ilçe analizinde soğuk nokta yoksa ilçede yer seçimi; değilse en güçlü sıcak (yoksa soğuk)
+    noktanın mahallesinin karnesi."""
+    kad = KATEGORILER[kategori][0]
+    yer_secimi = kategori in YER_SECIMI_KATEGORILERI
+    if olcu == "nufus" and yer_secimi:
+        if soguk:
+            s = soguk[0]
+            return f"{s['ilce']} {s['mahalle']} çevresinde yeni {kad} nereye açılmalı?"
+        if ilce:
+            return f"{bulunma_eki(ilce)} yeni {kad} nereye açılmalı?"
+    for ls in (sicak, soguk):
+        if ls:
+            return karne_sorusu(ls[0]["ilce"], ls[0]["mahalle"])
+    return None
 
 
 def eb_oran(sayi, nufus, onsel, K: float):

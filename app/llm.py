@@ -19,6 +19,7 @@ from typing import Callable
 import httpx
 
 from .errors import AnalysisNeedsInput, RecoverableError
+from .hotspot import KATEGORILER as HOTSPOT_CATEGORIES
 from .site_selection import KATEGORILER as SITE_CATEGORIES
 
 # Her LLM HTTP denemesinin kaydı ({model, ms, sonuc}); SqlGenerator.ask isteğe özel bir liste bağlar.
@@ -191,6 +192,20 @@ SITE SELECTION (analiz)
   categories and give an oneri with one of them.
 - Questions about EXISTING places ("Kadıköy'deki eczaneler", "eczanesi az mahalleler") stay normal SQL.
 
+HOT SPOTS (analiz)
+- Questions about where places of one kind are statistically clustered, or where they are scarce / insufficient
+  relative to population ("İstanbul'da kafelerin sıcak noktaları", "eczanelerin kümelendiği yerler",
+  "Esenyurt'ta parklar nüfusa göre nerede yetersiz", "soğuk noktalar") are answered by the server's hot spot
+  analysis (Getis-Ord Gi* on H3 hexagons with FDR correction, plus global Moran's I), not by SQL. Set
+  analiz = {{"tur": "sicak_nokta", "kategori": <category>, "ilce": <district as written, or "" for all of
+  Istanbul>, "olcu": "yogunluk" | "nufus"}} and sql = "". Categories: {hotspot_categories}.
+- olcu = "nufus" when the user relates the places to population (nüfusa göre, kişi başına, yetersiz, yeterli);
+  otherwise "yogunluk" (number of places per hexagon).
+- Explanation: 1–2 sentences saying that a hot spot is a statistically significant cluster of high values, not
+  just a dense area, and that a cold spot is a cluster of low values. The server writes the findings and replaces
+  baslik; leave oneri empty. Do not state numbers or neighbourhood names yourself.
+- Plain counts or rankings ("en çok kafeye sahip 10 mahalle", "eczanesi az mahalleler") stay normal SQL.
+
 CONVERSATION CONTEXT
 - The user message may start with a <gecmis> block: earlier turns of this conversation, oldest first
   (question, your explanation, SQL, row count, suggestion). It is context only. The message to answer
@@ -356,11 +371,17 @@ TOOL = {
             },
             "analiz": {
                 "type": "object",
-                "description": "Only for 'where should a new X be opened in district Y' questions: the server runs "
-                               "its site-selection analysis instead of SQL (then sql = \"\"). Omit otherwise.",
+                "description": "Only for 'where should a new X be opened in district Y' questions (tur = "
+                               "yer_secimi) and hot spot / clustering questions (tur = sicak_nokta): the server runs "
+                               "its analysis instead of SQL (then sql = \"\"). Omit otherwise.",
                 "properties": {
-                    "tur": {"type": "string", "enum": ["yer_secimi"]},
-                    "kategori": {"type": "string", "enum": list(SITE_CATEGORIES)},
+                    "tur": {"type": "string", "enum": ["yer_secimi", "sicak_nokta"]},
+                    "kategori": {"type": "string",
+                                 "description": "poi.kategori value. yer_secimi: " + ", ".join(SITE_CATEGORIES)
+                                                + ". sicak_nokta: " + ", ".join(HOTSPOT_CATEGORIES) + "."},
+                    "olcu": {"type": "string", "enum": ["yogunluk", "nufus"],
+                             "description": "sicak_nokta only: 'nufus' if the user relates the places to population "
+                                            "(nüfusa göre, kişi başına, yetersiz, yeterli), otherwise 'yogunluk'."},
                     "ilce": {"type": "string", "description": "District name as the user wrote it; empty if the "
                                                               "user named none."},
                     "merkez": {"type": "string",
@@ -395,16 +416,19 @@ class AskResult:
     analiz: dict | None = None  # sunucu analizi çalıştıysa parametreleri ({tur, kategori, ilce[, merkez, yaricap_m]})
 
 
+ANALIZ_TURLERI = ("yer_secimi", "sicak_nokta")
+
+
 def _analiz_arg(value) -> dict | None:
-    """Modelin analiz alanı: yalnızca tur = yer_secimi ise dikkate alınır (bazı modeller boş nesne gönderir;
-    bazıları nesneyi JSON metni olarak döndürür)."""
+    """Modelin analiz alanı: yalnızca tur yer_secimi ya da sicak_nokta ise dikkate alınır (bazı modeller boş nesne
+    gönderir; bazıları nesneyi JSON metni olarak döndürür)."""
     if isinstance(value, str):
         try:
             value = json.loads(value)
         except ValueError:
             return None
-    if isinstance(value, dict) and str(value.get("tur") or "").strip() == "yer_secimi":
-        return value
+    if isinstance(value, dict) and str(value.get("tur") or "").strip() in ANALIZ_TURLERI:
+        return {**value, "tur": str(value["tur"]).strip()}
     return None
 
 
@@ -467,7 +491,7 @@ class LLMProviderError(Exception):
 
 
 def build_system_prompt(schema_text: str) -> str:
-    return SYSTEM_TEMPLATE.format(schema=schema_text)
+    return SYSTEM_TEMPLATE.format(schema=schema_text, hotspot_categories=", ".join(HOTSPOT_CATEGORIES))
 
 
 def _fix_msg(error: Exception) -> str:

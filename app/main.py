@@ -19,6 +19,7 @@ from .db import Database
 from .errors import AnalysisError, AnalysisNeedsInput, LocationError, RecoverableError
 from .export import ExportError, crs_stem, safe_stem, to_csv, to_geopackage, to_shapefile_zip
 from .guard import validate
+from . import hotspot
 from .ogc import make_router as make_ogc_router
 from .sqlinfo import add_poi_category, reference_places
 from .llm import (HISTORY_LIMITS, HISTORY_MAX_TURNS, SIMILAR_MIN, AskFailed, LLMProviderError, SqlGenerator,
@@ -237,12 +238,15 @@ def ask(body: AskIn, request: Request):
     analiz_sonucu: dict = {}
 
     def analyze(a: dict):
-        """Model SQL yerine yer seçimi istedi. Geçersiz ilçe / kategori modele geri beslenir; tablo yoksa 503."""
+        """Model SQL yerine yer seçimi ya da sıcak nokta analizi istedi. Geçersiz ilçe / kategori modele geri
+        beslenir; tablo yoksa 503."""
         kategori, ilce = str(a.get("kategori") or "").strip(), str(a.get("ilce") or "").strip()
         merkez = str(a.get("merkez") or "").strip()
         # İlçe, yer ve kategori kullanıcının yazdıklarından gelmeli (model uydurmasın); "olur" gibi takip
         # mesajlarında önceki turların sorusu / önerisi de sayılır.
         metin = " ".join([body.soru] + [str(t.get(k) or "") for t in history for k in ("soru", "oneri")])
+        if a.get("tur") == "sicak_nokta":
+            return sicak_nokta_sohbet(kategori, ilce, str(a.get("olcu") or "").strip(), metin)
         if merkez and not soruda_geciyor(merkez, metin):
             merkez = ""
         if merkez and ilce and katla(ilce) not in katla(metin):
@@ -287,6 +291,29 @@ def ask(body: AskIn, request: Request):
         if res.get("merkez"):
             params.update(merkez=res["merkez"]["ad"], yaricap_m=res["merkez"]["yaricap_m"])
         return params, res["sonuc"]
+
+    def sicak_nokta_sohbet(kategori: str, ilce: str, olcu: str, metin: str):
+        kmetin = katla(metin)
+        if kategori not in hotspot.KATEGORILER or not any(k in kmetin for k in hotspot.KATEGORILER[kategori][2]):
+            # model kategori uydurmasın: kullanıcının yazdığı türlerden biri olmalı
+            secenek = ", ".join(v[1] for v in hotspot.KATEGORILER.values())
+            raise AnalysisNeedsInput(f"sicak_nokta: kategori {kategori!r} not in the question",
+                                     f"Sıcak nokta analizini şu yer türleri için yapabiliyorum: {secenek}.",
+                                     "İstanbul'da eczanelerin sıcak noktaları", "Desteklenmeyen yer türü")
+        if ilce and katla(ilce) not in kmetin:
+            ilce = ""  # ilçe soruda yoksa İstanbul geneli
+        if olcu not in hotspot.OLCULER:
+            olcu = "yogunluk"
+        try:
+            res = sicak_nokta_calistir(kategori, ilce or None, olcu)
+        except AnalizHatasi as e:
+            if e.durum == 503:
+                raise HTTPException(503, str(e)) from e
+            raise AnalysisError(f"Hot spot analysis failed: {e}. Use one of the categories "
+                                f"{', '.join(hotspot.KATEGORILER)} and an Istanbul district name, or an empty "
+                                "ilce for all of Istanbul.") from e
+        analiz_sonucu.update(res)
+        return dict(res["istek"]), res["sonuc"]
 
     llm_calls: list[dict] = []  # her LLM denemesi: model, süre (ms), sonuç (ok / timeout / 429 / 503 / 404 ...)
     try:
@@ -334,7 +361,8 @@ def ask(body: AskIn, request: Request):
         answer["analiz"] = {k: v for k, v in analiz_sonucu.items() if k != "sonuc"}
         # Başlık analiz alanını söyler (modelinki değil): "Kadıköy İskelesi çevresinde (1 km) yeni eczane ..."
         answer["baslik"] = analiz_sonucu.get("baslik") or out.baslik
-        # Öneri modele bırakılmaz: sunucu analiz alanına ve kategoriye göre üretir (site_selection.takip_onerisi)
+        # Öneri modele bırakılmaz: sunucu analiz alanına ve kategoriye göre üretir (site_selection.takip_onerisi,
+        # hotspot.takip_onerisi)
         answer["oneri"] = analiz_sonucu.get("oneri")
         m = analiz_sonucu.get("merkez")
         if m:  # haritada referans yer işaretçisi + kesikli daire (diğer referanslı sorgulardaki gibi)
@@ -436,6 +464,42 @@ def yer_secimi_api(request: Request, kategori: str, ilce: str | None = None,
         raise HTTPException(e.durum, str(e)) from e
 
 
+def _sicak_verisi() -> hotspot.SicakVeri:
+    """Sıcak nokta çalışma alanının bellekteki kopyası; veritabanı değişirse (testler) yeniden yüklenir."""
+    db = state["db"]
+    sv = state.get("sicak_verisi")
+    if sv is None or sv[0] is not db:
+        try:
+            sv = (db, hotspot.SicakVeri(db.query))
+        except (duckdb.CatalogException, ValueError) as e:
+            raise AnalizHatasi("Sıcak nokta analizi için aday_hucreler tablosu yok ya da boş; "
+                               "scripts/06_build_candidates.py ile üret.", 503) from e
+        state["sicak_verisi"] = sv
+    return sv[1]
+
+
+def sicak_nokta_calistir(kategori: str, ilce: str | None, olcu: str = "yogunluk") -> dict:
+    """/api/sicak-nokta, sohbetteki analiz cevabı ve dışa aktarma için ortak giriş. ilce yoksa İstanbul geneli.
+    AnalizHatasi fırlatabilir."""
+    ilce = (ilce or "").strip() or None
+    ilce_norm = state["db"].query("SELECT norm(?)", [ilce])[1][0][0] if ilce else None
+    return hotspot.sicak_nokta(_sicak_verisi(), kategori, olcu, ilce, ilce_norm)
+
+
+@app.get("/api/sicak-nokta")
+def sicak_nokta_api(request: Request, kategori: str = Query(max_length=40),
+                    ilce: str | None = Query(None, max_length=80),
+                    olcu: Literal["yogunluk", "nufus"] = "yogunluk"):
+    """Sıcak nokta analizi (Getis-Ord Gi*, FDR, Moran's I): H3 hücre sınıfları ve z-skorları, en güçlü sıcak /
+    soğuk noktalar, özet ve öneri. ilce verilmezse İstanbul geneli (çözünürlük 8). LLM yok."""
+    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?")
+    analiz_limiter.check(client_ip.split(",")[0].strip())
+    try:
+        return sicak_nokta_calistir(kategori, ilce, olcu)
+    except AnalizHatasi as e:
+        raise HTTPException(e.durum, str(e)) from e
+
+
 def _round_coords(c, nd=5):
     return [_round_coords(x, nd) for x in c] if isinstance(c[0], list) else [round(c[0], nd), round(c[1], nd)]
 
@@ -470,7 +534,10 @@ def mahalle_sinirlari():
 
 
 class AnalizExportIn(BaseModel):
-    """Yer seçimi sonucunu dışa aktarmak için analiz parametreleri (sunucu analizi yeniden çalıştırır)."""
+    """Analiz sonucunu dışa aktarmak için parametreler (sunucu analizi yeniden çalıştırır).
+    tur = yer_secimi (adaylar + hücreler) ya da sicak_nokta (tüm hücreler, olcu ile)."""
+    tur: Literal["yer_secimi", "sicak_nokta"] = "yer_secimi"
+    olcu: Literal["yogunluk", "nufus"] = "yogunluk"
     kategori: str = Field(max_length=40)
     ilce: str | None = Field(default=None, max_length=80)
     merkez: str | None = Field(default=None, max_length=120)
@@ -512,9 +579,12 @@ def export(body: ExportIn, request: Request):
         analiz_limiter.check(client_ip)
         a = body.analiz
         try:
-            res = disa_aktarim(yer_secimi_calistir(a.kategori, a.ilce, a.n,
-                                                    agirliklar(a.w_talep, a.w_rekabet, a.w_erisim),
-                                                    merkez=a.merkez, yaricap_m=a.yaricap_m))
+            if a.tur == "sicak_nokta":
+                res = hotspot.disa_aktarim(sicak_nokta_calistir(a.kategori, a.ilce, a.olcu))
+            else:
+                res = disa_aktarim(yer_secimi_calistir(a.kategori, a.ilce, a.n,
+                                                        agirliklar(a.w_talep, a.w_rekabet, a.w_erisim),
+                                                        merkez=a.merkez, yaricap_m=a.yaricap_m))
         except AnalizHatasi as e:
             raise HTTPException(e.durum, {"mesaj": str(e)}) from e
     else:
@@ -536,7 +606,7 @@ def export(body: ExportIn, request: Request):
 
     # Loga SQL yazılmaz: kullanıcı konumunun koordinatlarını içerebilir.
     _log({"export": body.format, "crs": body.crs, "rows": res["row_count"], "truncated": res["truncated"],
-          **({"analiz": body.analiz.kategori} if body.analiz else {}),
+          **({"analiz": body.analiz.kategori, "analiz_tur": body.analiz.tur} if body.analiz else {}),
           "ms": round((time.perf_counter() - t0) * 1000)})
     media, ext = EXPORT_TYPES[body.format]
     filename = f"{stem}.{ext}"
