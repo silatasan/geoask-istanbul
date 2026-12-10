@@ -56,7 +56,7 @@
   /* yalnızca yüklenen ağırlıklar: kalın metin 600 (700 yüklenmez, tarayıcı sahte kalınlık üretmesin) */
   b, strong, th { font-weight: var(--fw-semi); }
   .head .title, .intro h2, .card-title, .summary, .kr-name, .ab-head h2,
-  .kr-num, .tip-m strong, .ab-eval strong { font-family: var(--font-display); }
+  .kr-num, .tip-m strong { font-family: var(--font-display); }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--font);
     font-size: var(--fs-body); line-height: var(--lh); -webkit-font-smoothing: antialiased; }
   button, input { font: inherit; color: inherit; }
@@ -482,7 +482,7 @@
   .pin .maplibregl-popup-close-button:hover { background: rgba(255, 255, 255, .12); }
 
   /* ---- hakkında ---- */
-  #about { width: min(560px, calc(100vw - 32px)); max-height: min(84vh, 760px); padding: 0; border: 1px solid var(--border);
+  #about { width: min(640px, calc(100vw - 32px)); max-height: min(84vh, 760px); padding: 0; border: 1px solid var(--border);
     border-radius: var(--r-lg); box-shadow: var(--shadow-lg); background: var(--surface); color: var(--text); }
   #about[open] { display: flex; flex-direction: column; }
   #about::backdrop { background: rgba(20, 24, 31, .38); }
@@ -498,19 +498,11 @@
   .ab-body li { margin-bottom: var(--sp-1); }
   .ab-body li b, .ab-body p b { color: var(--text); font-weight: var(--fw-semi); }
   .ab-body a { color: var(--accent-strong); }
-  .ab-eval { display: flex; align-items: baseline; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); margin-bottom: var(--sp-2);
-    border-radius: var(--r-md); background: var(--accent-soft); color: var(--text); }
-  .ab-eval strong { font-size: var(--fs-title); font-weight: var(--fw-semi); color: var(--accent-strong); white-space: nowrap;
-    font-variant-numeric: tabular-nums; }
-  /* CBS yazılımında aç: OGC API – Features servis adresi */
-  /* CBS yazılımında aç (Hakkında panelinde) */
-  .gis-box { margin: var(--sp-2) 0; text-align: left; font-size: var(--fs-xs); background: var(--surface-2); border: 1px solid var(--border-soft);
-    border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3); line-height: 1.5; }
-  .gis-url { display: flex; align-items: center; gap: var(--sp-2); }
-  .gis-url code { flex: 1; min-width: 0; font: var(--fs-xs)/1.4 var(--mono); color: var(--text); overflow-wrap: anywhere; }
-  .gis-url .mini { margin-top: 0; flex: none; }
-  .gis-box p { margin: var(--sp-1) 0 0; }
-  .gis-box a { color: var(--accent); }
+  .ab-lisans { font-size: var(--fs-xs); color: var(--text-3); line-height: 1.45; }
+  .ab-body .ab-lisans a { color: inherit; }
+  .ab-gis { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); }
+  .ab-gis .mini { margin-top: 0; }
+  .ab-teknik { margin-top: var(--sp-5); font-weight: var(--fw-medium); }
   .summary { font-size: var(--fs-body); font-weight: var(--fw-semi); color: var(--text); margin: 0 0 var(--sp-1);
     line-height: 1.4; font-variant-numeric: tabular-nums; }
   .summary + .prose { margin-top: 0; }
@@ -753,65 +745,45 @@
     </button>
   </div>
   <div class="ab-body">
-    <h3>Nasıl çalışır</h3>
-    <p>Türkçe sorunu bir dil modeli (Google Gemini) veritabanı sorgusuna, <b>DuckDB Spatial SQL</b>'e çevirir.
-      Sorgu çalışmadan önce denetlenir: yalnızca okuma yapan tek bir <code>SELECT</code>, yalnızca izin verilen
-      tablolarda. Salt okunur veritabanında, süre ve satır sınırıyla çalışır; hata verirse hata modele geri
-      gönderilir ve model sorguyu düzeltir. Sonuç haritaya çizilir; her cevabın altında SQL'i görebilirsin.</p>
-    <p>Soruda adı geçen yer (<i>Kadıköy İskelesi</i>, <i>Moda</i>) sunucuda tek bir kayda çözülür. Aynı adlı yerler
-      sorudaki ilçeyle ayrılamıyorsa hangisi olduğu sorulur, bulunamayan ad için benzer adlar önerilir.</p>
-    <h3>Analizler</h3>
-    <p>Aşağıdaki analizleri sunucu hesaplar; model yalnızca hangi analizin, hangi yer türü ve ilçe için
-      çalışacağını seçer.</p>
+    <h3>Ne yapar?</h3>
+    <p>İstanbul hakkında Türkçe sorduğun soruyu anlar, veriyi analiz eder ve cevabı haritada gösterir.</p>
+    <h3>Nasıl çalışır?</h3>
     <ul>
-      <li><b>Mahalle karnesi:</b> mahallenin içine 150 m aralıkla serpilen noktalardan hastane, raylı ulaşım,
-        eczane, okul ve parka ortalama kuş uçuşu uzaklık ve 10 bin kişiye düşen sayılar (küçük nüfusta ampirik
-        Bayes düzeltmesiyle); İstanbul içindeki yüzdelik dilimlerden 0–100 erişim skoru.</li>
-      <li><b>Yer seçimi:</b> ilçe (ya da bir yerin çevresi) H3 altıgen hücrelere bölünür; her hücre talep (500 m
-        içindeki nüfus), rekabet (aynı türden yerlere uzaklık ve sayı) ve erişime (raylı sistem ve otobüs durağı)
-        göre alan içinde 0–100 puanlanır.</li>
-      <li><b>Kümelenme (sıcak nokta):</b> Getis-Ord Gi*; anlamlılık koşullu permütasyon ve Benjamini–Hochberg FDR
-        düzeltmesiyle.</li>
-      <li><b>Hizmet açığı:</b> çift değişkenli yerel Moran; talep çevredeki nüfus, arz çevredeki yerlerin nüfusa
-        oranı. Açık: çok kişinin yaşadığı ama nüfusa göre belirgin biçimde az yer olan bölge.</li>
+      <li>Yapay zekâ sorunu bir veritabanı sorgusuna çevirir.</li>
+      <li>Sorgu güvenlik kontrolünden geçer ve çalıştırılır.</li>
+      <li>Sonuç haritaya çizilir; her cevabın altında sorguyu görebilirsin.</li>
     </ul>
-    <h3>Veri kaynakları ve lisanslar</h3>
+    <h3>Neler yapabilir?</h3>
     <ul>
-      <li><b>Yerler, sınırlar, ilgi noktaları:</b> © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap katkıcıları</a>,
-        Open Database License (ODbL 1.0).</li>
-      <li><b>Nüfus:</b> TÜİK, Adrese Dayalı Nüfus Kayıt Sistemi (ADNKS) 2025 sonuçları, mahalle düzeyinde (MEDAS).</li>
-      <li><b>Altlık harita:</b> CARTO Positron, © <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>,
-        © OpenStreetMap katkıcıları.</li>
-      <li><b>Yol tarifi:</b> OSRM, <a href="https://routing.openstreetmap.de/" target="_blank" rel="noopener">FOSSGIS sunucusu</a>
-        (routing.openstreetmap.de), © OpenStreetMap katkıcıları. Başlangıç ve varış noktası tarayıcıdan bu sunucuya
-        gönderilir; sunucu deneme ve hafif kullanım içindir.</li>
-      <li><b>Harita simgeleri:</b> <a href="https://github.com/mapbox/maki" target="_blank" rel="noopener">Maki</a> (Mapbox), CC0 1.0.</li>
+      <li><b>Mahalle karnesi:</b> Mahallenin hastane, eczane, okul, park ve toplu taşımaya erişim puanı.</li>
+      <li><b>Yer seçimi:</b> Yeni bir eczane, market ya da kafe için en uygun yerler.</li>
+      <li><b>Kümelenme:</b> Bir hizmetin nerede yoğunlaştığı, nerede seyrek kaldığı.</li>
+      <li><b>Hizmet açığı:</b> Nüfusu çok ama hizmeti az olan bölgeler.</li>
     </ul>
-    <h3>Sınırlamalar</h3>
+    <h3>Veri</h3>
     <ul>
-      <li>Sorgu sonuçlarındaki mesafeler kuş uçuşudur; yalnızca yol tarifi yol ağını kullanır. Araç süreleri trafiği içermez.</li>
-      <li>OpenStreetMap'in eksiksizliği yer türüne ve ilçeye göre değişir; eksik kayıtlar sonuçları ve analizleri etkiler.</li>
-      <li>Veride puan, yorum, fiyat, açılış saati ve trafik yok; bu sorular cevaplanmaz.</li>
-      <li>İlçe ve mahalle ataması OSM idari sınırlarına göredir; sınırdaki bir istasyon komşu ilçeye düşebilir.</li>
-      <li>SQL geçerli olsa da model soruyu yanlış anlayabilir; bu yüzden SQL her zaman gösterilir: sonucu SQL'den doğrula.</li>
-      <li>Skorlar OSM verisinden türetilmiş göstergelerdir; resmî bir ölçü ya da yatırım tavsiyesi değildir.</li>
+      <li>Yerler: OpenStreetMap</li>
+      <li>Nüfus: TÜİK, 2025</li>
+      <li>Harita: CARTO · Yol tarifi: OSRM</li>
     </ul>
-    <h3>CBS yazılımında aç</h3>
-    <p>Veritabanındaki katmanlar (ilçeler, mahalleler ve karne alanları, ilgi noktaları, yer adları) OGC API – Features
-      servisi olarak da yayımlanır.</p>
-    <div class="gis-box">
-      <div class="gis-url"><code id="gis-url"></code><button class="mini" id="gis-copy" type="button">Adresi kopyala</button></div>
-      <p><b>QGIS:</b> Katman → Katman Ekle → WFS / OGC API – Features → Yeni; adresi yapıştır, sürüm: OGC API – Features.</p>
-      <p><b>ArcGIS Pro:</b> Insert → Connections → Server → New OGC API Server; adresi yapıştır. <a id="gis-doc" target="_blank" rel="noopener">Katmanlar</a></p>
-    </div>
-    <h3>Değerlendirme</h3>
-    <div class="ab-eval" id="ab-eval"><strong>54 / 54</strong>
-      <span>Son tamamlanan çalıştırma, 10 Aralık 2026: puanlanan 54 sorunun hepsi doğru; 1 soru model kotası dolduğu
-        için puanlanamadı.</span></div>
-    <p>Değerlendirme setinde 55 soru var. SQL sorularında modelin sorgusu ile elle yazılmış doğru sorgu çalıştırılıp
-      dönen kayıtlar karşılaştırılır; analiz sorularında sunucunun çalıştırdığı analizin parametreleri, cevaplanamayan
-      ve var olmayan yer sorularında beklenen davranış puanlanır. Tek çalıştırma, küçük bir örneklemdir: kesin bir
-      oran değil, büyüklük sırasını gösterir.</p>
+    <p class="ab-lisans">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap katkıcıları</a> (ODbL)
+      · © <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>
+      · <a href="https://routing.openstreetmap.de/" target="_blank" rel="noopener">OSRM / FOSSGIS</a>
+      · Simgeler: <a href="https://github.com/mapbox/maki" target="_blank" rel="noopener">Maki</a> (CC0)</p>
+    <h3>Bilmen gerekenler</h3>
+    <ul>
+      <li>Mesafeler kuş uçuşu ölçülür.</li>
+      <li>OpenStreetMap bazı ilçelerde eksik olabilir.</li>
+      <li>Puan, fiyat ve açılış saati bilgisi yoktur.</li>
+      <li>Skorlar gösterge niteliğindedir, resmi değildir.</li>
+    </ul>
+    <h3>Doğruluk</h3>
+    <!-- Değerlendirme sonucu yalnızca bu satırda; yeni eval sonrası burayı güncelle. -->
+    <p id="ab-eval">55 soruluk testte 54/54 doğru cevap (10 Aralık 2026).</p>
+    <h3>CBS yazılımları için</h3>
+    <p class="ab-gis">Veriler QGIS ve ArcGIS Pro'ya doğrudan bağlanabilir.
+      <button class="mini" id="gis-copy" type="button">Adresi kopyala</button></p>
+    <p class="ab-teknik"><a href="https://github.com/silatasan/geoask-istanbul#readme" target="_blank" rel="noopener">Teknik ayrıntılar →</a></p>
   </div>
 </dialog>
 
@@ -3604,7 +3576,7 @@ $("share").onclick = () => {
   setTimeout(() => ($("share").title = "Bağlantıyı kopyala"), 1200);
 };
 
-// Hakkında: yöntem, veri kaynakları, lisanslar, sınırlamalar, değerlendirme (yerel <dialog>: Esc ve odak tuzağı)
+// Hakkında: kısa tanıtım, veri ve lisanslar, sınırlamalar, doğruluk; teknik ayrıntı README'de (yerel <dialog>: Esc ve odak tuzağı)
 const about = $("about");
 $("about-btn").onclick = () => { about.showModal(); about.querySelector(".ab-body").scrollTop = 0; };
 $("ab-close").onclick = () => about.close();
@@ -3612,8 +3584,7 @@ about.addEventListener("click", (e) => { if (e.target === about) about.close(); 
 
 // CBS yazılımında aç: OGC API – Features servisinin adresi (bu sunucu, /ogc)
 const OGC_URL = new URL("ogc", location.origin + location.pathname.replace(/[^/]*$/, "")).href;
-$("gis-url").textContent = OGC_URL;
-$("gis-doc").href = OGC_URL + "/collections?f=html";
+$("gis-copy").title = OGC_URL + " (OGC API – Features)";
 $("gis-copy").onclick = () => {
   navigator.clipboard.writeText(OGC_URL).then(() => {
     $("gis-copy").textContent = "Kopyalandı";
