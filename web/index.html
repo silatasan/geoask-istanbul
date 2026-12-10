@@ -321,6 +321,15 @@
   .lg-row i.sq { border-radius: 2px; }
   .lg-row span:last-child { color: var(--text-3); font-variant-numeric: tabular-nums; }
   .lg-note { margin-top: var(--sp-2); font-size: var(--fs-meta); color: var(--text-3); line-height: 1.4; }
+  /* analiz yöntemi: lejantın altında kapalı açılır (kart kısa kalsın) */
+  .lg-yontem { margin-top: var(--sp-2); }
+  .lg-yontem summary { display: inline-flex; align-items: center; gap: var(--sp-1); cursor: pointer; list-style: none;
+    font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--text-2); user-select: none; }
+  .lg-yontem summary::-webkit-details-marker { display: none; }
+  .lg-yontem summary::before { content: "›"; display: inline-block; transition: transform var(--dur) var(--ease); }
+  .lg-yontem[open] summary::before { transform: rotate(90deg); }
+  .lg-yontem summary:hover { color: var(--text); }
+  .lg-yontem .lg-note { margin-top: var(--sp-1); }
 
   /* ---- yer seçimi: numaralı aday işaretçisi, liste, ağırlık kaydırıcıları ---- */
   .ys-pin { width: 26px; height: 26px; border-radius: 50%; background: var(--gray-900); color: #fff;
@@ -538,7 +547,7 @@
   .sheet-grip { display: none; }
   @media (max-width: 760px) {
     /* karne: alttan açılan sayfa, sohbet sayfasının üstünde */
-    #karne { position: fixed; top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 72%; z-index: 10;
+    #karne { position: fixed; top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 50%; z-index: 10;
       border-radius: 16px 16px 0 0; box-shadow: 0 -6px 24px rgba(16, 24, 40, .18); }
     #karne.show { animation: sheet-up 260ms var(--ease) both; }
     @keyframes sheet-up { from { opacity: 0; transform: translateY(32px); } }
@@ -562,6 +571,9 @@
     .card-head { cursor: pointer; }
     .card-head .chev { display: block; }
     #card.collapsed .card-head .chev { transform: rotate(180deg); }
+    /* kapalı kart: yalnızca başlık ve (varsa) renk skalası; sınıf listesi ve yöntem açınca görünür */
+    #card.collapsed #legend > :not(.lg-scale) { display: none; }
+    #card.collapsed #legend:not(:has(> .lg-scale)) { display: none; }
     #res-list.open { max-height: 40vh; }
     #loc { top: var(--sp-2); }
     .loc-bar .lbl { display: none; }   /* dar ekranda yalnızca simge (title açıklar) */
@@ -1726,10 +1738,22 @@ function mapPadding() {
   // sol: sonuç paneli (sol alt), üst: araç çubuğu, mobilde alt: açılır kart
   // sağ: açık mahalle karnesi
   if (!isMobile()) return { top: 80, bottom: 50, left: 340, right: $("karne").classList.contains("show") ? 360 : 60 };
-  // mobil: üstte araç çubuğu + kapalı kart, altta sohbet sayfası
-  const sheet = $("side").getBoundingClientRect().height;
-  const bottom = Math.min(sheet + 20, Math.max(40, window.innerHeight - 260));
-  return { top: 150, bottom, left: 24, right: 24 };
+  // mobil: üstte araç çubuğu + kart (gerçek yüksekliği), altta sohbet sayfası ya da karne
+  const vh = window.innerHeight;
+  const card = $("card");
+  let top = card.classList.contains("show") ? card.getBoundingClientRect().bottom + 16 : 72;
+  const karne = $("karne").classList.contains("show") ? $("karne").getBoundingClientRect().height : 0;
+  let bottom = Math.max($("side").getBoundingClientRect().height, karne) + 20;
+  // en az 160 px harita kalsın: önce alt, sonra üst dolgudan kısılır
+  if (vh - top - bottom < 160) bottom = Math.max(40, vh - top - 160);
+  if (vh - top - bottom < 160) top = Math.max(60, vh - bottom - 160);
+  return { top, bottom, left: 24, right: 24 };
+}
+
+// Mobilde sohbet sayfası, kart ya da karne açılıp kapanınca harita görünen alana yeniden sığdırılır.
+function refitMobile() {
+  if (!isMobile() || !current) return;
+  requestAnimationFrame(() => fitResults(current));
 }
 
 function bbox(fc) {
@@ -2242,6 +2266,14 @@ function snTip(p) {
   return box;
 }
 
+// Analiz yönteminin uzun açıklaması lejantın altında kapalı bir açılırda (kart haritayı kapatmasın).
+function yontemNotu(text) {
+  const d = el("details", "lg-yontem");
+  d.appendChild(el("summary", null, "Yöntem ve sınırlamalar"));
+  d.appendChild(el("div", "lg-note", text));
+  return d;
+}
+
 function snSummary(a) {
   const m = a.moran;
   const moran = m && m.I !== null ? `Moran's I = ${fmtZ(m.I)} · ` : "";
@@ -2271,7 +2303,7 @@ function snLegend(st, box) {
     + `${fmt(a.haric_hucre)} hücre analiz dışı (haritada çizilmez)`
     + (a.yerlesik_disi_yer ? `; içlerindeki ${fmt(a.yerlesik_disi_yer)} ${a.kategori_ad} sayılmadı.` : "."));
   notlar.push("Sıcak nokta yalnızca yoğun bir yer değil, istatistiksel olarak anlamlı bir kümedir.");
-  box.appendChild(el("div", "lg-note", notlar.join(" ")));
+  box.appendChild(yontemNotu(notlar.join(" ")));
 }
 
 // Sohbetteki en güçlü sıcak / soğuk noktalar (sunucunun en_sicak / en_soguk); satıra tıklayınca haritada o hücre.
@@ -2384,7 +2416,7 @@ function acLegend(st, box) {
   notlar.push(`Açık: çevresinde çok kişi yaşayan, ama nüfusa göre ${a.kategori_cogul} belirgin biçimde az olan yer. `
     + `${a.kategori_cogul[0].toUpperCase()}${a.kategori_cogul.slice(1)} OpenStreetMap'ten; OSM'de eksik kayıt `
     + "varsa açık olduğundan büyük görünebilir.");
-  box.appendChild(el("div", "lg-note", notlar.join(" ")));
+  box.appendChild(yontemNotu(notlar.join(" ")));
 }
 
 // Sohbette en büyük açık bölgeleri (sunucunun acik_bolgeleri: mahalle, açık hücrelerdeki nüfus); satıra tıklayınca
@@ -2529,7 +2561,19 @@ function setKarneSinir(geometry) {
   map.getSource("karne-sel").setData(geometry
     ? { type: "FeatureCollection", features: [{ type: "Feature", properties: {}, geometry }] } : EMPTY);
 }
-$("kr-close").onclick = () => closeKarne();
+$("kr-close").onclick = () => { closeKarne(); refitMobile(); };
+
+// Mobilde karne ekranın alt yarısında: mahalle üst yarıda görünsün.
+function fitKarneMahalle(k) {
+  if (!isMobile() || !k.geometry || !mapReady) return;
+  const b = bbox({ features: [{ geometry: k.geometry }] });
+  if (!b) return;
+  requestAnimationFrame(() => {
+    const h = $("karne").getBoundingClientRect().height;
+    map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: 72, bottom: h + 24, left: 32, right: 32 },
+      maxZoom: 15.5, duration: 800, easing: EASE_IO });
+  });
+}
 
 function renderKarne(k) {
   setKarneSinir(k.geometry);
@@ -2636,6 +2680,7 @@ function renderKarne(k) {
     + `düzeltilmiştir (ampirik Bayes, k = ${fmt(k.eb_k || 5000)} kişi).`));
   body.appendChild(foot);
   body.scrollTop = 0;
+  fitKarneMahalle(k);
 }
 
 // Karne satırını dışa aktarma menüsünün beklediği "sonuc" biçimine çevirir (tek satır, mahalle poligonu).
@@ -2729,8 +2774,10 @@ $("list-more").onclick = () => {
   if (!listOpen) $("res-list").scrollTop = 0;
 };
 $("card-head").onclick = () => {
+  if (!isMobile()) return;   // masaüstünde kart hep açık
   const collapsed = $("card").classList.toggle("collapsed");
   $("card-head").setAttribute("aria-expanded", String(!collapsed));
+  refitMobile();
 };
 
 // Lejant yalnızca renk bir şey anlatıyorsa: değer skalası ya da birden fazla kategori.
@@ -3285,7 +3332,7 @@ function setSheet(open) {
   $("grip").setAttribute("aria-expanded", String(open));
   $("grip").setAttribute("aria-label", open ? "Sohbeti küçült" : "Sohbeti aç");
 }
-$("grip").onclick = () => setSheet($("side").classList.contains("collapsed"));
+$("grip").onclick = () => { setSheet($("side").classList.contains("collapsed")); refitMobile(); };
 // Harita kontrolleri (zoom, atıf) sayfanın üstünde dursun.
 new ResizeObserver(() => {
   const h = isMobile() ? $("side").getBoundingClientRect().height : 0;
