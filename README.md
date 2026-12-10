@@ -247,6 +247,93 @@ around offices, which residential population does not capture.
 - Rent, footfall, visibility, zoning, licensing rules (e.g. pharmacy distance rules) and daytime population
   (offices, students, tourists) are not considered.
 
+## Hot spot analysis (sıcak nokta)
+
+Questions about where places of one kind are clustered ("İstanbul'da kafelerin sıcak noktaları",
+"eczanelerin kümelendiği yerler") or where they are scarce relative to population ("Esenyurt'ta parklar nüfusa
+göre nerede yetersiz") run the server's hot spot analysis instead of SQL. The model only picks the category,
+district and measure (`analiz = {tur: "sicak_nokta", kategori, ilce, olcu}`); the server computes everything,
+writes the findings and the follow-up suggestion. A hot spot found by Gi\* is **a statistically significant
+cluster of high values, not merely a dense area**: a cell is hot only if it *and its neighbours* together hold
+clearly more than chance would give.
+
+**Method** (`app/hotspot.py`, plain numpy; constants at the top of the file).
+
+| parameter | value |
+|---|---|
+| unit | H3 hexagons: resolution 8 (~0.74 km²) for all of İstanbul, 9 (~0.1 km²) inside a district |
+| study area | every land cell of `aday_hucreler` (cells touching a neighbourhood polygon), **including cells with zero places** |
+| neighbours | H3 k-ring, k = 1 (the cell and its 6 neighbours), binary weights; `K_KOMSU`, one place |
+| statistic | Getis-Ord Gi\* z-score per cell, two-sided normal p-value |
+| multiple testing | Benjamini–Hochberg FDR at 10 / 5 / 1 %; a cell takes the strictest level it passes |
+| classes | seven: hot spot 99 / 95 / 90 % confidence, not significant, cold spot 90 / 95 / 99 % |
+| global test | Moran's I (row-standardised k-ring weights without the cell itself), randomisation p-value |
+
+Resolution-8 cells are the parents of the resolution-9 cells: population is summed, the neighbourhood name comes
+from the most populous child. A place is counted in the cell of its representative point (`ST_PointOnSurface`),
+so a large park counts once. `tests/test_hotspot.py` checks the Gi\* z / p values and Moran's I, E[I], z and p
+against PySAL `esda` (`G_Local(star=True)`, `Moran`) to 1e-9 (`esda` is a dev dependency only).
+
+**Two measures** (`olcu`):
+- `yogunluk` (default): the number of places per cell. Answers "where are they clustered".
+- `nufus`: places per 10,000 residents, with the same empirical Bayes shrinkage as the scorecard (toward the
+  cell's district rate, K = 0.4 × median cell population, ~900 at resolution 8). Cells with fewer than 200
+  residents are left out: a single pharmacy in an empty cell would otherwise look like a huge rate. Answers
+  "where are they plentiful / scarce for the people living there".
+
+**Reading the result.** Gi\* finds clusters, so it needs neighbouring cells that agree. With k = 1 and right-skewed
+values (many zeros or low rates, a few very high ones), **cold spots are practically impossible**: a cell whose whole neighbourhood is empty reaches only
+z ≈ −(x̄ / s)·√7: −0.66 for pharmacies across İstanbul, −1.2 to −1.4 in the other examples below, all short of
+the −1.65 needed even before the FDR correction. "No significant
+cold spot" therefore means "not detectable at this scale", not "no shortage". A larger k (2: 19 cells, 3: 37
+cells) would allow cold spots at the cost of coarser clusters.
+
+**Follow-up suggestion** (server-made). With the population measure and a category that site selection supports,
+a cold spot suggests site selection there, and with no cold spot in a district, site selection in that district;
+otherwise the scorecard of the neighbourhood of the strongest hot (or cold) spot.
+
+**Permutation check.** Shuffling the values over the same cells five times destroys any spatial structure, so
+hardly any cell should stay significant. On the real data (mean of five shuffles):
+
+| analysis | cells | significant, real | significant, shuffled (FDR) | p ≤ 0.10 shuffled, uncorrected |
+|---|---:|---:|---:|---:|
+| pharmacies, İstanbul | 7,128 | 7.0 % | 1.6 % | 6.7 % |
+| pharmacies per resident, İstanbul | 2,419 | 4.0 % | 1.1 % | 5.0 % |
+| cafés, Kadıköy | 242 | 5.8 % | 0.7 % | 9.9 % |
+| parks per resident, Esenyurt | 370 | 3.8 % | 0.8 % | 8.4 % |
+
+The shuffled share stays well below the loosest FDR level (10 %), but it is not zero. With very skewed counts
+(one cell with 52 pharmacies among thousands of zeros) the normal approximation of Gi\* is generous: wherever
+the outlier lands, its neighbours look hot. Read weak hot spots (90 %) in sparse categories with care.
+`tests/test_hotspot.py::test_permutation_sanity` repeats the check on synthetic data.
+
+**Results** (live data):
+
+| question | Moran's I | hot / cold cells | strongest hot spots |
+|---|---|---:|---|
+| İstanbul'da eczanelerin sıcak noktaları | 0.63, p < 0.001 | 500 / 0 | Molla Gürani, Silivrikapı, Şehremini (Fatih) |
+| İstanbul'da eczaneler nüfusa göre nerede yetersiz | 0.28, p < 0.001 | 96 / 0 | Kalenderhane, Cankurtaran, Hocapaşa (Fatih) |
+| Kadıköy'de kafelerin sıcak noktaları | 0.46, p < 0.001 | 14 / 0 | Caferağa, Osmanağa, Rasimpaşa |
+| Esenyurt'ta parklar nüfusa göre | 0.06, p = 0.033 | 14 / 0 | Akçaburgaz, Mevlana, Cumhuriyet |
+
+**Map and API.** Cells are coloured with CARTOColors *TealRose* (diverging, colour-blind safe; teal = cold,
+rose = hot; CARTO has no pure blue–red diverging scheme), non-significant cells in a very faint grey. Clicking
+a cell shows z, p, FDR-adjusted p, the count, population, rate and neighbourhood. `GET /api/sicak-nokta?kategori=eczane&ilce=Kadıköy&olcu=yogunluk|nufus`
+returns the same answer without the LLM (`ilce` omitted = all of İstanbul). İndir exports every cell of the
+analysis as one layer (`POST /api/export {analiz: {tur: "sicak_nokta", kategori, ilce, olcu}, format, crs}`).
+Categories: eczane, market, kafe, restoran, park, okul, anaokulu, universite, hastane, saglik_merkezi, kutuphane,
+cami, diger_ibadethane, akaryakit, polis, itfaiye, otobus_duragi, metro_istasyonu, toplanma_alani.
+
+**Limitations.**
+- **MAUP**: results depend on the hexagon size and the neighbourhood k; another resolution can move, merge or
+  dissolve clusters.
+- **Edge effect**: cells on the coast or the city boundary have fewer neighbours, so their z-scores rest on less
+  information. Coastal cells whose centre lies in the sea are kept (they hold piers and waterfront places);
+  lakes and reservoirs inside neighbourhood polygons count as land with zero places.
+- **OpenStreetMap gaps**: a missing place is indistinguishable from a real absence, and coverage is uneven
+  between districts (see Site selection).
+- Cell population is an areal approximation, and the per-resident measure ignores daytime population.
+
 ## Export
 
 Every answer and the result card have an **İndir** menu. Results open directly in ArcGIS Pro, QGIS or Excel:

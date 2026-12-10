@@ -82,6 +82,17 @@ def test_moran_sign():
     assert abs(hs.moran(rng.permutation(x), i, j)["I"]) < 0.1
 
 
+def test_permutation_sanity():
+    """Değerler beş kez karıştırılınca (mekânsal yapı yok) FDR sonrası anlamlı hücre oranı en gevşek FDR
+    düzeyinin (%10) altında kalır; gerçek kümede belirgin biçimde daha yüksektir."""
+    hucreler, x = _alan(delik=False)
+    i, j = hs.komsu_ciftleri(hucreler)
+    gercek = (hs.siniflar(*hs.gi_star(x, i, j)) != 0).mean()
+    rng = np.random.default_rng(7)
+    oranlar = [(hs.siniflar(*hs.gi_star(rng.permutation(x), i, j)) != 0).mean() for _ in range(5)]
+    assert np.mean(oranlar) <= 1 - min(hs.GUVEN) and gercek > 3 * np.mean(oranlar)
+
+
 # ---------------- PySAL esda ile karşılaştırma ----------------
 def _w(hucreler):
     libpysal = pytest.importorskip("libpysal")
