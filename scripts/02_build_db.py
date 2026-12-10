@@ -9,6 +9,8 @@ Ham GeoJSON'ları DuckDB (spatial) veritabanına yükler.
 - (Opsiyonel) data/raw/mahalle_nufus.csv varsa TÜİK nüfusu eklenir (bkz. scripts/03_prepare_population.py);
   yazım farkları için data/raw/mahalle_eslestirme.csv elle düzeltme tablosu kullanılır
 - Nüfus yüklüyse mahalle_karnesi tablosu da üretilir (metrikler ve ağırlıklar: app/scorecard.py)
+- Nüfus yüklüyse yer seçimi için aday_hucreler (H3 r9) de üretilir (app/site_selection.py; su / OSB
+  maskeleri için önce scripts/05_extract_masks.py)
 
 Çalıştırma:  python scripts/02_build_db.py
              (DB_PATH ortam değişkeni verilirse veritabanı oraya yazılır; uygulama aynı değişkeni okur)
@@ -23,6 +25,7 @@ import duckdb
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from app.scorecard import build_scorecard  # noqa: E402
+from app.site_selection import build_candidate_cells  # noqa: E402
 
 RAW = ROOT / "data" / "raw"
 DB = Path(os.getenv("DB_PATH", str(ROOT / "data" / "istanbul.duckdb")))
@@ -161,6 +164,14 @@ def main():
 
     # Mahalle karnesi (nüfus gerekir; yoksa atlanır). Metrikler ve ağırlıklar: app/scorecard.py
     build_scorecard(con)
+
+    # Yer seçimi aday hücreleri (H3 r9; nüfus gerekir). Yöntem: app/site_selection.py
+    if NUFUS_CSV.exists():
+        print("→ aday_hucreler (yer seçimi)")
+        try:
+            build_candidate_cells(con, RAW / "maskeler.geojson")
+        except duckdb.Error as e:  # h3 eklentisi kurulamadıysa (ağ yok vb.) veritabanının geri kalanı yine hazır
+            print(f"  ! aday_hucreler üretilemedi: {e}\n    sonra: python scripts/06_build_candidates.py")
 
     print("\nÖzet")
     for t in ("ilceler", "mahalleler", "poi", "yerler"):
