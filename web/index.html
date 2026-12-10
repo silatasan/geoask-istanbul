@@ -185,6 +185,8 @@
   .oneri .ar { color: var(--accent); font-size: var(--fs-sm); flex: none; }
   .more { font-size: var(--fs-xs); color: var(--text-3); background: none; border: 0; cursor: pointer; padding: var(--sp-2) 0; }
   .more:hover { color: var(--text); }
+  .more.to-card { color: var(--accent-strong); font-weight: var(--fw-medium); }
+  .more.to-card:hover { text-decoration: underline; }
 
   /* ---- indir menüsü ---- */
   .dl { margin: var(--sp-2) 0 0; font-size: var(--fs-xs); }
@@ -2169,8 +2171,7 @@ function ysUnhover() {
 }
 
 function ysLegend(st, box) {
-  const a = st.analiz;
-  if (a.doygunluk && a.doygunluk.uyari) box.appendChild(ysUyari(a));
+  const a = st.analiz;   // doygunluk uyarısı yalnızca sohbette (özetin hemen altında)
   box.appendChild(el("div", "lg-label", `Uygunluk skoru (${ysAlan(a)}, 0–100)`));
   const scale = el("div", "lg-scale");
   const cls = st.ysClasses || [];
@@ -2193,9 +2194,11 @@ function ysLegend(st, box) {
   r2.appendChild(el("span", null, fmt(a.mevcut_sayisi)));
   rows.appendChild(r2);
   box.appendChild(rows);
-  const w = a.agirlik;
-  box.appendChild(el("div", "lg-note", `Ağırlıklar: talep %${Math.round(w.talep * 100)} · rekabet %${Math.round(w.rekabet * 100)}`
-    + ` · erişim %${Math.round(w.erisim * 100)}. Bir göstergedir, yatırım tavsiyesi değildir.`));
+  // ağırlıklar sohbetteki kaydırıcılarda; burada yalnızca yöntem
+  box.appendChild(yontemNotu(`Her H3 hücresi (~0,1 km²) ${ysAlan(a)} üç ölçüte göre yüzdelik dilime çevrilir: `
+    + YS_KRITER.map(([, ad, ac]) => `${ad.toLocaleLowerCase("tr")} (${ac})`).join(", ")
+    + "; skor bunların ağırlıklı toplamıdır, ağırlıklar sohbetteki kaydırıcılarla değişir. Mesafeler kuş uçuşu. "
+    + "Bir göstergedir, yatırım tavsiyesi değildir."));
 }
 
 // Doygunluk uyarısı (sunucu: site_selection.doygunluk): skor alan içinde göreli; alanın kendisi doygunsa söyler.
@@ -2217,10 +2220,9 @@ function ysSummary(st) {
 // Sohbetteki gerekçeli aday listesi; satıra tıklayınca haritada o aday.
 function ysAdayListesi(st) {
   const wrap = el("div", "ys-list");
-  let open = false;
   const fill = () => {
     wrap.textContent = "";
-    st.ranked.slice(0, open ? st.ranked.length : 5).forEach((f) => {
+    st.ranked.slice(0, CHAT_ROWS).forEach((f) => {
       const p = f.properties;
       const row = el("div", "ys-row");
       row.appendChild(el("span", "ys-no", String(p.sira)));
@@ -2237,12 +2239,7 @@ function ysAdayListesi(st) {
       keyActivate(row, `Haritada göster: ${p.sira}. aday, ${p.mahalle}`);
       wrap.appendChild(row);
     });
-    if (st.ranked.length > 5) {
-      const more = el("button", "more", open ? "Daha az göster" : `Tümünü göster (${st.ranked.length})`);
-      more.type = "button";
-      more.onclick = () => { open = !open; fill(); };
-      wrap.appendChild(more);
-    }
+    if (st.ranked.length > CHAT_ROWS) wrap.appendChild(chatMore(st, st.ranked.length, "aday"));
   };
   fill();
   return wrap;
@@ -2439,9 +2436,29 @@ function snLegend(st, box) {
   box.appendChild(yontemNotu(notlar.join(" ")));
 }
 
+// Sohbette özet + en fazla CHAT_ROWS satır; tam liste haritadaki kartta (aynı sıra). Düğme kartın listesini açar.
+const CHAT_ROWS = 3;
+function showAllInCard(st) {
+  if (current !== st) activate(turns.find((x) => x.state === st));
+  listOpen = true;
+  renderList(st);
+  $("res-list").scrollTop = 0;
+  if (isMobile()) {   // sohbet sayfası iner, kart açılır
+    setSheet(false);
+    $("card").classList.remove("collapsed");
+    $("card-head").setAttribute("aria-expanded", "true");
+    refitMobile();
+  }
+}
+function chatMore(st, n, birim) {
+  const b = el("button", "more to-card", `Tümü haritadaki listede (${fmt(n)} ${birim}) →`);
+  b.type = "button";
+  b.onclick = () => showAllInCard(st);
+  return b;
+}
+
 // Sohbetteki mahalle listesi (sıcak nokta ve hizmet açığı): haritadaki kartla aynı sıra (st.ranked, mahalle
 // grupları); satıra tıklayınca haritada mahallenin en güçlü hücresi.
-const CHAT_ROWS = 5;
 function analizListesi(st) {
   const a = st.sicak;
   const wrap = el("div", "ys-list");
@@ -2468,6 +2485,7 @@ function analizListesi(st) {
     keyActivate(row, `Haritada göster: ${g.mahalle}`);
     wrap.appendChild(row);
   });
+  if (st.ranked.length > CHAT_ROWS) wrap.appendChild(chatMore(st, st.ranked.length, "mahalle"));
   return wrap;
 }
 
@@ -3089,7 +3107,8 @@ function renderSuccess(t, data) {
   if (st.sicak) {
     // Sıcak nokta: bulgular sunucunun metni (Moran's I, en güçlü noktalar); modelin açıklaması yöntemi anlatır.
     node.appendChild(t.summaryEl = el("p", "summary", st.acik ? acSummary(st.sicak) : snSummary(st.sicak)));
-    node.appendChild(el("p", "prose", st.sicak.ozet));
+    // bulgu: sunucu özetinin yöntem cümlesi olmadan hali (yöntem lejantta)
+    node.appendChild(el("p", "prose", st.sicak.bulgu || st.sicak.ozet));
   } else if (res && res.rows.length) {
     const sum = st.analiz ? ysSummary(st) : summaryText(st, res);
     if (sum) node.appendChild(t.summaryEl = el("p", "summary", sum));
@@ -3301,6 +3320,17 @@ function resultTable(st, res) {
       }
     });
   };
+  // Haritada obje varsa tam liste kartta: sohbette ilk CHAT_ROWS satır ve karta bağlantı.
+  // Yoksa (geometrisiz sonuç) kart yok: tablo burada açılır.
+  const inCard = st.ranked.length > 0;
+  if (inCard) {
+    rows.length = Math.min(rows.length, CHAT_ROWS);
+    fill();
+    box.appendChild(t);
+    wrap.appendChild(box);
+    if (st.ranked.length > CHAT_ROWS) wrap.appendChild(chatMore(st, st.ranked.length, "sonuç"));
+    return wrap;
+  }
   fill();
   box.appendChild(t);
   wrap.appendChild(box);

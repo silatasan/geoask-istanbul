@@ -38,6 +38,8 @@ def test_sicak_nokta_cevap(mini):  # noqa: F811
     ring = fc["features"][0]["geometry"]["coordinates"][0]
     assert len(ring) == 7 and ring[0] == ring[-1]
     assert r["ozet"].startswith("Eczaneler Deneme'de ") and "Moran's I" in r["ozet"]
+    # bulgu: özetin yöntem cümlesi (komşuluk) olmadan hali
+    assert r["ozet"].startswith(r["bulgu"]) and "Moran's I" in r["bulgu"] and "omşuluk" not in r["bulgu"]
     assert r["baslik"] == "Sıcak nokta analizi: eczaneler (Deneme)"
     assert r["istek"] == {"tur": "sicak_nokta", "kategori": "eczane", "ilce": "Deneme", "olcu": "yogunluk"}
     # iki eczanenin hücresi ve çevresi: en güçlü sıcak nokta (varsa) onların mahallesi
@@ -97,6 +99,7 @@ def test_api_hizmet_acigi(istemci):
         p = d["sonuc"]["geojson"]["features"][0]["properties"]
         assert p["sinif"] in hs.ACIK_SINIF and p["talep"] >= p["nufus"] and {"arz", "arz_10b", "I", "p_fdr"} <= set(p)
         assert "Talep: halkadaki nüfus" in d["ozet"] and d["acik_sayisi"] == d["sinif_sayilari"]["acik"]
+        assert d["ozet"].startswith(d["bulgu"]) and "Talep:" not in d["bulgu"] and "omşuluk" not in d["bulgu"]
     assert istemci.get("/api/hizmet-acigi", params={"kategori": "sinema"}).status_code == 400
     assert istemci.get("/api/hizmet-acigi", params={"kategori": "eczane", "ilce": "Yok"}).status_code == 404
     assert istemci.get("/api/hizmet-acigi", params={"kategori": "eczane", "arz": "x"}).status_code == 422

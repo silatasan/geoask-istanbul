@@ -552,6 +552,7 @@ def sicak_nokta(veri: SicakVeri, kategori: str, olcu: str = "yogunluk", ilce: st
     ozet += "."
     ozet += f" En güçlü sıcak noktalar: {adlar(sicak)}." if sicak else " Anlamlı sıcak nokta yok."
     ozet += f" En güçlü soğuk noktalar: {adlar(soguk)}." if soguk else " Anlamlı soğuk nokta yok."
+    bulgu = ozet   # yöntem cümlesi olmadan (arayüzde yöntem lejantta)
     km = komsuluk_metni(r["k"], r["k_km"], r["k_gerekce"])
     ozet += f" {km[0].upper()}{km[1:]}."
     baslik = f"Sıcak nokta analizi: {cogul} ({alan}{', 10 bin kişiye' if nufus_olcu else ''})"
@@ -570,7 +571,7 @@ def sicak_nokta(veri: SicakVeri, kategori: str, olcu: str = "yogunluk", ilce: st
         "sicak_sayisi": int((r["sinif"] > 0).sum()), "soguk_sayisi": int((r["sinif"] < 0).sum()),
         "en_sicak": sicak, "en_soguk": soguk,
         "moran": {**{k: (None if v is None else round(v, 6)) for k, v in m.items()}, "yorum": moran_yorumu(m)},
-        "ozet": ozet, "baslik": baslik,
+        "ozet": ozet, "bulgu": bulgu, "baslik": baslik,
         "istek": {"tur": "sicak_nokta", "kategori": kategori, "ilce": ilce if ilce_norm else None, "olcu": olcu},
         "oneri": takip_onerisi(kategori, olcu, sicak, soguk, ilce if ilce_norm else None),
         "sure_ms": round((time.time() - t0) * 1000),
@@ -747,6 +748,7 @@ def hizmet_acigi(veri: SicakVeri, kategori: str, ilce: str | None = None, ilce_n
     else:
         ozet = (f"{alan_ici[0].upper()}{alan_ici[1:]} {tekil} için istatistiksel olarak anlamlı bir hizmet açığı "
                 f"bulunamadı (çevresine göre belirgin biçimde az {tekil} olan kalabalık bölge yok).")
+    bulgu = ozet   # yöntem cümlesi olmadan (arayüzde yöntem lejantta)
     ozet += (f" Talep: halkadaki nüfus; arz: {arz_metni}. {km[0].upper()}{km[1:]}.")
     oneri = None
     if bolgeler:
@@ -763,7 +765,7 @@ def hizmet_acigi(veri: SicakVeri, kategori: str, ilce: str | None = None, ilce_n
         "permutasyon": r["permutasyon"], "tohum": TOHUM, "fdr": ACIK_FDR, "min_nufus": MIN_NUFUS,
         "hucre_sayisi": len(features), "haric_hucre": r["haric_hucre"], "yerlesik_disi_yer": r["yerlesik_disi_yer"],
         "sinif_sayilari": sayim, "acik_sayisi": sayim["acik"], "acik_nufus": acik_nufus, "acik_bolgeleri": bolgeler,
-        "ozet": ozet, "baslik": f"Hizmet açığı: {tekil} ({ilce if ilce_norm else 'İstanbul'})",
+        "ozet": ozet, "bulgu": bulgu, "baslik": f"Hizmet açığı: {tekil} ({ilce if ilce_norm else 'İstanbul'})",
         "istek": {"tur": "hizmet_acigi", "kategori": kategori, "ilce": ilce if ilce_norm else None, "arz": arz},
         "oneri": oneri, "sure_ms": round((time.time() - t0) * 1000),
         "sonuc": {"columns": kolonlar, "rows": onemli[:200], "row_count": len(features), "truncated": False,
