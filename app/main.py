@@ -9,7 +9,7 @@ from typing import Literal
 from urllib.parse import quote
 
 import duckdb
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -25,6 +25,8 @@ from .llm import (HISTORY_LIMITS, HISTORY_MAX_TURNS, SIMILAR_MIN, AskFailed, LLM
                   build_system_prompt, create_backend)
 from .schema import build_schema_text
 from .scorecard import karne
+from .site_selection import KATEGORILER, VARSAYILAN_AGIRLIK, AnalizHatasi, HucreVerisi, agirliklar
+from .site_selection import score as site_score
 
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 
@@ -89,6 +91,9 @@ class RateLimiter:
 
 
 limiter = RateLimiter(settings.rate_limit_per_hour)
+# Yer seçimi kaydırıcıları LLM'siz ama ağır olmayan istekler atar: soru sınırından ayrı, daha geniş sınır.
+analiz_limiter = RateLimiter(settings.analysis_rate_limit_per_hour,
+                             "Analiz için saatlik istek sınırına ulaşıldı. Biraz sonra tekrar dene.")
 
 
 class GecmisTur(BaseModel):
@@ -287,6 +292,48 @@ def karne_api(mahalle_id: int):
     if k is None:
         raise HTTPException(404, "Bu numarada bir mahalle yok.")
     return k
+
+
+def _hucre_verisi() -> HucreVerisi:
+    """aday_hucreler'in bellekteki kopyası; veritabanı değişirse (testler) yeniden yüklenir."""
+    db = state["db"]
+    hv = state.get("hucre_verisi")
+    if hv is None or hv[0] is not db:
+        try:
+            hv = (db, HucreVerisi(db.query))
+        except duckdb.CatalogException as e:
+            raise AnalizHatasi("Yer seçimi tablosu (aday_hucreler) yok; scripts/06_build_candidates.py ile üret.",
+                               503) from e
+        state["hucre_verisi"] = hv
+    return hv[1]
+
+
+def yer_secimi_calistir(kategori: str, ilce: str | None, n: int = 10, agirlik: dict | None = None) -> dict:
+    """/api/yer-secimi ve sohbetteki analiz cevabı için ortak giriş. AnalizHatasi fırlatabilir."""
+    # İlçe zorunlu: tüm İstanbul 18 bin hücre (~7 MB GeoJSON, ~2 sn); harita ve kaydırıcılar için çok ağır.
+    if not ilce or not ilce.strip():
+        raise AnalizHatasi("Yer seçimi bir ilçe içinde yapılır; bir ilçe adı ver (ör. Kadıköy).")
+    if kategori not in KATEGORILER:
+        raise AnalizHatasi(f"Bu kategori için analiz yok: {kategori}. Kategoriler: {', '.join(KATEGORILER)}")
+    veri = _hucre_verisi()
+    ilce_norm = state["db"].query("SELECT norm(?)", [ilce.strip()])[1][0][0]
+    if ilce_norm not in set(veri.ilce_norm):
+        raise AnalizHatasi(f"İlçe bulunamadı: {ilce}", 404)
+    return site_score(veri, kategori, ilce, n, agirlik or dict(VARSAYILAN_AGIRLIK), ilce_norm)
+
+
+@app.get("/api/yer-secimi")
+def yer_secimi_api(request: Request, kategori: str, ilce: str | None = None,
+                   n: int = Query(10, ge=1, le=50),
+                   w_talep: float | None = None, w_rekabet: float | None = None, w_erisim: float | None = None):
+    """Yer seçimi (uygunluk analizi): kategoriye göre H3 hücre skorları ve en iyi n aday. LLM yok."""
+    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?")
+    analiz_limiter.check(client_ip.split(",")[0].strip())
+    try:
+        w = agirliklar(w_talep, w_rekabet, w_erisim)
+        return yer_secimi_calistir(kategori, ilce, n, w)
+    except AnalizHatasi as e:
+        raise HTTPException(e.durum, str(e)) from e
 
 
 def _round_coords(c, nd=5):

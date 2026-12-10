@@ -39,11 +39,16 @@ def mini():
         ) t(id, ad, ilce_id, ilce, ilce_norm, nufus, geom);
         ALTER TABLE mahalleler ADD COLUMN geom_m GEOMETRY;
         UPDATE mahalleler SET geom_m = ST_Transform(geom, {TO_M});
+        CREATE MACRO norm(s) AS
+            trim(strip_accents(lower(replace(replace(replace(s, 'İ', 'i'), 'I', 'i'), 'ı', 'i'))));
         CREATE TABLE poi AS SELECT * FROM (VALUES
-            ('park', ST_GeomFromText('POLYGON((29.002 40.982, 29.012 40.982, 29.012 40.990, 29.002 40.990, 29.002 40.982))')),
-            ('metro_istasyonu', ST_GeomFromText('POINT(29.020 40.990)')),
-            ('otobus_duragi', ST_GeomFromText('POINT(29.040 40.985)'))
-        ) t(kategori, geom);
+            (1, 'Park', 'park', ST_GeomFromText('POLYGON((29.002 40.982, 29.012 40.982, 29.012 40.990, 29.002 40.990, 29.002 40.982))')),
+            (2, 'İstasyon', 'metro_istasyonu', ST_GeomFromText('POINT(29.020 40.990)')),
+            (3, 'Durak', 'otobus_duragi', ST_GeomFromText('POINT(29.040 40.985)')),
+            (4, 'Bir Eczanesi', 'eczane', ST_GeomFromText('POINT(29.018 40.992)')),
+            (5, 'İki Eczanesi', 'eczane', ST_GeomFromText('POINT(29.019 40.993)'))
+        ) t(id, ad, kategori, geom);
+        ALTER TABLE poi ADD COLUMN ilce VARCHAR DEFAULT 'Deneme';
         ALTER TABLE poi ADD COLUMN geom_m GEOMETRY;
         UPDATE poi SET geom_m = ST_Transform(geom, {TO_M});
     """)
@@ -84,3 +89,94 @@ def test_build_access_distances(mini):
     wkt, lon, lat = con.execute("SELECT ST_AsText(geom), lon, lat FROM aday_hucreler LIMIT 1").fetchone()
     g = shapely.from_wkt(wkt)
     assert len(g.exterior.coords) == 7 and g.contains(shapely.Point(lon, lat))
+
+
+# ---------------- puanlama ----------------
+def test_yuzdelik_mid_rank():
+    assert ss.yuzdelik([1, 2, 2, 3]).tolist() == [0, 50, 50, 100]
+    assert ss.yuzdelik([1, 2, 2, 3], yuksek_iyi=False).tolist() == [100, 50, 50, 0]
+    assert ss.yuzdelik([5]).tolist() == [100]
+    assert ss.yuzdelik([7, 7, 7]).tolist() == [50, 50, 50]
+
+
+def test_agirliklar_normalized():
+    assert ss.agirliklar() == {"talep": 0.4, "rekabet": 0.4, "erisim": 0.2}
+    assert ss.agirliklar(1, 1, 2) == {"talep": 0.25, "rekabet": 0.25, "erisim": 0.5}
+    assert ss.agirliklar(rekabet=0) == {"talep": 0.6667, "rekabet": 0.0, "erisim": 0.3333}
+    for bad in [(0, 0, 0), (-1, 1, 1), (float("nan"), 1, 1)]:
+        with pytest.raises(ss.AnalizHatasi):
+            ss.agirliklar(*bad)
+
+
+class _DB:
+    def __init__(self, con):
+        self.con = con
+
+    def query(self, sql, params=()):
+        cur = self.con.cursor()
+        cur.execute(sql, list(params))
+        return [d[0] for d in cur.description], cur.fetchall()
+
+
+def test_score_candidates(mini):
+    con, ozet = mini
+    veri = ss.HucreVerisi(_DB(con).query)
+    r = ss.score(veri, "eczane", "Deneme", n=5, ilce_norm="deneme")
+    assert r["hucre_sayisi"] == ozet["aday"] == len(r["hucreler"]["features"])
+    assert r["mevcut_sayisi"] == 2 and 1 <= len(r["adaylar"]) <= 5
+    skorlar = [f["properties"]["skor"] for f in r["hucreler"]["features"]]
+    assert all(0 <= s <= 100 for s in skorlar)
+    assert r["adaylar"][0]["skor"] == max(skorlar)
+    assert [a["skor"] for a in r["adaylar"]] == sorted((a["skor"] for a in r["adaylar"]), reverse=True)
+    # adaylar arası en az 500 m
+    xy = [shapely.Point(veri.x[i], veri.y[i]) for i in
+          [list(veri.h3).index(a["h3"]) for a in r["adaylar"]]]
+    assert all(a.distance(b) >= ss.YARICAP_M for i, a in enumerate(xy) for b in xy[i + 1:])
+    # haritadaki sıra numaraları adaylarla aynı
+    assert sorted(f["properties"]["sira"] for f in r["hucreler"]["features"] if f["properties"]["sira"]) == \
+        list(range(1, len(r["adaylar"]) + 1))
+    a = r["adaylar"][0]
+    assert a["gerekce"].startswith("500 m içinde ") and "en yakın eczane" in a["gerekce"]
+
+
+def test_score_weights_move_candidates(mini):
+    con, _ = mini
+    veri = ss.HucreVerisi(_DB(con).query)
+    yalniz_rekabet = ss.score(veri, "eczane", n=1, agirlik={"talep": 0, "rekabet": 1, "erisim": 0}, ilce_norm="deneme")
+    uzak = max(f["properties"]["rakip_m"] for f in yalniz_rekabet["hucreler"]["features"])
+    assert yalniz_rekabet["adaylar"][0]["rakip_m"] == uzak  # rakipten en uzak hücre
+    yalniz_talep = ss.score(veri, "eczane", n=1, agirlik={"talep": 1, "rekabet": 0, "erisim": 0}, ilce_norm="deneme")
+    assert yalniz_talep["adaylar"][0]["talep_500"] == max(
+        f["properties"]["talep_500"] for f in yalniz_talep["hucreler"]["features"])
+    with pytest.raises(ss.AnalizHatasi):
+        ss.score(veri, "sinema", ilce_norm="deneme")
+
+
+def test_gerekce_text():
+    a = {"talep_500": 12400, "rakip_m": 640, "rakip_500": 0, "rayli_m": 220, "rayli_tur": "metro_istasyonu",
+         "otobus_m": 90}
+    assert ss.gerekce(a, "eczane") == "500 m içinde 12.400 kişi · en yakın eczane 640 m · metroya 220 m"
+    a.update(rakip_m=1530, rakip_500=0, rayli_m=2600, rayli_tur="tren_istasyonu", otobus_m=120)
+    assert ss.gerekce(a, "market") == "500 m içinde 12.400 kişi · en yakın market 1,5 km · otobüs durağına 120 m"
+    a.update(rakip_m=None)
+    assert "hiç market yok" in ss.gerekce(a, "market")
+
+
+def test_api(mini, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import main
+    con, _ = mini
+    monkeypatch.setitem(main.state, "db", _DB(con))
+    main.analiz_limiter.hits.clear()
+    c = TestClient(main.app)
+    r = c.get("/api/yer-secimi", params={"kategori": "eczane", "ilce": "DENEME", "n": 3, "w_rekabet": 0})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["ilce"] == "Deneme" and d["agirlik"]["rekabet"] == 0 and len(d["adaylar"]) <= 3
+    assert c.get("/api/yer-secimi", params={"kategori": "eczane"}).status_code == 400            # ilçe zorunlu
+    assert c.get("/api/yer-secimi", params={"kategori": "sinema", "ilce": "Deneme"}).status_code == 400
+    assert c.get("/api/yer-secimi", params={"kategori": "eczane", "ilce": "Yok"}).status_code == 404
+    assert c.get("/api/yer-secimi", params={"kategori": "eczane", "ilce": "Deneme", "n": 0}).status_code == 422
+    assert c.get("/api/yer-secimi", params={"kategori": "eczane", "ilce": "Deneme",
+                                            "w_talep": 0, "w_rekabet": 0, "w_erisim": 0}).status_code == 400

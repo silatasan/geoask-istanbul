@@ -215,3 +215,221 @@ def build_candidate_cells(con, maske_dosyasi=None, log=print) -> dict:
         f"{ozet['dusuk_talep']:,} düşük talep); nüfus {hucre_toplam:,.0f} / mahalle toplamı {toplam:,.0f} "
         f"(fark {ozet['fark']:+.1f}); {ozet['sure_sn']} sn")
     return ozet
+
+
+# ======================================================================================
+# 2. puanlama (istek anında)
+# ======================================================================================
+class AnalizHatasi(ValueError):
+    """Kullanıcıya gösterilecek hata (bilinmeyen kategori / ilçe vb.). durum: HTTP kodu."""
+
+    def __init__(self, mesaj: str, durum: int = 400):
+        super().__init__(mesaj)
+        self.durum = durum
+
+
+RAYLI_AD = {"metro_istasyonu": "metroya", "metrobus_duragi": "metrobüse", "tramvay_duragi": "tramvaya",
+            "tren_istasyonu": "trene", "funikuler": "füniküler"}
+
+
+class HucreVerisi:
+    """aday_hucreler ve POI'lerin bellekteki kopyası (sunucu başına bir kez yüklenir, ~20 MB)."""
+
+    def __init__(self, query):
+        import numpy as np
+        import shapely
+        self._query = query
+        cols, rows = query("SELECT h3, mahalle, ilce, ilce_norm, nufus, talep_500, rayli_m, otobus_m, x, y, "
+                           "lon, lat, ST_AsWKB(geom) FROM aday_hucreler WHERE aday ORDER BY ilce_id, h3")
+        if not rows:
+            raise AnalizHatasi("Aday hücre yok; scripts/06_build_candidates.py ile üret.", 503)
+        kol = list(zip(*rows))
+        self.h3 = np.array(kol[0])
+        self.mahalle = np.array(kol[1], dtype=object)
+        self.ilce = np.array(kol[2], dtype=object)
+        self.ilce_norm = np.array(kol[3], dtype=object)
+        self.talep = np.array(kol[5], dtype=float)
+        self.rayli = np.array(kol[6], dtype=float)
+        self.otobus = np.array(kol[7], dtype=float)
+        self.x = np.array(kol[8], dtype=float)
+        self.y = np.array(kol[9], dtype=float)
+        self.lon = np.array(kol[10], dtype=float)
+        self.lat = np.array(kol[11], dtype=float)
+        self.merkez = shapely.points(self.x, self.y)
+        # harita için altıgen köşeleri (6 basamak ≈ 10 cm)
+        self.halka = [[[round(a, 6), round(b, 6)] for a, b in shapely.from_wkb(bytes(w)).exterior.coords]
+                      for w in kol[12]]
+        self._poi: dict[str, tuple] = {}
+        self._rayli = None
+
+    def poi(self, kategori: str):
+        """(STRtree, geometriler (metre), ad, ilce, lon, lat) — kategori başına bir kez."""
+        if kategori not in self._poi:
+            import numpy as np
+            import shapely
+            _, rows = self._query("SELECT ST_AsWKB(geom_m), ad, ilce, ST_X(ST_Centroid(geom)), "
+                                  "ST_Y(ST_Centroid(geom)), kategori FROM poi WHERE kategori = ? ORDER BY id",
+                                  [kategori])
+            g = np.array([shapely.from_wkb(bytes(r[0])) for r in rows], dtype=object)
+            self._poi[kategori] = (shapely.STRtree(g) if len(g) else None, g, [r[1] for r in rows],
+                                   [r[2] for r in rows], [r[3] for r in rows], [r[4] for r in rows])
+        return self._poi[kategori]
+
+    def rayli_turu(self, noktalar):
+        """Noktalara en yakın raylı istasyonun türü (gerekçe metni için)."""
+        import numpy as np
+        import shapely
+        if self._rayli is None:
+            q = ", ".join("?" for _ in RAYLI)
+            _, rows = self._query(f"SELECT ST_AsWKB(geom_m), kategori FROM poi WHERE kategori IN ({q})", list(RAYLI))
+            g = np.array([shapely.from_wkb(bytes(r[0])) for r in rows], dtype=object)
+            self._rayli = (shapely.STRtree(g), [r[1] for r in rows])
+        agac, tur = self._rayli
+        (i, j) = agac.query_nearest(noktalar, all_matches=False)
+        out = [None] * len(noktalar)
+        for a, b in zip(i, j):
+            out[a] = tur[b]
+        return out
+
+
+def yuzdelik(deger, yuksek_iyi: bool = True):
+    """0–100 yüzdelik dilim, eşit değerler orta sırayı alır (mahalle karnesindeki mesafelerle aynı):
+    100 × (ortalama sıra − 1) / (n − 1). Tek eleman 100. yuksek_iyi=False: küçük değer yüksek yüzdelik."""
+    import numpy as np
+    v = np.asarray(deger, dtype=float)
+    n = len(v)
+    if n == 0:
+        return v
+    if n == 1:
+        return np.array([100.0])
+    sira = np.argsort(v, kind="mergesort")
+    sv = v[sira]
+    yeni = np.r_[True, sv[1:] != sv[:-1]]
+    grup = np.cumsum(yeni) - 1
+    bas = np.flatnonzero(yeni)
+    son = np.r_[bas[1:], n] - 1
+    ort = (bas + son) / 2.0              # 0 tabanlı ortalama sıra
+    r = np.empty(n)
+    r[sira] = ort[grup]
+    p = 100.0 * r / (n - 1)
+    return p if yuksek_iyi else 100.0 - p
+
+
+def agirliklar(talep=None, rekabet=None, erisim=None) -> dict:
+    """Ağırlıkları toplamı 1 olacak şekilde normalize eder. Verilmeyen varsayılanı alır; hepsi 0 olamaz."""
+    w = {"talep": talep, "rekabet": rekabet, "erisim": erisim}
+    w = {k: VARSAYILAN_AGIRLIK[k] if v is None else float(v) for k, v in w.items()}
+    if any(not math.isfinite(v) or v < 0 for v in w.values()):
+        raise AnalizHatasi("Ağırlıklar 0 ya da pozitif sayı olmalı.")
+    s = sum(w.values())
+    if s <= 0:
+        raise AnalizHatasi("Ağırlıkların en az biri 0'dan büyük olmalı.")
+    return {k: round(v / s, 4) for k, v in w.items()}
+
+
+def _bin(n: float) -> str:
+    return f"{n:,.0f}".replace(",", ".")
+
+
+def _mesafe(m: float) -> str:
+    return f"{m / 1000:.1f} km".replace(".", ",") if m >= 1000 else f"{m:.0f} m"
+
+
+def gerekce(a: dict, kategori_ad: str) -> str:
+    """"500 m içinde 12.400 kişi · en yakın eczane 640 m · metroya 220 m" """
+    parca = [f"500 m içinde {_bin(a['talep_500'])} kişi"]
+    if a["rakip_m"] is None:
+        parca.append(f"İstanbul'da hiç {kategori_ad} yok")
+    else:
+        parca.append(f"en yakın {kategori_ad} {_mesafe(a['rakip_m'])}"
+                     + (f" ({a['rakip_500']} tanesi 500 m içinde)" if a["rakip_500"] else ""))
+    rayli = f"{RAYLI_AD.get(a['rayli_tur'], 'raylı sisteme')} {_mesafe(a['rayli_m'])}"
+    parca.append(rayli if a["rayli_m"] <= 1000 or a["otobus_m"] >= a["rayli_m"]
+                 else f"otobüs durağına {_mesafe(a['otobus_m'])}")
+    return " · ".join(parca)
+
+
+def score(veri: HucreVerisi, kategori: str, ilce: str | None = None, n: int = 10,
+          agirlik: dict | None = None, ilce_norm: str | None = None) -> dict:
+    """Uygunluk skoru (0–100) ve en iyi n aday. ilce_norm: norm(ilce) (çağıran DB'deki norm() ile üretir);
+    None ise tüm İstanbul. Dönüş: adaylar (gerekçeli), hucreler ve mevcut (GeoJSON)."""
+    import numpy as np
+    import shapely
+    t0 = time.time()
+    if kategori not in KATEGORILER:
+        raise AnalizHatasi(f"Bu kategori için analiz yok: {kategori}. Kategoriler: {', '.join(KATEGORILER)}")
+    w = agirlik or dict(VARSAYILAN_AGIRLIK)
+    sec = np.flatnonzero(veri.ilce_norm == ilce_norm) if ilce_norm else np.arange(len(veri.h3))
+    if not len(sec):
+        raise AnalizHatasi(f"Bu ilçede aday hücre yok: {ilce}", 404)
+    merkez = veri.merkez[sec]
+
+    agac, pg, p_ad, p_ilce, p_lon, p_lat = veri.poi(kategori)
+    if agac is None:
+        rakip_m = np.full(len(sec), np.inf)
+        rakip_500 = np.zeros(len(sec), dtype=int)
+    else:
+        (i, _), d = agac.query_nearest(merkez, return_distance=True, all_matches=False)
+        rakip_m = np.empty(len(sec))
+        rakip_m[i] = d
+        a, _ = agac.query(merkez, predicate="dwithin", distance=YARICAP_M)
+        rakip_500 = np.bincount(a, minlength=len(sec))
+
+    talep = veri.talep[sec]
+    p_talep = yuzdelik(talep)
+    p_rekabet = (REKABET_PAYI["uzaklik"] * yuzdelik(np.minimum(rakip_m, 1e9))
+                 + REKABET_PAYI["sayi"] * yuzdelik(rakip_500, yuksek_iyi=False))
+    p_erisim = (ERISIM_PAYI["rayli"] * yuzdelik(veri.rayli[sec], yuksek_iyi=False)
+                + ERISIM_PAYI["otobus"] * yuzdelik(veri.otobus[sec], yuksek_iyi=False))
+    skor = w["talep"] * p_talep + w["rekabet"] * p_rekabet + w["erisim"] * p_erisim
+
+    # açgözlü seçim: en yüksek skordan başla, seçilenlere 500 m'den yakın olanları atla (eşitlikte talep)
+    sira = np.lexsort((-talep, -skor))
+    secilen: list[int] = []
+    for k in sira:
+        if len(secilen) >= n:
+            break
+        if secilen:
+            dx = veri.x[sec[secilen]] - veri.x[sec[k]]
+            dy = veri.y[sec[secilen]] - veri.y[sec[k]]
+            if (dx * dx + dy * dy).min() < YARICAP_M ** 2:
+                continue
+        secilen.append(int(k))
+
+    kad = KATEGORILER[kategori]
+    turler = veri.rayli_turu(merkez[secilen]) if secilen else []
+    adaylar = []
+    for s, (k, tur) in enumerate(zip(secilen, turler), 1):
+        g = sec[k]
+        a = {"sira": s, "h3": str(veri.h3[g]), "skor": round(float(skor[k]), 1),
+             "lon": float(veri.lon[g]), "lat": float(veri.lat[g]),
+             "mahalle": veri.mahalle[g], "ilce": veri.ilce[g],
+             "talep_500": int(round(talep[k])),
+             "rakip_m": None if not np.isfinite(rakip_m[k]) else int(round(rakip_m[k])),
+             "rakip_500": int(rakip_500[k]),
+             "rayli_m": int(veri.rayli[g]), "rayli_tur": tur, "otobus_m": int(veri.otobus[g]),
+             "p_talep": round(float(p_talep[k]), 1), "p_rekabet": round(float(p_rekabet[k]), 1),
+             "p_erisim": round(float(p_erisim[k]), 1)}
+        a["gerekce"] = gerekce(a, kad)
+        adaylar.append(a)
+
+    sira_no = {k: s for s, k in enumerate(secilen, 1)}
+    hucreler = {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "id": int(k),
+         "geometry": {"type": "Polygon", "coordinates": [veri.halka[g]]},
+         "properties": {"h3": str(veri.h3[g]), "skor": round(float(skor[k]), 1),
+                        "talep_500": int(round(talep[k])),
+                        "rakip_m": None if not np.isfinite(rakip_m[k]) else int(round(rakip_m[k])),
+                        "rakip_500": int(rakip_500[k]), "sira": sira_no.get(int(k))}}
+        for k, g in enumerate(sec)]}
+    ilce_ad = veri.ilce[sec[0]] if ilce_norm else None
+    mevcut = {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "geometry": {"type": "Point", "coordinates": [round(p_lon[j], 6), round(p_lat[j], 6)]},
+         "properties": {"ad": p_ad[j], "kategori": kategori, "ilce": p_ilce[j]}}
+        for j in range(len(pg)) if ilce_ad is None or p_ilce[j] == ilce_ad]}
+    return {
+        "tur": "yer_secimi", "kategori": kategori, "kategori_ad": kad, "ilce": ilce_ad,
+        "agirlik": w, "n": n, "hucre_sayisi": len(sec), "mevcut_sayisi": len(mevcut["features"]),
+        "adaylar": adaylar, "hucreler": hucreler, "mevcut": mevcut,
+        "sure_ms": round((time.time() - t0) * 1000),
+    }
