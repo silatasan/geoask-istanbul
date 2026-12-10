@@ -235,6 +235,21 @@ def test_api_karne_unknown_and_missing_table():
     assert _client(duckdb.connect()).get("/api/karne/1").status_code == 503
 
 
+def test_api_karne_bul_by_name_and_district():
+    # sohbetteki karne sonucundan / önerisinden panel açmak için: ad (+ ilçe) → mahalle_id
+    con = make_db([(1, 1, 1000, IYI), (2, 1, 1000, ORTA), (3, 2, 1000, KOTU)])
+    con.execute("CREATE MACRO norm(s) AS trim(strip_accents(lower(replace(replace(replace(s, 'İ', 'i'), 'I', 'i'), "
+                "'ı', 'i'))))")
+    con.execute("UPDATE mahalle_karnesi SET ad = 'Bir Mahallesi', ad_norm = 'bir' WHERE mahalle_id IN (1, 3)")
+    c = _client(con)
+    assert c.get("/api/karne-bul", params={"ad": "M2"}).json()["mahalle_id"] == 2
+    # aynı ad iki ilçede: ilçesiz belirsiz (409, seçeneklerle), ilçeyle tek
+    r = c.get("/api/karne-bul", params={"ad": "Bir Mahallesi"})
+    assert r.status_code == 409 and len(r.json()["detail"]["secenekler"]) == 2
+    assert c.get("/api/karne-bul", params={"ad": "BİR mahallesi", "ilce": "İlçe2"}).json()["mahalle_id"] == 3
+    assert c.get("/api/karne-bul", params={"ad": "Yok"}).status_code == 404
+
+
 # ---- gerçek veritabanı (varsa): 961 mahallenin hepsi hesaplanmış ve yön mantıklı ----
 REAL_DB = Path(os.getenv("DB_PATH", Path(__file__).resolve().parents[1] / "data" / "istanbul.duckdb"))
 

@@ -429,6 +429,29 @@ def karne_api(mahalle_id: int):
     return k
 
 
+@app.get("/api/karne-bul")
+def karne_bul_api(ad: str, ilce: str | None = None):
+    """Mahalle adı (+ ilçe) → mahalle_id; sohbetteki karne sonucundan ya da önerisinden karne panelini açmak için.
+    Ad, sonuç satırındaki k.ad gibi tam ad ("Caferağa Mahallesi") ya da "Mahallesi"siz ad olabilir.
+    Aynı adlı birden çok mahalle varsa ve ilçe verilmediyse 409."""
+    sql = ("SELECT mahalle_id, ad, ilce FROM mahalle_karnesi WHERE (ad_norm = norm(?) OR norm(ad) = norm(?))"
+           + (" AND ilce_norm = norm(?)" if ilce else ""))
+    yalin = re.sub(r"\s+mahallesi$", "", ad.strip(), flags=re.I)
+    cur = state["db"].cursor()
+    try:
+        rows = cur.execute(sql, [yalin, ad.strip()] + ([ilce] if ilce else [])).fetchall()
+    except duckdb.CatalogException as e:
+        raise HTTPException(503, "Mahalle karnesi tablosu yok; scripts/04_build_scorecard.py ile üret.") from e
+    finally:
+        cur.close()
+    if not rows:
+        raise HTTPException(404, "Bu adla bir mahalle yok.")
+    if len(rows) > 1:
+        raise HTTPException(409, {"mesaj": "Bu adla birden çok mahalle var; ilçeyi de belirt.",
+                                  "secenekler": [{"mahalle_id": r[0], "ad": r[1], "ilce": r[2]} for r in rows]})
+    return {"mahalle_id": rows[0][0], "ad": rows[0][1], "ilce": rows[0][2]}
+
+
 def _hucre_verisi() -> HucreVerisi:
     """aday_hucreler'in bellekteki kopyası; veritabanı değişirse (testler) yeniden yüklenir."""
     db = state["db"]
