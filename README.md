@@ -368,6 +368,7 @@ them. Disable with `ANSWER_CACHE=0`.
 - Official earthquake assembly areas (AFAD / İBB) — OSM coverage of emergency=assembly_point is sparse; the model flags this via a referans_sayisi column.
 - Evaluation set of question → expected-result pairs to measure accuracy across models
 - More layers: İBB open data (earthquake scenario, green areas), land use
+- Site selection: commercial-density criterion (POIs within 500 m as a footfall proxy) for cafés and restaurants.
 
 ## Stack
 Python · DuckDB Spatial · sqlglot · FastAPI · Gemini / Claude (pluggable) · MapLibre GL JS · OSMnx · OSRM · OpenStreetMap
