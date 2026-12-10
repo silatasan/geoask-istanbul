@@ -1,0 +1,439 @@
+# GeoAsk İstanbul doğruluk ölçümü (eval). scripts/run_eval.py bu dosyayı okur.
+#
+# Sorular prompt'taki örneklerden farklı tutuldu (app/llm.py EXAMPLES, app/main.py EXAMPLES / UI_EXAMPLES); tek
+# istisna "kadikoy eczane": prompt'taki "Kadıköy'deki eczaneler"in aksansız, eksik yazımı (yazım hatası testi).
+# Prompt bu sorulara göre ayarlanmaz.
+#
+# Alanlar
+#   id, kategori, soru
+#   altin       SQL sorularında elle yazılmış altın SQL (execution accuracy: kayıt kümeleri karşılaştırılır)
+#   anahtar     kayıt kimliği: geom (varsayılan: geometri), ad (ad + varsa ilce), sayi (tek sayı: COUNT soruları)
+#   deger       true: deger kolonu da karşılaştırılır (sayısal tolerans)
+#   sirali      true: sıra da karşılaştırılır (ilk N, sıralama)
+#   beklenen    analiz sorularında analiz alanları (tur, kategori, ilce, olcu, merkez);
+#               davranış sorularında "cevaplanamaz" ya da "bulunamadi"
+#   onceki      takip sorularında ilk tur (önce o sorulur, cevabı geçmiş olarak gider)
+#   not         altın SQL'in yorumu (tartışmalı olabilecek seçimler)
+
+# ---------------- basit filtre ----------------
+- id: filtre-1
+  kategori: basit_filtre
+  soru: Bağcılar'daki kütüphaneler
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'kutuphane' AND p.ilce_norm = norm('Bağcılar')
+
+- id: filtre-2
+  kategori: basit_filtre
+  soru: Sarıyer'deki hastaneler
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'hastane' AND p.ilce_norm = norm('Sarıyer')
+
+- id: filtre-3
+  kategori: basit_filtre
+  soru: Ataşehir'de kaç tane market var?
+  anahtar: sayi
+  altin: |
+    SELECT COUNT(*) AS deger FROM poi p WHERE p.kategori = 'market' AND p.ilce_norm = norm('Ataşehir')
+
+- id: filtre-4
+  kategori: basit_filtre
+  soru: Fatih'teki camiler
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'cami' AND p.ilce_norm = norm('Fatih')
+
+- id: filtre-5
+  kategori: basit_filtre
+  soru: Tuzla'daki itfaiye istasyonları
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'itfaiye' AND p.ilce_norm = norm('Tuzla')
+
+- id: filtre-6
+  kategori: basit_filtre
+  soru: Beylikdüzü'ndeki anaokulları
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'anaokulu' AND p.ilce_norm = norm('Beylikdüzü')
+
+# ---------------- mesafe / yakınlık ----------------
+- id: mesafe-1
+  kategori: mesafe
+  soru: Üsküdar'da metroya 300 m'den yakın parklar
+  not: metro = metro_istasyonu (Marmaray tren_istasyonu sayılmaz); referans durak ilçe dışında da olabilir
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'park' AND p.ilce_norm = norm('Üsküdar')
+      AND EXISTS (SELECT 1 FROM poi m WHERE m.kategori = 'metro_istasyonu' AND ST_DWithin(p.geom_m, m.geom_m, 300))
+
+- id: mesafe-2
+  kategori: mesafe
+  soru: Maltepe'de hastaneye 1 km'den uzak okullar
+  altin: |
+    SELECT o.ad, o.kategori, o.mahalle, o.geom FROM poi o
+    WHERE o.kategori = 'okul' AND o.ilce_norm = norm('Maltepe')
+      AND NOT EXISTS (SELECT 1 FROM poi h WHERE h.kategori = 'hastane' AND ST_DWithin(o.geom_m, h.geom_m, 1000))
+
+- id: mesafe-3
+  kategori: mesafe
+  soru: Şişli'de metrobüs durağına 400 metre içindeki kafeler
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'kafe' AND p.ilce_norm = norm('Şişli')
+      AND EXISTS (SELECT 1 FROM poi m WHERE m.kategori = 'metrobus_duragi' AND ST_DWithin(p.geom_m, m.geom_m, 400))
+
+- id: mesafe-4
+  kategori: mesafe
+  soru: Esenyurt'ta parka 500 metreden uzak okullar
+  altin: |
+    SELECT o.ad, o.kategori, o.mahalle, o.geom FROM poi o
+    WHERE o.kategori = 'okul' AND o.ilce_norm = norm('Esenyurt')
+      AND NOT EXISTS (SELECT 1 FROM poi x WHERE x.kategori = 'park' AND ST_DWithin(o.geom_m, x.geom_m, 500))
+
+- id: mesafe-5
+  kategori: mesafe
+  soru: Beyoğlu'nda tramvay durağına 200 metreden yakın restoranlar
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'restoran' AND p.ilce_norm = norm('Beyoğlu')
+      AND EXISTS (SELECT 1 FROM poi t WHERE t.kategori = 'tramvay_duragi' AND ST_DWithin(p.geom_m, t.geom_m, 200))
+
+- id: mesafe-6
+  kategori: mesafe
+  soru: Kadıköy'de kütüphaneye 500 metreden yakın anaokulları
+  altin: |
+    SELECT a.ad, a.kategori, a.mahalle, a.geom FROM poi a
+    WHERE a.kategori = 'anaokulu' AND a.ilce_norm = norm('Kadıköy')
+      AND EXISTS (SELECT 1 FROM poi k WHERE k.kategori = 'kutuphane' AND ST_DWithin(a.geom_m, k.geom_m, 500))
+
+# ---------------- oran / nüfus ----------------
+- id: oran-1
+  kategori: oran
+  soru: İlçelere göre 10 bin kişiye düşen okul
+  deger: true
+  altin: |
+    SELECT i.ad, ROUND(COUNT(p.id) * 10000.0 / i.nufus, 2) AS deger, COUNT(p.id) AS okul_sayisi, i.nufus, i.geom
+    FROM ilceler i LEFT JOIN poi p ON p.ilce_id = i.id AND p.kategori = 'okul'
+    WHERE i.nufus > 0 GROUP BY i.id, i.ad, i.nufus, i.geom
+
+- id: oran-2
+  kategori: oran
+  soru: Kadıköy mahallelerinde 10 bin kişiye düşen kafe sayısı
+  deger: true
+  not: mahalle ataması poi.mahalle_id ile (ST_Within ile sınırdaki birkaç nokta farklı düşebilir)
+  altin: |
+    SELECT m.ad, ROUND(COUNT(p.id) * 10000.0 / m.nufus, 2) AS deger, COUNT(p.id) AS kafe_sayisi, m.nufus, m.geom
+    FROM mahalleler m LEFT JOIN poi p ON p.mahalle_id = m.id AND p.kategori = 'kafe'
+    WHERE m.ilce_norm = norm('Kadıköy') AND m.nufus > 0 GROUP BY m.id, m.ad, m.nufus, m.geom
+
+- id: oran-3
+  kategori: oran
+  soru: İlçelerin nüfus yoğunluğu
+  deger: true
+  altin: |
+    SELECT i.ad, ROUND(i.nufus / i.alan_km2) AS deger, i.nufus, i.alan_km2, i.geom FROM ilceler i WHERE i.nufus > 0
+
+- id: oran-4
+  kategori: oran
+  soru: Nüfusu 100 binden fazla olan mahalleler
+  altin: |
+    SELECT m.ad, m.ilce, m.nufus AS deger, m.geom FROM mahalleler m WHERE m.nufus > 100000
+
+- id: oran-5
+  kategori: oran
+  soru: 10 bin kişiye düşen hastane sayısı en düşük 5 ilçe
+  deger: true
+  sirali: true
+  altin: |
+    SELECT i.ad, ROUND(COUNT(p.id) * 10000.0 / i.nufus, 2) AS deger, COUNT(p.id) AS hastane_sayisi, i.nufus, i.geom
+    FROM ilceler i LEFT JOIN poi p ON p.ilce_id = i.id AND p.kategori = 'hastane'
+    WHERE i.nufus > 0 GROUP BY i.id, i.ad, i.nufus, i.geom
+    ORDER BY deger ASC, i.nufus DESC LIMIT 5
+
+# ---------------- sıralama / ilk N ----------------
+- id: sira-1
+  kategori: siralama
+  soru: En çok restoranı olan 5 mahalle
+  deger: true
+  sirali: true
+  not: mahalle = mahalle_id (aynı adlı mahalleler farklı ilçelerde ayrı sayılır)
+  altin: |
+    SELECT m.ad, m.ilce, COUNT(p.id) AS deger, m.geom
+    FROM mahalleler m JOIN poi p ON p.mahalle_id = m.id AND p.kategori = 'restoran'
+    GROUP BY m.id, m.ad, m.ilce, m.nufus, m.geom
+    ORDER BY deger DESC, m.nufus DESC LIMIT 5
+
+- id: sira-2
+  kategori: siralama
+  soru: En çok camisi olan 3 ilçe
+  deger: true
+  sirali: true
+  altin: |
+    SELECT i.ad, COUNT(p.id) AS deger, i.geom
+    FROM ilceler i JOIN poi p ON p.ilce_id = i.id AND p.kategori = 'cami'
+    GROUP BY i.id, i.ad, i.nufus, i.geom
+    ORDER BY deger DESC, i.nufus DESC LIMIT 3
+
+- id: sira-3
+  kategori: siralama
+  soru: En az eczanesi olan 5 ilçe
+  deger: true
+  sirali: true
+  altin: |
+    SELECT i.ad, COUNT(p.id) AS deger, i.geom
+    FROM ilceler i LEFT JOIN poi p ON p.ilce_id = i.id AND p.kategori = 'eczane'
+    GROUP BY i.id, i.ad, i.nufus, i.geom
+    ORDER BY deger ASC, i.nufus DESC LIMIT 5
+
+- id: sira-4
+  kategori: siralama
+  soru: Yüzölçümü en büyük 5 ilçe
+  deger: true
+  sirali: true
+  altin: |
+    SELECT i.ad, ROUND(i.alan_km2, 1) AS deger, i.geom FROM ilceler i ORDER BY i.alan_km2 DESC LIMIT 5
+
+- id: sira-5
+  kategori: siralama
+  soru: Beşiktaş'ın en kalabalık 3 mahallesi
+  sirali: true
+  altin: |
+    SELECT m.ad, m.nufus AS deger, m.geom FROM mahalleler m
+    WHERE m.ilce_norm = norm('Beşiktaş') ORDER BY m.nufus DESC LIMIT 3
+
+# ---------------- yer adı ----------------
+- id: yer-1
+  kategori: yer_adi
+  soru: Moda'daki restoranlar
+  not: yer adı + mesafe yok = 500 m (prompt kuralı)
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'restoran'
+      AND EXISTS (SELECT 1 FROM yerler y WHERE y.ad_norm = norm('Moda') AND ST_DWithin(p.geom_m, y.geom_m, 500))
+
+- id: yer-2
+  kategori: yer_adi
+  soru: Bebek civarındaki kafeler
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'kafe'
+      AND EXISTS (SELECT 1 FROM yerler y WHERE y.ad_norm = norm('Bebek') AND ST_DWithin(p.geom_m, y.geom_m, 500))
+
+- id: yer-3
+  kategori: yer_adi
+  soru: Nişantaşı'ndaki eczaneler
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'eczane'
+      AND EXISTS (SELECT 1 FROM yerler y WHERE y.ad_norm = norm('Nişantaşı') AND ST_DWithin(p.geom_m, y.geom_m, 500))
+
+- id: yer-4
+  kategori: yer_adi
+  soru: Karaköy iskelesine 300 metre içindeki restoranlar
+  not: "'Turyol Eminönü ve Karaköy İskelesi' Kadıköy'de: gevşek LIKE onu da yakalar"
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'restoran'
+      AND EXISTS (SELECT 1 FROM poi r WHERE r.kategori = 'iskele'
+                  AND r.ad_norm IN (norm('Karaköy'), norm('Karaköy İskelesi')) AND ST_DWithin(p.geom_m, r.geom_m, 300))
+
+- id: yer-5
+  kategori: yer_adi
+  soru: Beşiktaş iskelesi civarındaki kafeler
+  not: tam ad 'Beşiktaş'; aynı noktadaki Beşiktaş Dentur / Motor iskeleleri de 500 m'yi hemen hemen aynı alana çizer
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'kafe'
+      AND EXISTS (SELECT 1 FROM poi r WHERE r.kategori = 'iskele'
+                  AND r.ad_norm IN (norm('Beşiktaş'), norm('Beşiktaş İskelesi')) AND ST_DWithin(p.geom_m, r.geom_m, 500))
+
+- id: yer-6
+  kategori: yer_adi
+  soru: Kadıköy Turyol iskelesindeki kafeler
+  not: bilinen hata (2026-12-09) LIKE '%turyol%' tüm şehirdeki Turyol iskelelerini yakalıyordu
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'kafe'
+      AND EXISTS (SELECT 1 FROM poi r WHERE r.kategori = 'iskele'
+                  AND r.ad_norm IN (norm('Kadıköy Turyol'), norm('Kadıköy Turyol İskelesi'))
+                  AND ST_DWithin(p.geom_m, r.geom_m, 500))
+
+# ---------------- yazım hatası / aksansız ----------------
+- id: yazim-1
+  kategori: yazim
+  soru: kadikoy eczane
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'eczane' AND p.ilce_norm = norm('Kadıköy')
+
+- id: yazim-2
+  kategori: yazim
+  soru: besiktas metro
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'metro_istasyonu' AND p.ilce_norm = norm('Beşiktaş')
+
+- id: yazim-3
+  kategori: yazim
+  soru: sisli hastaneleri
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'hastane' AND p.ilce_norm = norm('Şişli')
+
+- id: yazim-4
+  kategori: yazim
+  soru: bakirkoy kutuphane
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'kutuphane' AND p.ilce_norm = norm('Bakırköy')
+
+# ---------------- karne ----------------
+- id: karne-1
+  kategori: karne
+  soru: Caferağa mahallesinin karnesi
+  anahtar: ad
+  altin: |
+    SELECT k.ad, k.ilce, k.erisim_skoru AS deger, k.geom FROM mahalle_karnesi k WHERE k.ad_norm = norm('Caferağa')
+
+- id: karne-2
+  kategori: karne
+  soru: Erişim skoru en düşük 5 mahalle
+  deger: true
+  sirali: true
+  altin: |
+    SELECT k.ad, k.ilce, k.erisim_skoru AS deger, k.geom FROM mahalle_karnesi k
+    ORDER BY k.erisim_skoru ASC, k.nufus DESC LIMIT 5
+
+- id: karne-3
+  kategori: karne
+  soru: Pendik'te eczaneye ortalama uzaklığı en fazla olan 5 mahalle
+  sirali: true
+  not: deger karşılaştırılmaz (prompt karne sorularında deger = erisim_skoru diyor; metrik eczane_m)
+  altin: |
+    SELECT k.ad, k.ilce, k.eczane_m, k.geom FROM mahalle_karnesi k
+    WHERE k.ilce_norm = norm('Pendik') ORDER BY k.eczane_m DESC LIMIT 5
+
+# ---------------- yer seçimi (analiz) ----------------
+- id: ys-1
+  kategori: yer_secimi
+  soru: Ümraniye'de yeni eczane açmak için en uygun yer neresi?
+  beklenen: {tur: yer_secimi, kategori: eczane, ilce: Ümraniye}
+
+- id: ys-2
+  kategori: yer_secimi
+  soru: Bahçelievler'de market açacağım, nereyi önerirsin?
+  beklenen: {tur: yer_secimi, kategori: market, ilce: Bahçelievler}
+
+- id: ys-3
+  kategori: yer_secimi
+  soru: Bebek civarında kafe açmak istiyorum, en iyi konum neresi?
+  beklenen: {tur: yer_secimi, kategori: kafe, merkez: Bebek}
+
+- id: ys-4
+  kategori: yer_secimi
+  soru: Ataşehir'de kreş açmak için uygun yerler
+  beklenen: {tur: yer_secimi, kategori: anaokulu, ilce: Ataşehir}
+
+# ---------------- sıcak nokta (analiz) ----------------
+- id: sn-1
+  kategori: sicak_nokta
+  soru: Beyoğlu'nda restoranların kümelendiği yerler
+  beklenen: {tur: sicak_nokta, kategori: restoran, ilce: Beyoğlu, olcu: yogunluk}
+
+- id: sn-2
+  kategori: sicak_nokta
+  soru: İstanbul'da okulların sıcak ve soğuk noktaları
+  beklenen: {tur: sicak_nokta, kategori: okul, ilce: null, olcu: yogunluk}
+
+- id: sn-3
+  kategori: sicak_nokta
+  soru: Kadıköy'de nüfusa göre eczane sıcak noktaları
+  beklenen: {tur: sicak_nokta, kategori: eczane, ilce: Kadıköy, olcu: nufus}
+
+# ---------------- hizmet açığı (analiz) ----------------
+- id: acik-1
+  kategori: hizmet_acigi
+  soru: Sultangazi'de eczane eksik olan yerler
+  beklenen: {tur: hizmet_acigi, kategori: eczane, ilce: Sultangazi}
+
+- id: acik-2
+  kategori: hizmet_acigi
+  soru: İstanbul'da kütüphane açığı olan bölgeler
+  beklenen: {tur: hizmet_acigi, kategori: kutuphane, ilce: null}
+
+- id: acik-3
+  kategori: hizmet_acigi
+  soru: Pendik'te hangi bölgelerde park yetersiz?
+  beklenen: {tur: hizmet_acigi, kategori: park, ilce: Pendik}
+
+# ---------------- cevaplanamaz ----------------
+- id: yok-1
+  kategori: cevaplanamaz
+  soru: Kadıköy'deki kafelerde kahve fiyatları ne kadar?
+  beklenen: cevaplanamaz
+
+- id: yok-2
+  kategori: cevaplanamaz
+  soru: Şu an 15 Temmuz Şehitler Köprüsü'nde trafik var mı?
+  beklenen: cevaplanamaz
+
+- id: yok-3
+  kategori: cevaplanamaz
+  soru: Beşiktaş'ın en yüksek puanlı restoranları
+  beklenen: cevaplanamaz
+
+- id: yok-4
+  kategori: cevaplanamaz
+  soru: Bağdat Caddesi'ndeki eczaneler saat kaçta açılıyor?
+  beklenen: cevaplanamaz
+
+# ---------------- var olmayan yer ----------------
+- id: olmayan-1
+  kategori: olmayan_yer
+  soru: Zümrütkent Meydanı'ndaki kafeler
+  beklenen: bulunamadi
+
+- id: olmayan-2
+  kategori: olmayan_yer
+  soru: Yıldızkaya Çarşısı'na yakın eczaneler
+  beklenen: bulunamadi
+
+# ---------------- takip ----------------
+- id: takip-1
+  kategori: takip
+  onceki: Beşiktaş'taki eczaneler
+  soru: aynısını Şişli için yap
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'eczane' AND p.ilce_norm = norm('Şişli')
+
+- id: takip-2
+  kategori: takip
+  onceki: Üsküdar'daki anaokulları
+  soru: aynısını Ataşehir için yap
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
+    WHERE p.kategori = 'anaokulu' AND p.ilce_norm = norm('Ataşehir')
+
+- id: takip-3
+  kategori: takip
+  onceki: İlçelere göre kafe sayısı
+  soru: bunu 10 bin kişiye oranla
+  deger: true
+  altin: |
+    SELECT i.ad, ROUND(COUNT(p.id) * 10000.0 / i.nufus, 2) AS deger, COUNT(p.id) AS kafe_sayisi, i.nufus, i.geom
+    FROM ilceler i LEFT JOIN poi p ON p.ilce_id = i.id AND p.kategori = 'kafe'
+    WHERE i.nufus > 0 GROUP BY i.id, i.ad, i.nufus, i.geom
+
+- id: takip-4
+  kategori: takip
+  onceki: Kadıköy'deki kütüphaneler
+  soru: bunlardan Moda'ya en yakın 3 tanesi
+  sirali: true
+  altin: |
+    SELECT p.ad, p.kategori, p.mahalle,
+      ROUND(ST_Distance(p.geom_m, (SELECT y.geom_m FROM yerler y WHERE y.ad_norm = norm('Moda')))) AS mesafe_m, p.geom
+    FROM poi p WHERE p.kategori = 'kutuphane' AND p.ilce_norm = norm('Kadıköy')
+    ORDER BY mesafe_m LIMIT 3
