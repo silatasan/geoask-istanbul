@@ -265,7 +265,6 @@
   #go:hover { background: var(--accent-strong); }
   #go:disabled { opacity: .45; cursor: wait; }
   #go svg { width: 16px; height: 16px; }
-  .fine { font-size: var(--fs-meta); color: var(--text-3); margin-top: var(--sp-2); text-align: center; line-height: 1.45; }
 
   /* ---- harita üstü kart ---- */
   /* sonuç + lejant: sol altta tek yüzen panel */
@@ -413,6 +412,9 @@
   .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib { font-size: var(--fs-meta); color: var(--text-3);
     background: rgba(255, 255, 255, .78); border-radius: var(--r-sm) 0 0 0; padding: 1px var(--sp-2); }
   .maplibregl-ctrl-attrib a { color: var(--text-2); }
+  /* dar haritada açılır atıf: (i) düğmesi metnin üstüne binmesin */
+  .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib.maplibregl-compact { padding: 2px 30px 2px 8px; }
+  .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib.maplibregl-compact:not(.maplibregl-compact-show) { padding: 0; }
   .maplibregl-ctrl-group { border-radius: var(--r-md); box-shadow: var(--shadow-md); }
 
   /* ---- araç çubuğu (konum + yol tarifi türü) ---- */
@@ -452,6 +454,9 @@
   #rt-sub { display: block; font-size: var(--fs-xs); color: var(--text-2); line-height: 1.4; margin-top: 2px; }
   #route.err #rt-sub { color: var(--error); }
   #route.loading #rt-sub { color: var(--text-3); }
+  .rt-attr { margin-top: var(--sp-1); font-size: var(--fs-meta); color: var(--text-3); }
+  .rt-attr[hidden] { display: none; }
+  .rt-attr a { color: inherit; }
   #rt-close { flex: none; width: 24px; height: 24px; border: 0; border-radius: var(--r-sm); background: none; cursor: pointer;
     color: var(--text-3); font-size: 16px; line-height: 1; }
   #rt-close:hover { background: rgba(0, 0, 0, .06); color: var(--text); }
@@ -470,10 +475,6 @@
   .pin .tip-h { padding-right: var(--sp-8); }
   .pin .maplibregl-popup-close-button { color: #fff; font-size: 18px; padding: 2px var(--sp-2); }
   .pin .maplibregl-popup-close-button:hover { background: rgba(255, 255, 255, .12); }
-  .fine a { color: inherit; }
-  .fine .lnk { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer;
-    text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 2px; }
-  .fine .lnk:hover { color: var(--text); }
 
   /* ---- hakkında ---- */
   #about { width: min(560px, calc(100vw - 32px)); max-height: min(84vh, 760px); padding: 0; border: 1px solid var(--border);
@@ -497,12 +498,8 @@
   .ab-eval strong { font-size: var(--fs-title); font-weight: var(--fw-semi); color: var(--accent-strong); white-space: nowrap;
     font-variant-numeric: tabular-nums; }
   /* CBS yazılımında aç: OGC API – Features servis adresi */
-  .gis { font-size: var(--fs-meta); color: var(--text-3); margin-top: var(--sp-1); text-align: center; }
-  .gis summary { cursor: pointer; display: inline; list-style: none; text-decoration: underline;
-    text-decoration-color: var(--border-strong); text-underline-offset: 2px; }
-  .gis summary::-webkit-details-marker { display: none; }
-  .gis summary:hover { color: var(--text); }
-  .gis-box { margin-top: var(--sp-2); text-align: left; background: var(--surface-2); border: 1px solid var(--border-soft);
+  /* CBS yazılımında aç (Hakkında panelinde) */
+  .gis-box { margin: var(--sp-2) 0; text-align: left; font-size: var(--fs-xs); background: var(--surface-2); border: 1px solid var(--border-soft);
     border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3); line-height: 1.5; }
   .gis-url { display: flex; align-items: center; gap: var(--sp-2); }
   .gis-url code { flex: 1; min-width: 0; font: var(--fs-xs)/1.4 var(--mono); color: var(--text); overflow-wrap: anywhere; }
@@ -590,7 +587,7 @@
       border-left: 0; border-top: 1px solid var(--border); border-radius: 16px 16px 0 0;
       box-shadow: 0 -6px 24px rgba(16, 24, 40, .14); overflow: hidden; }
     #side.collapsed { height: auto; }
-    #side.collapsed #thread, #side.collapsed .fine, #side.collapsed .gis { display: none; }
+    #side.collapsed #thread { display: none; }
     .sheet-grip { display: flex; justify-content: center; width: 100%; padding: var(--sp-2) 0 2px; background: none;
       border: 0; cursor: pointer; flex: none; }
     .sheet-grip span { width: 36px; height: 4px; border-radius: 2px; background: var(--gray-300); }
@@ -635,6 +632,7 @@
           <div class="rt-txt"><span id="rt-main"></span><span id="rt-sub"></span></div>
           <button type="button" id="rt-close" title="Rotayı kaldır" aria-label="Rotayı kaldır">×</button>
         </div>
+        <div class="rt-attr" id="rt-attr" hidden>Rota: <a href="https://routing.openstreetmap.de/" target="_blank" rel="noopener">OSRM / FOSSGIS</a>, © OpenStreetMap katkıcıları</div>
       </div>
       <div class="card-body">
         <div id="res-list"></div>
@@ -718,17 +716,6 @@
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"/></svg>
         </button>
       </form>
-      <div class="fine">Veri © OpenStreetMap katkıcıları · nüfus: TÜİK ADNKS 2025 · sorgu mesafeleri kuş uçuşu · sonuçları SQL'den doğrula<br />
-        Yol tarifi: <a href="https://routing.openstreetmap.de/" target="_blank" rel="noopener">OSRM / FOSSGIS sunucusu</a>, © OpenStreetMap katkıcıları
-        · <button type="button" class="lnk" id="about-link" aria-haspopup="dialog">Hakkında</button></div>
-      <details class="gis" id="gis">
-        <summary>CBS yazılımında aç</summary>
-        <div class="gis-box">
-          <div class="gis-url"><code id="gis-url"></code><button class="mini" id="gis-copy" type="button">Adresi kopyala</button></div>
-          <p><b>QGIS:</b> Katman → Katman Ekle → WFS / OGC API – Features → Yeni; adresi yapıştır, sürüm: OGC API – Features.</p>
-          <p><b>ArcGIS Pro:</b> Insert → Connections → Server → New OGC API Server; adresi yapıştır. <a id="gis-doc" target="_blank" rel="noopener">Katmanlar</a></p>
-        </div>
-      </details>
     </div>
   </section>
 </div>
@@ -781,9 +768,17 @@
       <li>OpenStreetMap'in eksiksizliği yer türüne ve ilçeye göre değişir; eksik kayıtlar sonuçları ve analizleri etkiler.</li>
       <li>Veride puan, yorum, fiyat, açılış saati ve trafik yok; bu sorular cevaplanmaz.</li>
       <li>İlçe ve mahalle ataması OSM idari sınırlarına göredir; sınırdaki bir istasyon komşu ilçeye düşebilir.</li>
-      <li>SQL geçerli olsa da model soruyu yanlış anlayabilir; bu yüzden SQL her zaman gösterilir.</li>
+      <li>SQL geçerli olsa da model soruyu yanlış anlayabilir; bu yüzden SQL her zaman gösterilir: sonucu SQL'den doğrula.</li>
       <li>Skorlar OSM verisinden türetilmiş göstergelerdir; resmî bir ölçü ya da yatırım tavsiyesi değildir.</li>
     </ul>
+    <h3>CBS yazılımında aç</h3>
+    <p>Veritabanındaki katmanlar (ilçeler, mahalleler ve karne alanları, ilgi noktaları, yer adları) OGC API – Features
+      servisi olarak da yayımlanır.</p>
+    <div class="gis-box">
+      <div class="gis-url"><code id="gis-url"></code><button class="mini" id="gis-copy" type="button">Adresi kopyala</button></div>
+      <p><b>QGIS:</b> Katman → Katman Ekle → WFS / OGC API – Features → Yeni; adresi yapıştır, sürüm: OGC API – Features.</p>
+      <p><b>ArcGIS Pro:</b> Insert → Connections → Server → New OGC API Server; adresi yapıştır. <a id="gis-doc" target="_blank" rel="noopener">Katmanlar</a></p>
+    </div>
     <h3>Değerlendirme</h3>
     <div class="ab-eval" id="ab-eval"><strong>54 / 54</strong>
       <span>Son tamamlanan çalıştırma, 10 Aralık 2026: puanlanan 54 sorunun hepsi doğru; 1 soru model kotası dolduğu
@@ -851,7 +846,9 @@ function el(tag, cls, text) {
 const map = new maplibregl.Map({
   container: "map",
   style: "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json",
-  center: [29.0, 41.04], zoom: 9.4, attributionControl: { compact: false },
+  center: [29.0, 41.04], zoom: 9.4,
+  // OSM ve CARTO atfı altlıktan gelir; nüfus kaynağı eklenir. Dar haritada (< 640 px) açılır-kapanır, tıklayınca tam metin.
+  attributionControl: { customAttribution: '<a href="https://www.tuik.gov.tr/" target="_blank" rel="noopener">Nüfus: TÜİK</a>' },
 });
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
 
@@ -1304,6 +1301,7 @@ function showRoute({ main = "", sub = "", err = false, loading = false }) {
   box.classList.toggle("loading", loading);
   $("rt-main").textContent = main;
   $("rt-sub").textContent = sub;
+  $("rt-attr").hidden = err || loading || !main;   // OSRM / FOSSGIS atfı yalnızca çizilen rotada
 }
 
 function clearRoute() {
@@ -3484,7 +3482,7 @@ $("share").onclick = () => {
 
 // Hakkında: yöntem, veri kaynakları, lisanslar, sınırlamalar, değerlendirme (yerel <dialog>: Esc ve odak tuzağı)
 const about = $("about");
-$("about-btn").onclick = $("about-link").onclick = () => { about.showModal(); about.querySelector(".ab-body").scrollTop = 0; };
+$("about-btn").onclick = () => { about.showModal(); about.querySelector(".ab-body").scrollTop = 0; };
 $("ab-close").onclick = () => about.close();
 about.addEventListener("click", (e) => { if (e.target === about) about.close(); });   // arka plana tıklayınca
 
