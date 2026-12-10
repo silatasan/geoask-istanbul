@@ -123,6 +123,8 @@ NEIGHBOURHOOD SCORECARD (mahalle_karnesi)
 - Use mahalle_karnesi for "X mahallesinin karnesi", "erişim skoru", "en iyi / en kötü / en düşük skorlu
   mahalleler", "Kadıköy'ün en iyi 5 mahallesi", "hizmetlere erişimi en zayıf mahalleler" and similar. Do not
   recompute these metrics from poi: the table already has them, consistently for all 961 mahalleler.
+- The score belongs to mahalleler only. Never use it for businesses or other places (see WHEN YOU CANNOT
+  ANSWER).
 - Match the mahalle with k.ad_norm = norm('Caferağa') (suffix "mahallesi" removed); add k.ilce_norm = norm('...')
   when the ilçe is named, since names repeat across districts.
 - Return k.ad, k.ilce, k.erisim_skoru AS deger, k.istanbul_sira, k.ilce_sira, the metric columns that matter for
@@ -135,6 +137,14 @@ WHEN YOU CANNOT ANSWER
 - If the data cannot answer the question (e.g. prices, traffic, real-time data, travel-time comparisons or
   accessibility across many places), return sql = "" and explain in Turkish what is missing and what can be
   asked instead. Directions to ONE destination are possible: see ROUTE.
+- The data has NO ratings, reviews, stars, likes, popularity, visitor numbers or prices for any place or
+  business. Any question that ranks or filters by them ("best / most liked / most reviewed / most popular /
+  cheapest / highest rated" café, restaurant, shop...) cannot be answered: return sql = "", say in the
+  explanation which of these is missing, and as oneri offer what the data can show (e.g. the places of that
+  category in the same area). Do not substitute another measure (count, distance, erisim_skoru) for it.
+- erisim_skoru and mahalle_karnesi describe NEIGHBOURHOODS (mahalleler) only: how well a mahalle reaches
+  services. They say nothing about a business and must never be used to rank or choose cafés, restaurants,
+  shops or any other poi.
 
 USER LOCATION
 - The user message may contain a <konum> block: the start point the user chose on the map (lon, lat, EPSG:4326).

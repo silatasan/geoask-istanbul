@@ -380,6 +380,24 @@ def test_prompt_place_lookup_rules():
     assert "y.ad_norm" not in examples and "r.ad_norm" not in examples
 
 
+def test_prompt_has_no_ratings_rule_without_eval_questions():
+    from pathlib import Path
+
+    import yaml
+
+    from app.llm import SYSTEM_TEMPLATE
+    assert "NO ratings, reviews, stars, likes, popularity" in SYSTEM_TEMPLATE
+    assert "describe NEIGHBOURHOODS (mahalleler) only" in SYSTEM_TEMPLATE
+    # genel kural: eval'in cevaplanamaz soruları ve kontrol setinin hiçbir sorusu prompt'a örnek olarak girmez
+    root = Path(__file__).resolve().parents[1] / "eval"
+    for f in ("sorular.yaml", "kontrol.yaml"):
+        if (root / f).exists():
+            for s in yaml.safe_load((root / f).read_text(encoding="utf-8")):
+                if f == "kontrol.yaml" or s.get("beklenen") == "cevaplanamaz":
+                    assert s["soru"] not in SYSTEM_TEMPLATE, s["soru"]
+                    assert s["soru"].split()[0] + " " + s["soru"].split()[1] not in SYSTEM_TEMPLATE, s["soru"]
+
+
 # ---------------- referans_yer: sunucu tarafında yer çözümleme ----------------
 TURYOL = {"referans_yer": {"ad": "Turyol İskelesi", "tur": "iskele", "ilce": "Beyoğlu"}}
 REF = {"id": 9721, "tablo": "poi", "ad": "Turyol İskelesi", "ad_veri": "Turyol İskelesi", "tur": "iskele",
