@@ -36,6 +36,17 @@ KATEGORILER = {
     "kutuphane": "kütüphane",
     "anaokulu": "anaokulu",
 }
+# Kullanıcının mesajında kategoriyi gösteren kelimeler (katla() edilmiş, kök olarak aranır). Model bir kategori
+# uydurmasın diye: "sinema nereye açılmalı" sorusuna eczane analizi dönmez (bkz. soru_uyumu).
+KATEGORI_KELIMELERI = {
+    "eczane": ("eczane",),
+    "market": ("market", "bakkal", "supermarket"),
+    "kafe": ("kafe", "cafe", "kahve"),
+    "restoran": ("restoran", "restaurant", "lokanta"),
+    "saglik_merkezi": ("saglik", "aile hekim", "asm"),
+    "kutuphane": ("kutuphane",),
+    "anaokulu": ("anaokul", "kres", "yuva"),
+}
 VARSAYILAN_AGIRLIK = {"talep": 0.4, "rekabet": 0.4, "erisim": 0.2}
 ERISIM_PAYI = {"rayli": 0.6, "otobus": 0.4}   # erişim kriterinin içindeki pay (yüzdelikler üzerinden)
 REKABET_PAYI = {"uzaklik": 0.5, "sayi": 0.5}   # rekabet: en yakın rakip uzaklığı ve 500 m içindeki sayı
@@ -226,6 +237,43 @@ class AnalizHatasi(ValueError):
     def __init__(self, mesaj: str, durum: int = 400):
         super().__init__(mesaj)
         self.durum = durum
+
+
+def katla(s: str) -> str:
+    """SQL'deki norm() ile aynı katlama: İ/I/ı → i, küçük harf, aksanlar (ç ğ ö ş ü) atılır."""
+    import unicodedata
+    s = (s or "").replace("İ", "i").replace("I", "i").replace("ı", "i").lower()
+    return "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c)).strip()
+
+
+def bulunma_eki(ad: str) -> str:
+    """Türkçe bulunma hâli: Kadıköy'de, Beşiktaş'ta, Esenyurt'ta, Fatih'te, Şile'de, Sarıyer'de.
+    Son ünlü özgün metinden okunur (katla() ı ile i'yi ayırt etmez)."""
+    unlu = "e"
+    for c in reversed(ad.replace("I", "ı").replace("İ", "i").lower()):
+        if c in "aıou":
+            unlu = "a"
+            break
+        if c in "eiöü":
+            unlu = "e"
+            break
+    sert = ad[-1].lower() in "fstkçşhp"
+    return f"{ad}'{'t' if sert else 'd'}{unlu}"
+
+
+def soru_uyumu(kategori: str, ilce: str, metin: str) -> tuple[str, str] | None:
+    """Modelin analiz parametreleri kullanıcının yazdıklarına dayanıyor mu? metin: soru + önceki turlar.
+    Dayanmıyorsa (sorun, modele geri beslenecek İngilizce mesaj): sorun "kategori" ya da "ilce". Önce kategori
+    denetlenir: desteklenmeyen bir yer türünde ilçe sorulmaz."""
+    m = katla(metin)
+    if not any(k in m for k in KATEGORI_KELIMELERI.get(kategori, ())):
+        return "kategori", (f"The user did not ask about '{kategori}'. Site selection supports only: "
+                            f"{', '.join(KATEGORILER)}. For any other kind of place return sql = \"\" without "
+                            "analiz, say in Turkish that it is not supported and give an oneri with a supported "
+                            "category.")
+    if not ilce or katla(ilce) not in m:
+        return "ilce", f"The user did not name the district '{ilce}'; the analysis needs one."
+    return None
 
 
 RAYLI_AD = {"metro_istasyonu": "metroya", "metrobus_duragi": "metrobüse", "tramvay_duragi": "tramvaya",
@@ -427,9 +475,29 @@ def score(veri: HucreVerisi, kategori: str, ilce: str | None = None, n: int = 10
         {"type": "Feature", "geometry": {"type": "Point", "coordinates": [round(p_lon[j], 6), round(p_lat[j], 6)]},
          "properties": {"ad": p_ad[j], "kategori": kategori, "ilce": p_ilce[j]}}
         for j in range(len(pg)) if ilce_ad is None or p_ilce[j] == ilce_ad]}
-    return {
+    out = {
         "tur": "yer_secimi", "kategori": kategori, "kategori_ad": kad, "ilce": ilce_ad,
         "agirlik": w, "n": n, "hucre_sayisi": len(sec), "mevcut_sayisi": len(mevcut["features"]),
         "adaylar": adaylar, "hucreler": hucreler, "mevcut": mevcut,
         "sure_ms": round((time.time() - t0) * 1000),
     }
+    out["sonuc"] = aday_tablosu(out)
+    return out
+
+
+# Sohbet cevabındaki tablo (sonuc): adaylar, sorgu sonuçlarıyla aynı biçimde (tablo, harita, dışa aktarma)
+TABLO_KOLONLARI = ("sira", "mahalle", "skor", "nufus_500m", "en_yakin_rakip_m", "rakip_500m", "rayli_m",
+                   "otobus_m", "gerekce")
+
+
+def aday_tablosu(res: dict) -> dict:
+    rows, features = [], []
+    for a in res["adaylar"]:
+        row = {"sira": a["sira"], "mahalle": a["mahalle"], "skor": a["skor"], "nufus_500m": a["talep_500"],
+               "en_yakin_rakip_m": a["rakip_m"], "rakip_500m": a["rakip_500"], "rayli_m": a["rayli_m"],
+               "otobus_m": a["otobus_m"], "gerekce": a["gerekce"]}
+        rows.append(row)
+        features.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [a["lon"], a["lat"]]},
+                         "properties": row})
+    return {"columns": list(TABLO_KOLONLARI), "rows": rows, "row_count": len(rows), "truncated": False,
+            "geojson": {"type": "FeatureCollection", "features": features}}

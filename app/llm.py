@@ -18,7 +18,8 @@ from typing import Callable
 
 import httpx
 
-from .errors import RecoverableError
+from .errors import AnalysisNeedsInput, RecoverableError
+from .site_selection import KATEGORILER as SITE_CATEGORIES
 
 # Her LLM HTTP denemesinin kaydı ({model, ms, sonuc}); SqlGenerator.ask isteğe özel bir liste bağlar.
 # ContextVar: eşzamanlı istekler (FastAPI iş parçacıkları) birbirinin kaydına karışmaz.
@@ -164,6 +165,22 @@ ROUTE (rota)
 - If the destination does not depend on the user's position ("Kadıköy iskelesine yol tarifi"), return it with
   rota = true even without a <konum> block: the map asks the user for a start point.
 - The map computes the route distance and duration, not the SQL: do not state road distances or times.
+
+SITE SELECTION (analiz)
+- "Where should a new X be opened in district Y" questions ("Kadıköy'de yeni eczane nereye açılmalı",
+  "Esenyurt'ta market açmak için en uygun yerler", "Beşiktaş'ta kafe açacağım, neresi iyi olur?") are answered by
+  the server's suitability analysis, not by SQL. Set analiz = {{"tur": "yer_secimi", "kategori": <category>,
+  "ilce": <district as written>}} and sql = "". Categories: eczane, market, kafe (kahveci), restoran (lokanta),
+  saglik_merkezi (sağlık ocağı, aile sağlığı merkezi), kutuphane, anaokulu (kreş).
+- The analysis splits the district into small hexagons (~350 m across) and scores each 0–100 by demand
+  (population within 500 m), competition (existing places of the same kind nearby) and access (rail and bus
+  stops), then picks the best spots at least 500 m apart. Explanation: say this in 1–2 sentences and that it is an
+  indicator, not investment advice. baslik: e.g. "Kadıköy'de yeni eczane için uygun yerler".
+- It works inside ONE district. Without a district ("İstanbul'da eczane nereye açılmalı") return sql = "", no
+  analiz, say a district is needed and give an oneri with one district.
+- Other kinds of places (sinema, otel, spor salonu...) are not supported: sql = "", no analiz; name the supported
+  categories and give an oneri with one of them.
+- Questions about EXISTING places ("Kadıköy'deki eczaneler", "eczanesi az mahalleler") stay normal SQL.
 
 CONVERSATION CONTEXT
 - The user message may start with a <gecmis> block: earlier turns of this conversation, oldest first
@@ -328,6 +345,17 @@ TOOL = {
                 "description": "True only if the user explicitly asks for directions (yol tarifi) to the place "
                                "in the first result row; the map then draws a route to it. Otherwise false.",
             },
+            "analiz": {
+                "type": "object",
+                "description": "Only for 'where should a new X be opened in district Y' questions: the server runs "
+                               "its site-selection analysis instead of SQL (then sql = \"\"). Omit otherwise.",
+                "properties": {
+                    "tur": {"type": "string", "enum": ["yer_secimi"]},
+                    "kategori": {"type": "string", "enum": list(SITE_CATEGORIES)},
+                    "ilce": {"type": "string", "description": "District name as the user wrote it."},
+                },
+                "required": ["tur", "kategori", "ilce"],
+            },
         },
         "required": ["sql", "explanation", "baslik"],
     },
@@ -345,6 +373,20 @@ class AskResult:
     rota: bool = False
     baslik: str | None = None
     deger_etiketi: str | None = None
+    analiz: dict | None = None  # sunucu analizi çalıştıysa parametreleri ({tur, kategori, ilce})
+
+
+def _analiz_arg(value) -> dict | None:
+    """Modelin analiz alanı: yalnızca tur = yer_secimi ise dikkate alınır (bazı modeller boş nesne gönderir;
+    bazıları nesneyi JSON metni olarak döndürür)."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return None
+    if isinstance(value, dict) and str(value.get("tur") or "").strip() == "yer_secimi":
+        return value
+    return None
 
 
 def _truthy(value) -> bool:
@@ -710,20 +752,23 @@ class SqlGenerator:
 
     def ask(self, question: str, execute: Callable[[str], tuple[str, dict]],
             history: list[dict] | None = None, konum: dict | None = None,
-            llm_calls: list | None = None) -> AskResult:
+            llm_calls: list | None = None,
+            analyze: Callable[[dict], tuple[dict, dict]] | None = None) -> AskResult:
         """execute(sql) -> (validated_sql, result). RecoverableError fırlatırsa düzeltme denenir.
 
         history: önceki turlar ({soru, aciklama, sql, satir_sayisi, oneri}); konum: {lon, lat}.
         İkisi de yalnızca bağlamdır; üretilen SQL yine execute() içindeki guard'dan geçer.
         llm_calls: verilirse her LLM HTTP denemesi ({model, ms, sonuc}) buna eklenir (hata olsa da).
+        analyze(analiz) -> (parametreler, sonuç): model SQL yerine analiz istediğinde (yer seçimi) çağrılır;
+        RecoverableError fırlatırsa (bilinmeyen ilçe vb.) hata modele geri beslenir.
         """
         token = _TRACE.set(llm_calls if llm_calls is not None else [])
         try:
-            return self._ask(question, execute, history, konum)
+            return self._ask(question, execute, history, konum, analyze)
         finally:
             _TRACE.reset(token)
 
-    def _ask(self, question, execute, history, konum) -> AskResult:
+    def _ask(self, question, execute, history, konum, analyze=None) -> AskResult:
         state = self.backend.start(question, history, konum)
         errors: list[str] = []
         sql = None
@@ -737,6 +782,20 @@ class SqlGenerator:
             rota = _truthy(args.get("rota"))
             baslik = _clip(args.get("baslik"), BASLIK_MAX) or None
             etiket = _clip(args.get("deger_etiketi"), ETIKET_MAX) or None
+
+            analiz = _analiz_arg(args.get("analiz"))
+            if analiz is not None and analyze is not None:  # SQL yerine sunucu analizi (yer seçimi)
+                try:
+                    params, result = analyze(analiz)
+                    return AskResult(None, explanation, result, attempt, errors, oneri, False, baslik, None,
+                                     analiz=params)
+                except AnalysisNeedsInput as e:  # kullanıcıya sorulacak (ör. hangi ilçe): yeniden deneme yok
+                    errors.append(str(e))
+                    return AskResult(None, e.aciklama, None, attempt, errors, e.oneri, baslik=e.baslik or baslik)
+                except RecoverableError as e:
+                    errors.append(str(e))
+                    self.backend.add_error(state, handle, e)
+                    continue
 
             if not sql:  # rota için hedef yok
                 missing = [] if empty_retried else _claimed_missing(explanation)

@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from .cache import AnswerCache
 from .config import settings
 from .db import Database
-from .errors import LocationError, RecoverableError
+from .errors import AnalysisError, AnalysisNeedsInput, LocationError, RecoverableError
 from .export import ExportError, crs_stem, safe_stem, to_csv, to_geopackage, to_shapefile_zip
 from .guard import validate
 from .ogc import make_router as make_ogc_router
@@ -25,7 +25,8 @@ from .llm import (HISTORY_LIMITS, HISTORY_MAX_TURNS, SIMILAR_MIN, AskFailed, LLM
                   build_system_prompt, create_backend)
 from .schema import build_schema_text
 from .scorecard import karne
-from .site_selection import KATEGORILER, VARSAYILAN_AGIRLIK, AnalizHatasi, HucreVerisi, agirliklar
+from .site_selection import (KATEGORILER, VARSAYILAN_AGIRLIK, AnalizHatasi, HucreVerisi, agirliklar,
+                             bulunma_eki, katla, soru_uyumu)
 from .site_selection import score as site_score
 
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
@@ -231,9 +232,40 @@ def ask(body: AskIn, request: Request):
             print(f"  ! kategori eklenemedi: {e}")
         return safe, res
 
+    analiz_sonucu: dict = {}
+
+    def analyze(a: dict):
+        """Model SQL yerine yer seçimi istedi. Geçersiz ilçe / kategori modele geri beslenir; tablo yoksa 503."""
+        kategori, ilce = str(a.get("kategori") or "").strip(), str(a.get("ilce") or "").strip()
+        # İlçe ve kategori kullanıcının yazdıklarından gelmeli (model uydurmasın); "olur" gibi takip
+        # mesajlarında önceki turların sorusu / önerisi de sayılır.
+        metin = " ".join([body.soru] + [str(t.get(k) or "") for t in history for k in ("soru", "oneri")])
+        uyari = soru_uyumu(kategori, ilce, metin)
+        # Yeniden denemek işe yaramaz (model ilçeyi bilemez, desteklenmeyen türde ısrar edebilir): sunucu sorar.
+        if uyari and uyari[0] == "ilce":
+            kad = KATEGORILER[kategori]
+            raise AnalysisNeedsInput(uyari[1], f"Yer seçimi analizini tek bir ilçe içinde yapıyorum. Yeni {kad} "
+                                     "için hangi ilçeye bakayım?", f"Kadıköy'de yeni {kad} nereye açılmalı?",
+                                     f"Yeni {kad} için ilçe seç")
+        if uyari:
+            yer = bulunma_eki(ilce) if ilce and katla(ilce) in katla(metin) else "Kadıköy'de"
+            raise AnalysisNeedsInput(uyari[1], "Yer seçimi analizini şimdilik yalnızca şu türler için yapabiliyorum: "
+                                     + ", ".join(KATEGORILER.values()) + ".",
+                                     f"{yer} yeni kafe nereye açılmalı?", "Desteklenmeyen yer türü")
+        try:
+            res = yer_secimi_calistir(kategori, ilce)
+        except AnalizHatasi as e:
+            if e.durum == 503:
+                raise HTTPException(503, str(e)) from e
+            raise AnalysisError(f"Site-selection analysis failed: {e}. Use one of the categories "
+                                f"{', '.join(KATEGORILER)} and an Istanbul district name; if the user gave no valid "
+                                "district, return sql = \"\" without analiz and ask for one.") from e
+        analiz_sonucu.update(res)
+        return {"tur": "yer_secimi", "kategori": res["kategori"], "ilce": res["ilce"]}, res["sonuc"]
+
     llm_calls: list[dict] = []  # her LLM denemesi: model, süre (ms), sonuç (ok / timeout / 429 / 503 / 404 ...)
     try:
-        out = gen.ask(body.soru, execute, history, konum, llm_calls=llm_calls)
+        out = gen.ask(body.soru, execute, history, konum, llm_calls=llm_calls, analyze=analyze)
     except LLMProviderError as e:
         _log({"soru": body.soru, "ok": False, "llm_hatasi": True, "ms": round((time.perf_counter() - t0) * 1000),
               "konum": konum is not None, "llm": llm_calls})
@@ -250,7 +282,7 @@ def ask(body: AskIn, request: Request):
     # Kullanıcının koordinatları loga yazılmaz: SQL'de maskelenir, yalnızca konumun açık olduğu kaydedilir.
     _log({"soru": body.soru, "ok": True, "sql": _konumu_gizle(out.sql, konum), "attempts": out.attempts, "ms": ms,
           "rows": out.result["row_count"] if out.result else 0, "gecmis": len(history), "konum": konum is not None,
-          "llm": llm_calls})
+          "llm": llm_calls, **({"analiz": out.analiz} if out.analiz else {})})
 
     referans = []
     if out.sql and out.result and out.result["row_count"] > 0:
@@ -273,6 +305,8 @@ def ask(body: AskIn, request: Request):
         "sonuc": out.result,
         "onbellek": False,
     }
+    if out.analiz:  # yer seçimi: tablo/harita için sonuc (adaylar) + hücre skorları, mevcut POI'ler, ağırlıklar
+        answer["analiz"] = {k: v for k, v in analiz_sonucu.items() if k != "sonuc"}
     # Yalnızca gerçekten sonuç üreten cevaplar saklanır ("cevaplanamıyor" cevabı bir dahakine düzelebilir).
     if cacheable and out.sql and out.result and out.result["row_count"] > 0:
         cache.put(body.soru, answer)
