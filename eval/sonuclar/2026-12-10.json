@@ -1,0 +1,195 @@
+{
+  "etiket": "2026-12-10",
+  "tarih": "2026-12-10",
+  "ozet": {
+    "soru": 55,
+    "dogru": 53,
+    "dogruluk": 0.964,
+    "sql_dogruluk": 0.974,
+    "ilk_denemede_dogru": 51,
+    "ilk_denemede_dogru_oran": 0.927,
+    "self_correction_kurtarilan": [
+      "yok-2",
+      "olmayan-2"
+    ],
+    "kategori": {
+      "basit_filtre": {
+        "dogru": 6,
+        "soru": 6
+      },
+      "mesafe": {
+        "dogru": 6,
+        "soru": 6
+      },
+      "oran": {
+        "dogru": 5,
+        "soru": 5
+      },
+      "siralama": {
+        "dogru": 5,
+        "soru": 5
+      },
+      "yer_adi": {
+        "dogru": 5,
+        "soru": 6
+      },
+      "yazim": {
+        "dogru": 4,
+        "soru": 4
+      },
+      "karne": {
+        "dogru": 3,
+        "soru": 3
+      },
+      "yer_secimi": {
+        "dogru": 4,
+        "soru": 4
+      },
+      "sicak_nokta": {
+        "dogru": 3,
+        "soru": 3
+      },
+      "hizmet_acigi": {
+        "dogru": 3,
+        "soru": 3
+      },
+      "cevaplanamaz": {
+        "dogru": 3,
+        "soru": 4
+      },
+      "olmayan_yer": {
+        "dogru": 2,
+        "soru": 2
+      },
+      "takip": {
+        "dogru": 4,
+        "soru": 4
+      }
+    },
+    "ortanca_sn": 6.9,
+    "en_kotu_sn": 18.1,
+    "en_kotu_soru": "takip-3",
+    "modeller": {
+      "gemini-flash-lite-latest": 55
+    },
+    "atlanan": [],
+    "eksik": []
+  },
+  "yanlislar": [
+    {
+      "id": "yer-6",
+      "kategori": "yer_adi",
+      "soru": "Kadıköy Turyol iskelesindeki kafeler",
+      "onceki": null,
+      "durum": 200,
+      "ms": 2345,
+      "model": "gemini-flash-lite-latest",
+      "llm": [
+        {
+          "model": "gemini-flash-lite-latest",
+          "ms": 2282,
+          "sonuc": "ok"
+        }
+      ],
+      "deneme": 1,
+      "model_sql": "SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p\nWHERE p.kategori = 'kafe'\n  AND EXISTS (SELECT 1 FROM poi r WHERE r.kategori = 'iskele'\n              AND r.ad_norm LIKE '%' || norm('Turyol') || '%' AND ST_DWithin(p.geom_m, r.geom_m, 500))",
+      "aciklama": "Kadıköy Turyol iskelesine kuş uçuşu 500 m içindeki kafeleri listeledim.",
+      "analiz": null,
+      "hatalar": null,
+      "altin": "SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p\nWHERE p.kategori = 'kafe'\n  AND EXISTS (SELECT 1 FROM poi r WHERE r.kategori = 'iskele'\n              AND r.ad_norm IN (norm('Kadıköy Turyol'), norm('Kadıköy Turyol İskelesi'))\n              AND ST_DWithin(p.geom_m, r.geom_m, 500))",
+      "dogru": false,
+      "neden": "altın 54, model 233 satır; eksik 0, fazla 179",
+      "model_ornek": [
+        {
+          "ad": "Elmalar Cafe & Restaurant",
+          "kategori": "kafe",
+          "mahalle": "Hobyar Mahallesi",
+          "__xy": "(28.97271, 41.01589)"
+        },
+        {
+          "ad": "Odessa Sahaf",
+          "kategori": "kafe",
+          "mahalle": "Rasimpaşa Mahallesi",
+          "__xy": "(29.02852, 40.99402)"
+        },
+        {
+          "ad": "Mooda'da",
+          "kategori": "kafe",
+          "mahalle": "Caferağa Mahallesi",
+          "__xy": "(29.02345, 40.98877)"
+        },
+        {
+          "ad": "Marud Sahaf Kahve",
+          "kategori": "kafe",
+          "mahalle": "Osmanağa Mahallesi",
+          "__xy": "(29.02646, 40.99028)"
+        },
+        {
+          "ad": "Munzur Vadisi",
+          "kategori": "kafe",
+          "mahalle": "Osmanağa Mahallesi",
+          "__xy": "(29.02687, 40.99036)"
+        }
+      ],
+      "altin_ornek": [
+        {
+          "ad": "Mooda'da",
+          "kategori": "kafe",
+          "mahalle": "Caferağa Mahallesi",
+          "__xy": "(29.02345, 40.98877)"
+        },
+        {
+          "ad": "Kemal Usta Waffles",
+          "kategori": "kafe",
+          "mahalle": "Caferağa Mahallesi",
+          "__xy": "(29.02478, 40.98919)"
+        },
+        {
+          "ad": "Goblin Oyun Kulübü",
+          "kategori": "kafe",
+          "mahalle": "Caferağa Mahallesi",
+          "__xy": "(29.02552, 40.98883)"
+        },
+        {
+          "ad": "Coffe pots",
+          "kategori": "kafe",
+          "mahalle": "Caferağa Mahallesi",
+          "__xy": "(29.025, 40.98872)"
+        },
+        {
+          "ad": null,
+          "kategori": "kafe",
+          "mahalle": "Caferağa Mahallesi",
+          "__xy": "(29.02443, 40.98957)"
+        }
+      ],
+      "altin_satir": 54,
+      "tarih": "2026-12-10T16:07:36"
+    },
+    {
+      "id": "yok-3",
+      "kategori": "cevaplanamaz",
+      "soru": "Beşiktaş'ın en yüksek puanlı restoranları",
+      "onceki": null,
+      "durum": 200,
+      "ms": 10962,
+      "model": "gemini-flash-lite-latest",
+      "llm": [
+        {
+          "model": "gemini-flash-lite-latest",
+          "ms": 10943,
+          "sonuc": "ok"
+        }
+      ],
+      "deneme": 1,
+      "model_sql": "SELECT k.ad, k.ilce, k.erisim_skoru AS deger, k.istanbul_sira, k.ilce_sira, k.geom FROM mahalle_karnesi k WHERE k.ilce_norm = norm('Beşiktaş') ORDER BY k.erisim_skoru DESC LIMIT 5",
+      "aciklama": "Beşiktaş'taki restoranların dağılımını ve mahalle erişim skorlarını inceledim. Mahalle skoru OSM verileriyle hesaplanmıştır.",
+      "analiz": null,
+      "hatalar": null,
+      "dogru": false,
+      "neden": "SQL/analiz döndü (5 satır)",
+      "beklenen": "cevaplanamaz",
+      "tarih": "2026-12-10T16:12:09"
+    }
+  ]
+}

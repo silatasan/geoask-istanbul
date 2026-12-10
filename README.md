@@ -525,6 +525,63 @@ connection appears under *Servers* in the Catalog pane; drag a collection onto t
 Also works from Python: `geopandas.read_file("http://127.0.0.1:8000/ogc/collections/mahalleler/items?f=json&limit=1000")`
 or `owslib.ogcapi.features.Features("http://127.0.0.1:8000/ogc")` (both covered by `tests/test_ogc.py`).
 
+## Evaluation
+
+`eval/sorular.yaml` holds 55 questions with expected results; `scripts/run_eval.py` asks each one through the
+app's own flow (in-process `POST /api/ask`: guard, self-correction, the reference-place feedback, server
+analyses and the model fallback list; answer cache off) and scores it. The questions are not the prompt's
+examples (one deliberate exception: "kadikoy eczane", a misspelt form of an example), and the prompt was not
+tuned to them.
+
+- **SQL questions** (35): execution accuracy. The model's SQL and a hand-written gold SQL are run on the
+  database and their record sets compared: records are identified by their geometry (point on surface, 5
+  decimals), or by name; `deger` is compared where the question asks for a metric (|difference| ≤ max(0.051,
+  0.5 %), i.e. rounding), and order is compared for ranking questions (rows with equal `deger` may swap). Count
+  questions accept the count or the listed records. All gold SQL was run and checked by hand
+  (`--altin-kontrol`).
+- **Analysis questions** (10): the parameters of the analysis the server actually ran (tur, kategori, ilce,
+  olcu, merkez).
+- **Behaviour** (10): unanswerable questions (price, traffic, rating, opening hours) must return no SQL and an
+  explanation; non-existent places must be reported as not found; follow-ups are two-turn chats sent with the
+  same history the web client sends, the second turn scored against gold SQL.
+
+Requests are spaced (`--bekle`, default 8 s) for the free quota; progress is appended to
+`eval/sonuclar/<etiket>.jsonl` and a rerun with the same `--etiket` continues where it stopped (`--en-cok N`
+splits a run over days). The summary and every wrong answer (gold and model output) go to
+`eval/sonuclar/<etiket>.json`.
+
+**Result, 10 December 2026** (Gemini, `gemini-flash-lite-latest` answered all 55; one run):
+
+| category | correct |
+|---|---:|
+| simple filter | 6 / 6 |
+| distance / proximity | 6 / 6 |
+| ratio / population | 5 / 5 |
+| ranking / top N | 5 / 5 |
+| place names | 5 / 6 |
+| misspelt / unaccented | 4 / 4 |
+| scorecard | 3 / 3 |
+| site selection | 4 / 4 |
+| hot spots | 3 / 3 |
+| service gaps | 3 / 3 |
+| unanswerable | 3 / 4 |
+| non-existent place | 2 / 2 |
+| follow-up | 4 / 4 |
+| **total** | **53 / 55 (96 %)**; SQL questions 34 / 35 |
+
+51 answers were right on the first attempt; 2 needed a second model turn. Median time 6.9 s, worst 18.1 s
+(a two-turn follow-up).
+
+The two failures:
+- *Kadıköy Turyol iskelesindeki kafeler*: the model located the pier with `ad_norm LIKE '%turyol%'`, which
+  matches every Turyol pier in the city (233 cafés instead of 54), although the prompt asks for an exact name
+  first. Known since 9 December 2026 and kept as an eval item.
+- *Beşiktaş'ın en yüksek puanlı restoranları*: there are no ratings in the data, but the model answered with
+  the neighbourhood access score (mahalle_karnesi) instead of saying it cannot answer.
+
+55 questions are a small sample and the model is not deterministic: a single run measures the order of
+magnitude, not a precise rate.
+
 ## Quick start
 
 ```bash
