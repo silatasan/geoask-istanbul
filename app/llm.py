@@ -70,30 +70,17 @@ NAME MATCHING (Turkish characters!)
 - Always compare names via normalized columns: ilce_norm = norm('Kadıköy'), ad_norm = norm('...').
 - mahalleler.ad_norm and poi.mahalle_norm have the "mahallesi" suffix removed; match them with
   = norm('Caferağa') or LIKE '%' || norm('cafer') || '%'.
-PLACE LOOKUP (reference places that are not an ilçe or mahalle)
-- A named reference place ("Moda", "Taksim", "Nişantaşı", "Kadıköy İskelesi", "Zincirlikuyu metrobüs") is
-  resolved by the SERVER, not by your SQL. Fill referans_yer = {{ad, tur, ilce}} in submit_query:
-  ad = the place's proper name in the nominative ("Kadıköy İskelesi", "Moda"); tur = the transport kategori if
-  the place is named with a transport word (iskele/iskelesi/iskeledeki, vapur, istasyon/istasyonu, durak/durağı,
-  metro, metrobüs, tramvay, tren, Marmaray, gar → iskele, metro_istasyonu, metrobus_duragi, tren_istasyonu,
-  tramvay_duragi, funikuler), otherwise 'yer'; ilce = only if the user named the place's ilçe.
-  "Kadıköy iskelesi" is the pier (tur iskele), not the district.
-- The server finds exactly one record (yerler, a transport stop in poi, or a mahalle) and replies with
-  "Referans: <table>.id=<N>, <name>, <ilçe>". Then submit the SQL again and refer to the place ONLY by that id;
-  its geom_m is the reference point for distances:
-  EXISTS (SELECT 1 FROM poi r WHERE r.id = <N> AND ST_DWithin(p.geom_m, r.geom_m, 500))
-  EXISTS (SELECT 1 FROM yerler y WHERE y.id = <N> AND ST_DWithin(p.geom_m, y.geom_m, 500))
-  In the first call (before you know the id) you may leave sql empty.
-- Never locate a reference place by name in SQL (no ad_norm = / IN / LIKE on yerler or transport stops): names
-  repeat across districts ("Turyol İskelesi" exists in two ilçeler) and pier names often name the DESTINATION.
-  Never locate a place with LIKE on poi.ad_norm of other categories either: shop and café names contain place
-  names ("Moda Cafe" can be anywhere).
-- If several places share the name and the question does not say which, the server asks the user; if the place
-  does not exist it tells the user and suggests similar names. You do not need to handle either case.
-- "X'teki / X'te / X civarında / X iskelesindeki" without a distance means within 500 m of that point (not more:
-  a wider circle reaches the neighbouring area); state the radius and the matched place in the explanation.
-- ilçe and mahalle names used as an AREA ("Kadıköy'deki", "Caferağa mahallesindeki") are filters with ilce_norm /
-  mahalle_norm as in NAME MATCHING, not reference places: no referans_yer for them.
+PLACE LOOKUP (only when the question names ONE specific place by its proper name)
+- Applies only to a single place named by its proper name that is not an ilçe or mahalle ("Moda", "Taksim",
+  "Kadıköy İskelesi"). Questions without such a name are not affected by this section; ilçe and mahalle names
+  are area filters (NAME MATCHING).
+- Do not look such a place up by name in SQL. Fill referans_yer = {{ad, tur, ilce}}: ad = its proper name in the
+  nominative, ilce = only if the user named it. The server resolves it to one record and replies
+  "Referans: <table>.id=<N>, <name>, <ilçe>"; then write the SQL with that id only (r.id = <N> / y.id = <N>),
+  e.g. EXISTS (SELECT 1 FROM poi r WHERE r.id = <N> AND ST_DWithin(p.geom_m, r.geom_m, 500)). Before you know
+  the id you may leave sql empty. If the name is ambiguous or unknown the server answers the user itself.
+- "X'teki / X'te / X civarında" without a distance means within 500 m of that place; state the radius and the
+  place in the explanation.
 
 SPARSE REFERENCE DATA
 - OSM coverage of some categories is very incomplete; check the counts in "poi.kategori values" (e.g. toplanma_alani).
@@ -435,8 +422,10 @@ TOOL = {
                     "ad": {"type": "string", "description": "The place's proper name in the nominative as the "
                                                             "user meant it, e.g. 'Kadıköy İskelesi', 'Moda'."},
                     "tur": {"type": "string", "enum": PLACE_TYPES,
-                            "description": "'yer' for squares, quarters and localities; the transport kategori if "
-                                           "the user named a pier, station or stop."},
+                            "description": "The poi.kategori of the stop if the user named a pier (iskele), metro "
+                                           "station, Metrobüs stop, train station, tram stop or funicular; "
+                                           "otherwise 'yer' (squares, quarters, localities). 'Kadıköy iskelesi' "
+                                           "is the pier, not the district."},
                     "ilce": {"type": "string", "description": "The ilçe of the place if the user named one, "
                                                               "otherwise empty."},
                 },
@@ -656,33 +645,77 @@ def uses_ref_id(sql: str, ref_id: int) -> bool:
     return bool(re.search(rf"\bid\s*=\s*{n}\b|\b{n}\s*=\s*\w+\.id\b|\bid\s+IN\s*\([^)]*\b{n}\b", sql or "", re.I))
 
 
-def like_reference(sql: str) -> bool:
-    """SQL referans yeri adla LIKE/ILIKE ile mi arıyor (yerler ya da adlı ulaşım durakları)? mahalleler.ad_norm /
-    poi.mahalle_norm LIKE'ı ve ulaşım dışı poi adları sayılmaz (onlar başka kurallara tabi)."""
+def name_reference(sql: str) -> str | None:
+    """SQL bir referans yeri adla mı arıyor (yerler ya da adlı ulaşım durakları; ad / ad_norm ile =, IN, LIKE,
+    ILIKE)? Dönüş: bulunan karşılaştırma ("LIKE", "=", "IN") ya da None. mahalleler / mahalle_karnesi adları ve
+    ulaşım dışı poi adları sayılmaz (onlar alan süzgeci ya da başka kurallara tabi)."""
     try:
         import sqlglot
         from sqlglot import exp
 
         tree = sqlglot.parse_one(sql, read="duckdb")
     except Exception:  # noqa: BLE001 - ayrıştırılamazsa uyarı yok (guard zaten hata verir)
-        return False
+        return None
     tablolar = {t.alias_or_name.lower(): t.name.lower() for t in tree.find_all(exp.Table)}
     ulasim = any(isinstance(lit, exp.Literal) and lit.is_string and lit.this in TRANSPORT_CATEGORIES
                  for lit in tree.find_all(exp.Literal))
-    for node in tree.find_all(exp.Like, exp.ILike):
-        col = node.this
-        if not (isinstance(col, exp.Column) and col.name.lower() in ("ad", "ad_norm")):
+    turler = {exp.Like: "LIKE", exp.ILike: "LIKE", exp.EQ: "=", exp.In: "IN"}
+    for node in tree.find_all(*turler):
+        taraflar = [node.this] + ([node.expression] if node.expression else [])
+        cols = [c for c in taraflar if isinstance(c, exp.Column) and c.name.lower() in ("ad", "ad_norm")]
+        diger = [c for c in taraflar if c not in cols] + list(node.args.get("expressions") or [])
+        # ad = ad (iki kolon) yer araması değildir; karşı tarafta bir değer (metin / norm('...')) olmalı
+        if not cols or not diger or any(isinstance(d, exp.Column) for d in diger):
             continue
+        col = cols[0]
         tablo = tablolar.get(col.table.lower()) if col.table else None
         adaylar = [tablo] if tablo else list(tablolar.values())
         if "yerler" in adaylar or ("poi" in adaylar and ulasim):
-            return True
-    return False
+            return turler[type(node)]
+    return None
 
 
-LIKE_REF_MSG = ("The query locates a reference place by name with LIKE. Names repeat across districts and pier "
-                "names often name the destination, so this can match the wrong place. Do not look places up by "
-                "name: fill referans_yer = {ad, tur, ilce} and the server resolves the place to one record id.")
+def like_reference(sql: str) -> bool:
+    """Geriye uyumluluk: SQL referans yeri LIKE ile mi arıyor."""
+    return name_reference(sql) == "LIKE"
+
+
+NAME_REF_MSG = ("The query locates a reference place by its name (ad_norm {op}). Names repeat across districts "
+                "and pier names often name the destination, so this can match the wrong place or several places. "
+                "Do not look places up by name: fill referans_yer = {{ad, tur, ilce}} and the server resolves the "
+                "place to one record id.")
+LIKE_REF_MSG = NAME_REF_MSG.format(op="LIKE")
+
+# Veride olmayan ölçüler (puan, yorum, popülerlik, fiyat, çalışma saati...). katla() edilmiş metinde, kelime başı.
+_PUAN = re.compile(r"(?<![a-z0-9])(?:puan|yorum|yildiz|begen|sevilen|populer|gozde|meshur|unlu|lezzet|fiyat|"
+                   r"ucuz|pahali|indirim|ziyaretci|kalabalik|rating|review|acik\s+mi|acik\s+olan|kapali\s+mi|"
+                   r"kacta\s+(?:acil|kapan)|calisma\s+saat|nobetci)", re.I)
+# "kalabalık" bir mahalle / ilçe için nüfus demektir (veride var)
+_NUFUS_BAGLAMI = re.compile(r"(?<![a-z0-9])(?:mahalle|ilce|semt|bolge|nufus)", re.I)
+
+
+def _katla(metin: str) -> str:
+    from .site_selection import katla
+    return katla(metin or "")
+
+
+def asks_missing_measure(question: str) -> list[str]:
+    """Soru veride olmayan bir ölçüye mi dayanıyor (puan, yorum, beğeni, popülerlik, fiyat, çalışma saati...)?
+    Dönüş: eşleşen sözcükler (boşsa hayır). Yalnızca geri bildirim tetikler; karar yine modelindir."""
+    m = _katla(question)
+    bulunan = [x.group(0) for x in _PUAN.finditer(m)]
+    if bulunan and all(b.startswith("kalabalik") for b in bulunan) and _NUFUS_BAGLAMI.search(m):
+        return []
+    return list(dict.fromkeys(bulunan))
+
+
+MISSING_MEASURE_MSG = (
+    "The question mentions {words}. The data has NO ratings, reviews, stars, likes, popularity, crowd levels, "
+    "visitor numbers, prices or opening hours for any place or business. If the question ranks, filters or asks "
+    "by such a measure, do not answer it with a substitute (a plain list, a count, a distance, an analysis or "
+    "erisim_skoru): return sql = \"\" and no analiz, say in the explanation which of these is missing, and put in "
+    "oneri what the data can show instead. If the question actually asks for something the data has (e.g. "
+    "'kalabalık mahalle' = population), submit the same answer again.")
 
 
 def _json_from_text(text: str) -> dict:
@@ -938,6 +971,7 @@ class SqlGenerator:
         sql = None
         empty_retried, empty, candidates = False, None, []
         ref, ref_tried, ref_warned = None, False, False  # çözülen referans yer; her geri besleme bir kez
+        measure_warned = False  # veride olmayan ölçü (puan, popülerlik...) geri beslemesi, bir kez
 
         attempt = 0
         while attempt < self.max_attempts:
@@ -951,13 +985,24 @@ class SqlGenerator:
             etiket = _clip(args.get("deger_etiketi"), ETIKET_MAX) or None
 
             analiz = _analiz_arg(args.get("analiz"))
+            eksik_olcu = [] if measure_warned else asks_missing_measure(question)
+            if eksik_olcu and (sql or analiz is not None):
+                # Soru veride olmayan bir ölçüye (puan, popülerlik, fiyat...) dayanıyor ama model yine de SQL /
+                # analiz döndürdü: bir kez geri besle (deneme hakkından düşmez). Model ısrar ederse cevabı geçerli.
+                measure_warned = True
+                errors.append("veride olmayan ölçü: " + ", ".join(eksik_olcu))
+                self.backend.add_feedback(state, handle, MISSING_MEASURE_MSG.format(
+                    words=", ".join(f"'{w}'" for w in eksik_olcu)))
+                attempt -= 1
+                continue
+
             if analiz is not None and analyze is not None:  # SQL yerine sunucu analizi (yer seçimi)
                 try:
                     params, result = analyze(analiz)
                     return AskResult(None, explanation, result, attempt, errors, oneri, False, baslik, None,
                                      analiz=params)
                 except AnalysisNeedsInput as e:  # kullanıcıya sorulacak (ör. hangi ilçe): yeniden deneme yok
-                    errors.append(str(e))
+                    errors.append(f"analiz istendi ({analiz.get('tur')}): {e}")
                     return AskResult(None, e.aciklama, None, attempt, errors, e.oneri, baslik=e.baslik or baslik)
                 except RecoverableError as e:
                     errors.append(str(e))
@@ -981,16 +1026,20 @@ class SqlGenerator:
                     attempt -= 1
                     continue
 
-            if sql and not ref_warned and (like_reference(sql) or (ref is not None and not uses_ref_id(sql, ref["id"]))):
-                # Referans yer adla (LIKE) ya da çözülen kimlik olmadan aranmış: bir kez uyar (deneme hakkından düşmez).
+            op = name_reference(sql) if sql and not ref_warned and ref is None else None
+            if op and op != "LIKE" and self.resolve_place is None:
+                op = None  # = / IN ile tam ad araması: çözümleyici yoksa (testler, eski kurulum) yerine bir şey yok
+            if sql and not ref_warned and (op or (ref is not None and not uses_ref_id(sql, ref["id"]))):
+                # Referans yer adla (=, IN, LIKE) ya da çözülen kimlik olmadan aranmış: bir kez uyar (deneme
+                # hakkından düşmez).
                 ref_warned = True
                 if ref is not None:
                     errors.append("referans yer kimliği SQL'de kullanılmadı")
                     self.backend.add_feedback(state, handle, "The SQL does not use the resolved reference id.\n"
                                               + referans_msg(ref))
                 else:
-                    errors.append("referans yer LIKE ile arandı")
-                    self.backend.add_feedback(state, handle, LIKE_REF_MSG)
+                    errors.append(f"referans yer adla arandı ({op})")
+                    self.backend.add_feedback(state, handle, NAME_REF_MSG.format(op=op))
                 attempt -= 1
                 continue
 

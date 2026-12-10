@@ -371,8 +371,11 @@ def test_prompt_requires_poi_kategori_in_every_poi_example():
 
 def test_prompt_place_lookup_rules():
     from app.llm import SYSTEM_TEMPLATE, build_system_prompt
-    assert "resolved by the SERVER" in SYSTEM_TEMPLATE and "refer to the place ONLY by that id" in SYSTEM_TEMPLATE
-    assert "Never locate a reference place by name in SQL" in SYSTEM_TEMPLATE
+    assert "only when the question names ONE specific place" in SYSTEM_TEMPLATE
+    assert "Do not look such a place up by name in SQL" in SYSTEM_TEMPLATE
+    # ulaşım sözcüğü → kategori listesi yok (kategori sorularına karışıyordu: "tramvay" → tramvay + füniküler)
+    place = SYSTEM_TEMPLATE.split("PLACE LOOKUP", 1)[1].split("SPARSE REFERENCE DATA", 1)[0]
+    assert "funikuler" not in place and "tramvay_duragi" not in place
     prompt = build_system_prompt("")
     assert "referans_yer = {ad, tur, ilce}" in prompt  # format() kaçışları doğru
     examples = prompt.split("EXAMPLES", 1)[1]
@@ -443,8 +446,8 @@ def test_like_reference_is_bounced_once():
     out = gen.ask("q", _rows(lambda s: 2))
     assert out.sql == ID_SQL and len(client.calls) == 3 and out.attempts == 1
     msgs = client.calls[-1]["messages"]  # [soru, model, LIKE uyarısı, model, referans]
-    assert "with LIKE" in msgs[2]["content"][0]["content"] and msgs[4]["content"][0]["content"].startswith("Referans:")
-    assert "referans yer LIKE ile arandı" in out.errors
+    assert "(ad_norm LIKE)" in msgs[2]["content"][0]["content"] and msgs[4]["content"][0]["content"].startswith("Referans:")
+    assert "referans yer adla arandı (LIKE)" in out.errors
 
 
 def test_like_warning_only_once_then_query_runs():
@@ -478,6 +481,62 @@ def test_resolver_returning_none_keeps_model_sql():
     assert out.sql == sql and len(client.calls) == 1
 
 
+def test_exact_name_lookup_is_bounced_when_server_can_resolve():
+    sql = YER_SQL.replace("Kadıköy İskelesi", "Moda")
+    client = FakeClient([(sql, "adla"), ("", "yer", {"referans_yer": {"ad": "Moda", "tur": "yer"}}), (ID_SQL, "id")])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client), resolve_place=lambda r, s: REF).ask(
+        "Moda'daki eczaneler", _rows(lambda s: 2))
+    assert out.sql == ID_SQL and len(client.calls) == 3
+    assert "(ad_norm =)" in client.calls[-1]["messages"][2]["content"][0]["content"]
+    assert "referans yer adla arandı (=)" in out.errors
+    # çözümleyici yoksa = / IN geri gönderilmez (yerine sunulacak bir şey yok)
+    client = FakeClient([(sql, "adla")])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask("q", _rows(lambda s: 2))
+    assert out.sql == sql and len(client.calls) == 1
+
+
+@pytest.mark.parametrize("q,words", [
+    ("En çok yorum alan kafe", ["yorum"]),
+    ("En beğenilen restoran", ["begen"]),
+    ("Moda'nın en popüler kafeleri", ["populer"]),
+    ("Şişli'de en ucuz market", ["ucuz"]),
+    ("Kadıköy'deki kafelerde kahve fiyatları ne kadar?", ["fiyat"]),
+    ("Bağdat Caddesi'ndeki eczaneler saat kaçta açılıyor?", ["kacta acil"]),
+    ("Taksim'deki eczaneler şu an açık mı", ["acik mi"]),
+    ("Beşiktaş'ta en kalabalık kafe", ["kalabalik"]),
+    ("Beşiktaş'ın en kalabalık 3 mahallesi", []),      # nüfus: veride var
+    ("Sultangazi'de eczane açığı olan yerler", []),
+    ("Erişim skoru en düşük 5 mahalle", []),
+    ("En çok restoranı olan 5 mahalle", []),
+])
+def test_asks_missing_measure(q, words):
+    from app.llm import asks_missing_measure
+    assert asks_missing_measure(q) == words
+
+
+def test_missing_measure_is_bounced_once_then_model_decides():
+    client = FakeClient([("SELECT p.ad, p.kategori, p.geom FROM poi p WHERE p.kategori = 'market'", "liste"),
+                         ("", "Veride fiyat yok.", "Şişli'deki marketler")])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask("Şişli'de en ucuz market", _rows(lambda s: 9))
+    assert out.sql is None and out.oneri == "Şişli'deki marketler" and out.attempts == 1
+    fb = client.calls[1]["messages"][-1]["content"][0]["content"]
+    assert fb.startswith("The question mentions 'ucuz'.") and "sql = \"\"" in fb
+    # model ısrar ederse (ör. veride olan bir şey soruluyorsa) ikinci cevap geçerli
+    sql = "SELECT 1 AS x"
+    client = FakeClient([(sql, "a"), (sql, "b")])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask("en popüler", _rows(lambda s: 1))
+    assert out.sql == sql and len(client.calls) == 2
+
+
+def test_missing_measure_bounces_analysis_too():
+    calls = []
+    client = FakeClient([("", "analiz", {"analiz": {"tur": "hizmet_acigi", "kategori": "kafe"}}),
+                         ("", "Veride yorum yok.")])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask(
+        "En çok yorum alan kafe", _rows(lambda s: 1), analyze=lambda a: calls.append(a) or ({}, {}))
+    assert calls == [] and out.sql is None and out.analiz is None and len(client.calls) == 2
+
+
 @pytest.mark.parametrize("sql,expected", [
     (LIKE_SQL, True),
     ("SELECT 1 FROM yerler y WHERE y.ad_norm LIKE '%moda%'", True),
@@ -489,6 +548,21 @@ def test_resolver_returning_none_keeps_model_sql():
 def test_like_reference(sql, expected):
     from app.llm import like_reference
     assert like_reference(sql) is expected
+
+
+@pytest.mark.parametrize("sql,expected", [
+    (YER_SQL, "="),
+    (ISKELE_SQL, "IN"),
+    (LIKE_SQL, "LIKE"),
+    (ID_SQL, None),
+    ("SELECT * FROM mahalle_karnesi k WHERE k.ad_norm = norm('Caferağa')", None),
+    ("SELECT m.ad FROM mahalleler m WHERE m.ad_norm = norm('Caferağa')", None),
+    ("SELECT p.ad FROM poi p WHERE p.kategori = 'kafe' AND p.ad_norm = norm('Moda Kafe')", None),
+    ("SELECT a.ad FROM yerler a JOIN yerler b ON a.ad_norm = b.ad_norm", None),
+])
+def test_name_reference(sql, expected):
+    from app.llm import name_reference
+    assert name_reference(sql) == expected
 
 
 def test_uses_ref_id():
