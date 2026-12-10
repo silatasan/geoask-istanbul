@@ -170,14 +170,23 @@ SITE SELECTION (analiz)
 - "Where should a new X be opened in district Y" questions ("Kadıköy'de yeni eczane nereye açılmalı",
   "Esenyurt'ta market açmak için en uygun yerler", "Beşiktaş'ta kafe açacağım, neresi iyi olur?") are answered by
   the server's suitability analysis, not by SQL. Set analiz = {{"tur": "yer_secimi", "kategori": <category>,
-  "ilce": <district as written>}} and sql = "". Categories: eczane, market, kafe (kahveci), restoran (lokanta),
+  "ilce": <district as written>}} (plus "merkez" / "yaricap_m", below) and sql = "". Categories: eczane, market, kafe (kahveci), restoran (lokanta),
   saglik_merkezi (sağlık ocağı, aile sağlığı merkezi), kutuphane, anaokulu (kreş).
 - The analysis splits the district into small hexagons (~350 m across) and scores each 0–100 by demand
   (population within 500 m), competition (existing places of the same kind nearby) and access (rail and bus
   stops), then picks the best spots at least 500 m apart. Explanation: say this in 1–2 sentences and that it is an
-  indicator, not investment advice. baslik: e.g. "Kadıköy'de yeni eczane için uygun yerler".
-- It works inside ONE district. Without a district ("İstanbul'da eczane nereye açılmalı") return sql = "", no
-  analiz, say a district is needed and give an oneri with one district.
+  indicator, not investment advice. baslik: e.g. "Kadıköy'de yeni eczane için uygun yerler" (the server
+  replaces it with the analysed area).
+- Around a named place: if the question names a specific place that is not a whole district ("Kadıköy
+  iskelede en iyi nereye eczane açabilirim", "Taksim'e 500 m içinde kafe açmak için en iyi yer", "Moda
+  civarında market"), also set "merkez" to the place's proper name in the nominative ("Kadıköy İskelesi",
+  "Taksim", "Moda") and "yaricap_m" only if the user gave a distance (default 1000 m). Fill "ilce" only if the
+  user also named the district. The server looks the place up (yerler, then named transport stops) and analyses
+  the circle around it; if it cannot find the place it tells the user itself. Do not look the place up with
+  SQL. In the explanation say that the analysis covers the area around the place, with the radius.
+- A district alone ("Kadıköy'de yeni eczane") is NOT a merkez: leave merkez out and analyse the whole district.
+- Without a district or a place ("İstanbul'da eczane nereye açılmalı") return sql = "", no analiz, say a district
+  or place is needed and give an oneri with one district.
 - Other kinds of places (sinema, otel, spor salonu...) are not supported: sql = "", no analiz; name the supported
   categories and give an oneri with one of them.
 - Questions about EXISTING places ("Kadıköy'deki eczaneler", "eczanesi az mahalleler") stay normal SQL.
@@ -352,9 +361,19 @@ TOOL = {
                 "properties": {
                     "tur": {"type": "string", "enum": ["yer_secimi"]},
                     "kategori": {"type": "string", "enum": list(SITE_CATEGORIES)},
-                    "ilce": {"type": "string", "description": "District name as the user wrote it."},
+                    "ilce": {"type": "string", "description": "District name as the user wrote it; empty if the "
+                                                              "user named none."},
+                    "merkez": {"type": "string",
+                               "description": "Only if the question names a specific place that is not a whole "
+                                              "district (pier, square, station, quarter): its proper name in the "
+                                              "nominative, e.g. 'Kadıköy İskelesi', 'Taksim', 'Moda'. The server "
+                                              "looks it up. Omit otherwise."},
+                    "yaricap_m": {"type": "number",
+                                  "description": "Radius around merkez in metres if the user gave one "
+                                                 "('500 m içinde' → 500, '2 km' → 2000). Omit otherwise "
+                                                 "(default 1000)."},
                 },
-                "required": ["tur", "kategori", "ilce"],
+                "required": ["tur", "kategori"],
             },
         },
         "required": ["sql", "explanation", "baslik"],
@@ -373,7 +392,7 @@ class AskResult:
     rota: bool = False
     baslik: str | None = None
     deger_etiketi: str | None = None
-    analiz: dict | None = None  # sunucu analizi çalıştıysa parametreleri ({tur, kategori, ilce})
+    analiz: dict | None = None  # sunucu analizi çalıştıysa parametreleri ({tur, kategori, ilce[, merkez, yaricap_m]})
 
 
 def _analiz_arg(value) -> dict | None:

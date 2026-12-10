@@ -160,7 +160,7 @@ def test_api_ask_returns_analysis(monkeypatch):
            "sonuc": SONUC}
     calls = []
 
-    def fake(kategori, ilce, n=10, agirlik=None):
+    def fake(kategori, ilce, n=10, agirlik=None, **kw):
         calls.append((kategori, ilce))
         return res
 
@@ -195,10 +195,82 @@ def test_api_ask_rejects_invented_district(monkeypatch):
         assert len(client.calls) == 1
     # takip mesajı: ilçe önceki turun önerisinde geçiyorsa geçerli
     seen = []
-    monkeypatch.setattr(main, "yer_secimi_calistir", lambda k, i, n=10, agirlik=None: seen.append((k, i)) or {
+    monkeypatch.setattr(main, "yer_secimi_calistir", lambda k, i, n=10, agirlik=None, **kw: seen.append((k, i)) or {
         "kategori": k, "ilce": i, "sonuc": SONUC})
     client2 = FakeAnthropic([{"sql": "", "explanation": "x", "analiz": ANALIZ}])
     monkeypatch.setitem(main.state, "gen", SqlGenerator(AnthropicBackend("sys", "m", client=client2)))
     r = TestClient(main.app).post("/api/ask", json={"soru": "olur", "gecmis": [
         {"soru": "İstanbul'da eczane nereye açılmalı", "oneri": "Kadıköy'de yeni eczane nereye açılmalı"}]})
     assert r.status_code == 200 and seen == [("eczane", "Kadıköy")]
+
+
+# ---------------- bir yerin çevresinde (merkez) ----------------
+def _ask(monkeypatch, soru, analiz, fake):
+    monkeypatch.setattr(main, "yer_secimi_calistir", fake)
+    client = FakeAnthropic([{"sql": "", "explanation": "Çevresini puanladım.", "baslik": "Model başlığı",
+                             "analiz": analiz}])
+    monkeypatch.setitem(main.state, "db", SimpleNamespace())
+    monkeypatch.setitem(main.state, "gen", SqlGenerator(AnthropicBackend("sys", "m", client=client)))
+    monkeypatch.setitem(main.state, "cache", None)
+    main.limiter.hits.clear()
+    r = TestClient(main.app).post("/api/ask", json={"soru": soru})
+    assert r.status_code == 200, r.text
+    return r.json(), client
+
+
+def test_schema_has_merkez_and_radius():
+    a = TOOL["input_schema"]["properties"]["analiz"]
+    assert {"merkez", "yaricap_m"} <= set(a["properties"]) and a["required"] == ["tur", "kategori"]
+
+
+def test_api_ask_around_place(monkeypatch):
+    calls = []
+    yer = {"ad": "Kadıköy İskelesi", "tur": "iskele", "ilce": "Kadıköy", "lon": 29.02226, "lat": 40.99245}
+
+    def fake(kategori, ilce, n=10, agirlik=None, merkez=None, yaricap_m=None):
+        calls.append((kategori, ilce, merkez, yaricap_m))
+        return {"tur": "yer_secimi", "kategori": kategori, "kategori_ad": "eczane", "ilce": "Kadıköy",
+                "merkez": {**yer, "yaricap_m": yaricap_m},
+                "baslik": "Kadıköy İskelesi çevresinde (1 km) yeni eczane için uygun yerler", "sonuc": SONUC}
+    d, _ = _ask(monkeypatch, "kadıköy iskelede en iyi nereye eczane açabilirim",
+                {"tur": "yer_secimi", "kategori": "eczane", "ilce": "", "merkez": "Kadıköy İskelesi"}, fake)
+    assert calls == [("eczane", "", "Kadıköy İskelesi", 1000)]          # yarıçap söylenmedi: 1000 m
+    assert d["baslik"] == "Kadıköy İskelesi çevresinde (1 km) yeni eczane için uygun yerler"
+    assert d["referans"] == [{"ad": "Kadıköy İskelesi", "tur": "iskele", "mesafe_m": 1000,
+                              "geometry": {"type": "Point", "coordinates": [29.02226, 40.99245]}}]
+    assert d["analiz"]["merkez"]["ad"] == "Kadıköy İskelesi"
+    # yarıçap modelden; uydurulan ilçe yalnızca filtre olduğu için atlanır
+    calls.clear()
+    _ask(monkeypatch, "Taksim'e 500 m içinde kafe açmak için en iyi yer",
+         {"tur": "yer_secimi", "kategori": "kafe", "ilce": "Şişli", "merkez": "Taksim", "yaricap_m": 500}, fake)
+    assert calls == [("kafe", "", "Taksim", 500)]
+
+
+def test_api_ask_invented_place_is_dropped(monkeypatch):
+    """Soruda geçmeyen merkez yok sayılır: ilçe geneli analiz (ve 'Kadıköy' merkez değil ilçedir)."""
+    calls = []
+
+    def fake(kategori, ilce, n=10, agirlik=None, merkez=None, yaricap_m=None):
+        calls.append((ilce, merkez))
+        return {"kategori": kategori, "ilce": ilce, "sonuc": SONUC}
+    d, _ = _ask(monkeypatch, "Kadıköy'de yeni eczane nereye açılmalı",
+                {**ANALIZ, "merkez": "Moda"}, fake)
+    assert calls == [("Kadıköy", None)] and d["referans"] == []
+
+
+def test_api_ask_place_not_found_is_answered_by_server(monkeypatch):
+    from app.places import YerBulunamadi
+
+    def fake_yok(*a, **k):
+        raise YerBulunamadi("Atlantis Meydanı", [])
+    d, client = _ask(monkeypatch, "Atlantis meydanında market açmak",
+                     {"tur": "yer_secimi", "kategori": "market", "merkez": "Atlantis Meydanı"}, fake_yok)
+    assert d["aciklama"] == "'Atlantis Meydanı' veride bulunamadı." and d["oneri"] is None
+    assert d["baslik"] == "Yer bulunamadı" and "analiz" not in d and len(client.calls) == 1
+
+    def fake_benzer(*a, **k):
+        raise YerBulunamadi("Taksimm", [{"ad": "Taksim", "tur": "yer", "ilce": "Beyoğlu"}])
+    d, _ = _ask(monkeypatch, "Taksimm'de kafe açmak",
+                {"tur": "yer_secimi", "kategori": "kafe", "merkez": "Taksimm"}, fake_benzer)
+    assert "Bunlardan birini mi demek istediniz: Taksim (Beyoğlu)?" in d["aciklama"]
+    assert d["oneri"] == "Taksim çevresinde yeni kafe nereye açılmalı?"

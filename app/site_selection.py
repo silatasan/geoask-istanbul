@@ -22,7 +22,9 @@ from .scorecard import METRIKLER
 H3_RES = 9
 YARICAP_M = 500          # talep ve rekabet yarıçapı, adaylar arası en kısa uzaklık
 MASKE_ESIK = 0.5         # hücrenin yarısından fazlası su / OSB / park ise aday değildir
-MIN_TALEP = 100          # 500 m içinde bundan az kişi yaşayan hücre aday olamaz ("nüfus ≈ 0")
+VARSAYILAN_YARICAP_M = 1000  # bir yerin çevresinde analiz: yarıçap söylenmemişse
+YARICAP_SINIR = (300, 5000)  # daire en az ~2 hücre, en çok ~670 hücre
+MIN_TALEP = 100         # 500 m içinde bundan az kişi yaşayan hücre aday olamaz ("nüfus ≈ 0")
 RAYLI = next(m for m in METRIKLER if m.kod == "rayli_m").kategoriler  # karnedeki raylı / hızlı ulaşım
 OTOBUS = ("otobus_duragi",)
 
@@ -261,16 +263,18 @@ def bulunma_eki(ad: str) -> str:
     return f"{ad}'{'t' if sert else 'd'}{unlu}"
 
 
-def soru_uyumu(kategori: str, ilce: str, metin: str) -> tuple[str, str] | None:
+def soru_uyumu(kategori: str, ilce: str, metin: str, merkez: str | None = None) -> tuple[str, str] | None:
     """Modelin analiz parametreleri kullanıcının yazdıklarına dayanıyor mu? metin: soru + önceki turlar.
     Dayanmıyorsa (sorun, modele geri beslenecek İngilizce mesaj): sorun "kategori" ya da "ilce". Önce kategori
-    denetlenir: desteklenmeyen bir yer türünde ilçe sorulmaz."""
+    denetlenir: desteklenmeyen bir yer türünde ilçe sorulmaz. merkez (soruda geçen bir yer) varsa ilçe gerekmez."""
     m = katla(metin)
     if not any(k in m for k in KATEGORI_KELIMELERI.get(kategori, ())):
         return "kategori", (f"The user did not ask about '{kategori}'. Site selection supports only: "
                             f"{', '.join(KATEGORILER)}. For any other kind of place return sql = \"\" without "
                             "analiz, say in Turkish that it is not supported and give an oneri with a supported "
                             "category.")
+    if merkez:
+        return None
     if not ilce or katla(ilce) not in m:
         return "ilce", f"The user did not name the district '{ilce}'; the analysis needs one."
     return None
@@ -397,30 +401,54 @@ def gerekce(a: dict, kategori_ad: str) -> str:
     return " · ".join(parca)
 
 
+def yaricap_metni(m: float) -> str:
+    """1000 → "1 km", 1500 → "1,5 km", 500 → "500 m"."""
+    return f"{m / 1000:g} km".replace(".", ",") if m >= 1000 else f"{m:.0f} m"
+
+
+class BosAlan(AnalizHatasi):
+    """Merkezin çevresinde aday hücre yok (deniz, orman, park, sanayi alanı)."""
+
+    def __init__(self, yer: dict, yaricap_m: float):
+        self.yer, self.yaricap_m = yer, yaricap_m
+        super().__init__(f"{yer['ad']} çevresinde ({yaricap_metni(yaricap_m)}) analiz edilecek yerleşim alanı yok: "
+                         "bu daire deniz, orman, park ya da sanayi alanında kalıyor.", 404)
+
+
 def score(veri: HucreVerisi, kategori: str, ilce: str | None = None, n: int = 10,
-          agirlik: dict | None = None, ilce_norm: str | None = None) -> dict:
+          agirlik: dict | None = None, ilce_norm: str | None = None,
+          merkez: dict | None = None, yaricap_m: float = VARSAYILAN_YARICAP_M) -> dict:
     """Uygunluk skoru (0–100) ve en iyi n aday. ilce_norm: norm(ilce) (çağıran DB'deki norm() ile üretir);
-    None ise tüm İstanbul. Dönüş: adaylar (gerekçeli), hucreler ve mevcut (GeoJSON)."""
+    None ise tüm İstanbul. merkez (places.yer_bul sonucu) verilirse alan, merkezin yaricap_m çevresindeki hücreler
+    olur (ilçe sınırından bağımsız) ve yüzdelikler bu alan içinde hesaplanır.
+    Dönüş: adaylar (gerekçeli), hucreler ve mevcut (GeoJSON), baslik, istek (aynı analizi yeniden çalıştırmak
+    için parametreler: kaydırıcılar ve dışa aktarma)."""
     import numpy as np
     import shapely
     t0 = time.time()
     if kategori not in KATEGORILER:
         raise AnalizHatasi(f"Bu kategori için analiz yok: {kategori}. Kategoriler: {', '.join(KATEGORILER)}")
     w = agirlik or dict(VARSAYILAN_AGIRLIK)
-    sec = np.flatnonzero(veri.ilce_norm == ilce_norm) if ilce_norm else np.arange(len(veri.h3))
-    if not len(sec):
-        raise AnalizHatasi(f"Bu ilçede aday hücre yok: {ilce}", 404)
-    merkez = veri.merkez[sec]
+    if merkez is not None:
+        dx, dy = veri.x - merkez["x"], veri.y - merkez["y"]
+        sec = np.flatnonzero(dx * dx + dy * dy <= yaricap_m ** 2)
+        if not len(sec):
+            raise BosAlan(merkez, yaricap_m)
+    else:
+        sec = np.flatnonzero(veri.ilce_norm == ilce_norm) if ilce_norm else np.arange(len(veri.h3))
+        if not len(sec):
+            raise AnalizHatasi(f"Bu ilçede aday hücre yok: {ilce}", 404)
+    merkez_n = veri.merkez[sec]
 
     agac, pg, p_ad, p_ilce, p_lon, p_lat = veri.poi(kategori)
     if agac is None:
         rakip_m = np.full(len(sec), np.inf)
         rakip_500 = np.zeros(len(sec), dtype=int)
     else:
-        (i, _), d = agac.query_nearest(merkez, return_distance=True, all_matches=False)
+        (i, _), d = agac.query_nearest(merkez_n, return_distance=True, all_matches=False)
         rakip_m = np.empty(len(sec))
         rakip_m[i] = d
-        a, _ = agac.query(merkez, predicate="dwithin", distance=YARICAP_M)
+        a, _ = agac.query(merkez_n, predicate="dwithin", distance=YARICAP_M)
         rakip_500 = np.bincount(a, minlength=len(sec))
 
     talep = veri.talep[sec]
@@ -445,7 +473,7 @@ def score(veri: HucreVerisi, kategori: str, ilce: str | None = None, n: int = 10
         secilen.append(int(k))
 
     kad = KATEGORILER[kategori]
-    turler = veri.rayli_turu(merkez[secilen]) if secilen else []
+    turler = veri.rayli_turu(merkez_n[secilen]) if secilen else []
     adaylar = []
     for s, (k, tur) in enumerate(zip(secilen, turler), 1):
         g = sec[k]
@@ -470,13 +498,32 @@ def score(veri: HucreVerisi, kategori: str, ilce: str | None = None, n: int = 10
                         "rakip_m": None if not np.isfinite(rakip_m[k]) else int(round(rakip_m[k])),
                         "rakip_500": int(rakip_500[k]), "sira": sira_no.get(int(k))}}
         for k, g in enumerate(sec)]}
-    ilce_ad = veri.ilce[sec[0]] if ilce_norm else None
+    if merkez is not None:
+        # mevcut yerler: dairenin 500 m dışına kadar (kenardaki hücrelerin rakipleri de görünsün)
+        yakin = set()
+        if len(pg):
+            yakin = set(np.flatnonzero(shapely.dwithin(pg, shapely.Point(merkez["x"], merkez["y"]),
+                                                       yaricap_m + YARICAP_M)).tolist())
+        ilce_ad = merkez.get("ilce")
+        baslik = f"{merkez['ad']} çevresinde ({yaricap_metni(yaricap_m)}) yeni {kad} için uygun yerler"
+        istek = {"kategori": kategori, "merkez": merkez.get("sorgu") or merkez["ad"],
+                 "ilce": merkez.get("ilce_filtre"), "yaricap_m": int(yaricap_m), "n": n}
+        alan = {"ad": merkez["ad"], "tur": merkez.get("tur"), "ilce": ilce_ad, "lon": merkez["lon"],
+                "lat": merkez["lat"], "yaricap_m": int(yaricap_m)}
+    else:
+        ilce_ad = veri.ilce[sec[0]] if ilce_norm else None
+        yakin = None
+        baslik = f"{bulunma_eki(ilce_ad)} yeni {kad} için uygun yerler" if ilce_ad else f"Yeni {kad} için uygun yerler"
+        istek = {"kategori": kategori, "ilce": ilce_ad, "n": n}
+        alan = None
     mevcut = {"type": "FeatureCollection", "features": [
         {"type": "Feature", "geometry": {"type": "Point", "coordinates": [round(p_lon[j], 6), round(p_lat[j], 6)]},
          "properties": {"ad": p_ad[j], "kategori": kategori, "ilce": p_ilce[j]}}
-        for j in range(len(pg)) if ilce_ad is None or p_ilce[j] == ilce_ad]}
+        for j in range(len(pg))
+        if (j in yakin if yakin is not None else (ilce_ad is None or p_ilce[j] == ilce_ad))]}
     out = {
-        "tur": "yer_secimi", "kategori": kategori, "kategori_ad": kad, "ilce": ilce_ad,
+        "tur": "yer_secimi", "kategori": kategori, "kategori_ad": kad, "ilce": ilce_ad, "merkez": alan,
+        "baslik": baslik, "istek": istek,
         "agirlik": w, "n": n, "hucre_sayisi": len(sec), "mevcut_sayisi": len(mevcut["features"]),
         "adaylar": adaylar, "hucreler": hucreler, "mevcut": mevcut,
         "sure_ms": round((time.time() - t0) * 1000),

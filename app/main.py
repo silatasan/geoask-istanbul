@@ -25,8 +25,10 @@ from .llm import (HISTORY_LIMITS, HISTORY_MAX_TURNS, SIMILAR_MIN, AskFailed, LLM
                   build_system_prompt, create_backend)
 from .schema import build_schema_text
 from .scorecard import karne
-from .site_selection import (KATEGORILER, VARSAYILAN_AGIRLIK, AnalizHatasi, HucreVerisi, agirliklar,
-                             bulunma_eki, disa_aktarim, katla, soru_uyumu)
+from .places import YerBelirsiz, YerBulunamadi, soruda_geciyor, yer_bul
+from .site_selection import (KATEGORILER, VARSAYILAN_AGIRLIK, VARSAYILAN_YARICAP_M, YARICAP_SINIR, AnalizHatasi,
+                             BosAlan, HucreVerisi, agirliklar, bulunma_eki, disa_aktarim, katla, soru_uyumu,
+                             yaricap_metni)
 from .site_selection import score as site_score
 
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
@@ -237,23 +239,43 @@ def ask(body: AskIn, request: Request):
     def analyze(a: dict):
         """Model SQL yerine yer seçimi istedi. Geçersiz ilçe / kategori modele geri beslenir; tablo yoksa 503."""
         kategori, ilce = str(a.get("kategori") or "").strip(), str(a.get("ilce") or "").strip()
-        # İlçe ve kategori kullanıcının yazdıklarından gelmeli (model uydurmasın); "olur" gibi takip
+        merkez = str(a.get("merkez") or "").strip()
+        # İlçe, yer ve kategori kullanıcının yazdıklarından gelmeli (model uydurmasın); "olur" gibi takip
         # mesajlarında önceki turların sorusu / önerisi de sayılır.
         metin = " ".join([body.soru] + [str(t.get(k) or "") for t in history for k in ("soru", "oneri")])
-        uyari = soru_uyumu(kategori, ilce, metin)
+        if merkez and not soruda_geciyor(merkez, metin):
+            merkez = ""
+        if merkez and ilce and katla(ilce) not in katla(metin):
+            ilce = ""  # merkezle birlikte ilçe yalnızca aynı adlı yerleri ayırır: uydurulmuşsa atlanır
+        r = yaricap(a.get("yaricap_m"))
+        uyari = soru_uyumu(kategori, ilce, metin, merkez=merkez)
         # Yeniden denemek işe yaramaz (model ilçeyi bilemez, desteklenmeyen türde ısrar edebilir): sunucu sorar.
         if uyari and uyari[0] == "ilce":
             kad = KATEGORILER[kategori]
-            raise AnalysisNeedsInput(uyari[1], f"Yer seçimi analizini tek bir ilçe içinde yapıyorum. Yeni {kad} "
-                                     "için hangi ilçeye bakayım?", f"Kadıköy'de yeni {kad} nereye açılmalı?",
+            raise AnalysisNeedsInput(uyari[1], f"Yer seçimi analizini bir ilçe içinde ya da bir yerin çevresinde "
+                                     f"yapıyorum. Yeni {kad} için hangi ilçeye ya da yere bakayım?",
+                                     f"Kadıköy'de yeni {kad} nereye açılmalı?",
                                      f"Yeni {kad} için ilçe seç")
         if uyari:
             yer = bulunma_eki(ilce) if ilce and katla(ilce) in katla(metin) else "Kadıköy'de"
             raise AnalysisNeedsInput(uyari[1], "Yer seçimi analizini şimdilik yalnızca şu türler için yapabiliyorum: "
                                      + ", ".join(KATEGORILER.values()) + ".",
                                      f"{yer} yeni kafe nereye açılmalı?", "Desteklenmeyen yer türü")
+        kad = KATEGORILER[kategori]
         try:
-            res = yer_secimi_calistir(kategori, ilce)
+            res = yer_secimi_calistir(kategori, ilce, merkez=merkez or None, yaricap_m=r)
+        except YerBulunamadi as e:  # diğer sorgulardaki gibi: "bulunamadı / bunu mu demek istediniz"
+            oneri = f"{e.benzer[0]['ad']} çevresinde yeni {kad} nereye açılmalı?" if e.benzer else None
+            raise AnalysisNeedsInput(str(e), str(e), oneri, "Yer bulunamadı") from e
+        except YerBelirsiz as e:
+            s = e.secenekler[0]
+            raise AnalysisNeedsInput(str(e), str(e), f"{s['ilce']} {s['ad']} çevresinde yeni {kad} nereye açılmalı?",
+                                     "Hangi yer?") from e
+        except BosAlan as e:
+            r2 = min(r * 2, YARICAP_SINIR[1])
+            oneri = (f"{e.yer['ad']} çevresinde {yaricap_metni(r2)} içinde yeni {kad} nereye açılmalı?"
+                     if r2 > r else None)
+            raise AnalysisNeedsInput(str(e), str(e), oneri, "Çevrede aday alan yok") from e
         except AnalizHatasi as e:
             if e.durum == 503:
                 raise HTTPException(503, str(e)) from e
@@ -261,7 +283,10 @@ def ask(body: AskIn, request: Request):
                                 f"{', '.join(KATEGORILER)} and an Istanbul district name; if the user gave no valid "
                                 "district, return sql = \"\" without analiz and ask for one.") from e
         analiz_sonucu.update(res)
-        return {"tur": "yer_secimi", "kategori": res["kategori"], "ilce": res["ilce"]}, res["sonuc"]
+        params = {"tur": "yer_secimi", "kategori": res["kategori"], "ilce": res["ilce"]}
+        if res.get("merkez"):
+            params.update(merkez=res["merkez"]["ad"], yaricap_m=res["merkez"]["yaricap_m"])
+        return params, res["sonuc"]
 
     llm_calls: list[dict] = []  # her LLM denemesi: model, süre (ms), sonuç (ok / timeout / 429 / 503 / 404 ...)
     try:
@@ -307,6 +332,12 @@ def ask(body: AskIn, request: Request):
     }
     if out.analiz:  # yer seçimi: tablo/harita için sonuc (adaylar) + hücre skorları, mevcut POI'ler, ağırlıklar
         answer["analiz"] = {k: v for k, v in analiz_sonucu.items() if k != "sonuc"}
+        # Başlık analiz alanını söyler (modelinki değil): "Kadıköy İskelesi çevresinde (1 km) yeni eczane ..."
+        answer["baslik"] = analiz_sonucu.get("baslik") or out.baslik
+        m = analiz_sonucu.get("merkez")
+        if m:  # haritada referans yer işaretçisi + kesikli daire (diğer referanslı sorgulardaki gibi)
+            answer["referans"] = [{"ad": m["ad"], "tur": m["tur"], "mesafe_m": m["yaricap_m"],
+                                   "geometry": {"type": "Point", "coordinates": [m["lon"], m["lat"]]}}]
     # Yalnızca gerçekten sonuç üreten cevaplar saklanır ("cevaplanamıyor" cevabı bir dahakine düzelebilir).
     if cacheable and out.sql and out.result and out.result["row_count"] > 0:
         cache.put(body.soru, answer)
@@ -342,30 +373,63 @@ def _hucre_verisi() -> HucreVerisi:
     return hv[1]
 
 
-def yer_secimi_calistir(kategori: str, ilce: str | None, n: int = 10, agirlik: dict | None = None) -> dict:
-    """/api/yer-secimi ve sohbetteki analiz cevabı için ortak giriş. AnalizHatasi fırlatabilir."""
-    # İlçe zorunlu: tüm İstanbul 18 bin hücre (~7 MB GeoJSON, ~2 sn); harita ve kaydırıcılar için çok ağır.
-    if not ilce or not ilce.strip():
-        raise AnalizHatasi("Yer seçimi bir ilçe içinde yapılır; bir ilçe adı ver (ör. Kadıköy).")
+def yaricap(deger) -> int:
+    """Modelin / istemcinin yarıçapı (metre): verilmemişse 1000, YARICAP_SINIR içine kırpılır."""
+    try:
+        m = float(deger)
+    except (TypeError, ValueError):
+        m = VARSAYILAN_YARICAP_M
+    if not math.isfinite(m) or m <= 0:
+        m = VARSAYILAN_YARICAP_M
+    return int(round(min(max(m, YARICAP_SINIR[0]), YARICAP_SINIR[1])))
+
+
+def yer_secimi_calistir(kategori: str, ilce: str | None, n: int = 10, agirlik: dict | None = None,
+                        merkez: str | None = None, yaricap_m: float | None = None) -> dict:
+    """/api/yer-secimi, sohbetteki analiz cevabı ve dışa aktarma için ortak giriş. AnalizHatasi fırlatabilir.
+    merkez (yer adı) verilirse analiz o yerin yaricap_m çevresinde yapılır; ilçe o zaman yalnızca aynı adlı
+    yerleri ayırmak için kullanılır."""
     if kategori not in KATEGORILER:
         raise AnalizHatasi(f"Bu kategori için analiz yok: {kategori}. Kategoriler: {', '.join(KATEGORILER)}")
+    ilce = (ilce or "").strip() or None
+    merkez = (merkez or "").strip() or None
     veri = _hucre_verisi()
-    ilce_norm = state["db"].query("SELECT norm(?)", [ilce.strip()])[1][0][0]
-    if ilce_norm not in set(veri.ilce_norm):
+    db = state["db"]
+    ilce_norm = db.query("SELECT norm(?)", [ilce])[1][0][0] if ilce else None
+    if ilce_norm and ilce_norm not in set(veri.ilce_norm):
         raise AnalizHatasi(f"İlçe bulunamadı: {ilce}", 404)
+    if merkez:
+        merkez_norm = db.query("SELECT norm(?)", [merkez])[1][0][0]
+        if merkez_norm in set(veri.ilce_norm):  # "Kadıköy" bir yer değil, ilçenin kendisi: ilçe analizi
+            if not ilce_norm:
+                ilce, ilce_norm = merkez, merkez_norm
+            merkez = None
+    if merkez:
+        yer = yer_bul(db.query, merkez, ilce_norm,
+                      benzer=lambda adlar: db.similar_places(adlar, min_sim=SIMILAR_MIN))
+        yer["ilce_filtre"] = ilce
+        return site_score(veri, kategori, None, n, agirlik or dict(VARSAYILAN_AGIRLIK),
+                          merkez=yer, yaricap_m=yaricap(yaricap_m))
+    # İlçe zorunlu: tüm İstanbul 18 bin hücre (~7 MB GeoJSON, ~2 sn); harita ve kaydırıcılar için çok ağır.
+    if not ilce:
+        raise AnalizHatasi("Yer seçimi bir ilçe ya da bir yerin çevresi içinde yapılır; bir ilçe (ör. Kadıköy) "
+                           "ya da yer adı (ör. Kadıköy İskelesi) ver.")
     return site_score(veri, kategori, ilce, n, agirlik or dict(VARSAYILAN_AGIRLIK), ilce_norm)
 
 
 @app.get("/api/yer-secimi")
 def yer_secimi_api(request: Request, kategori: str, ilce: str | None = None,
+                   merkez: str | None = Query(None, max_length=120),
+                   yaricap_m: int | None = Query(None, ge=YARICAP_SINIR[0], le=YARICAP_SINIR[1]),
                    n: int = Query(10, ge=1, le=50),
                    w_talep: float | None = None, w_rekabet: float | None = None, w_erisim: float | None = None):
-    """Yer seçimi (uygunluk analizi): kategoriye göre H3 hücre skorları ve en iyi n aday. LLM yok."""
+    """Yer seçimi (uygunluk analizi): kategoriye göre H3 hücre skorları ve en iyi n aday. LLM yok.
+    Alan: ilce, ya da merkez (yer adı) çevresinde yaricap_m (varsayılan 1000 m)."""
     client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?")
     analiz_limiter.check(client_ip.split(",")[0].strip())
     try:
         w = agirliklar(w_talep, w_rekabet, w_erisim)
-        return yer_secimi_calistir(kategori, ilce, n, w)
+        return yer_secimi_calistir(kategori, ilce, n, w, merkez=merkez, yaricap_m=yaricap_m)
     except AnalizHatasi as e:
         raise HTTPException(e.durum, str(e)) from e
 
@@ -406,7 +470,9 @@ def mahalle_sinirlari():
 class AnalizExportIn(BaseModel):
     """Yer seçimi sonucunu dışa aktarmak için analiz parametreleri (sunucu analizi yeniden çalıştırır)."""
     kategori: str = Field(max_length=40)
-    ilce: str = Field(max_length=80)
+    ilce: str | None = Field(default=None, max_length=80)
+    merkez: str | None = Field(default=None, max_length=120)
+    yaricap_m: int | None = Field(default=None, ge=YARICAP_SINIR[0], le=YARICAP_SINIR[1])
     n: int = Field(10, ge=1, le=50)
     w_talep: float | None = None
     w_rekabet: float | None = None
@@ -445,7 +511,8 @@ def export(body: ExportIn, request: Request):
         a = body.analiz
         try:
             res = disa_aktarim(yer_secimi_calistir(a.kategori, a.ilce, a.n,
-                                                    agirliklar(a.w_talep, a.w_rekabet, a.w_erisim)))
+                                                    agirliklar(a.w_talep, a.w_rekabet, a.w_erisim),
+                                                    merkez=a.merkez, yaricap_m=a.yaricap_m))
         except AnalizHatasi as e:
             raise HTTPException(e.durum, {"mesaj": str(e)}) from e
     else:

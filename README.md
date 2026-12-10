@@ -127,13 +127,33 @@ map, İndir). The same analysis is available directly:
 
 ```
 GET /api/yer-secimi?kategori=eczane&ilce=Kadıköy&n=10&w_talep=0.4&w_rekabet=0.4&w_erisim=0.2
+GET /api/yer-secimi?kategori=eczane&merkez=Kadıköy İskelesi&yaricap_m=1000
 ```
 
-Categories: `eczane`, `market`, `kafe`, `restoran`, `saglik_merkezi`, `kutuphane`, `anaokulu`. `ilce` is
-required: scoring all of İstanbul takes about 0.2 s, but the response (every cell as a polygon) is 7 MB, against
-26–48 ms and 0.1 MB for one district. If the question names no district, or a place type that is not supported,
-the server asks back instead of letting the model guess. The endpoint has its own rate limit
-(`ANALYSIS_RATE_LIMIT_PER_HOUR`, default 1200 per IP).
+Categories: `eczane`, `market`, `kafe`, `restoran`, `saglik_merkezi`, `kutuphane`, `anaokulu`. The area is a
+district (`ilce`) or the circle around a named place (`merkez`, below). One of them is required: scoring all of
+İstanbul takes about 0.2 s, but the response (every cell as a polygon) is 7 MB, against 26–48 ms and 0.1 MB for
+one district. If the question names no district or place, or a place type that is not supported, the server asks
+back instead of letting the model guess. The endpoint has its own rate limit (`ANALYSIS_RATE_LIMIT_PER_HOUR`,
+default 1200 per IP).
+
+**Around a place.** *"Kadıköy iskelede en iyi nereye eczane açabilirim"* or *"Taksim'e 500 m içinde kafe açmak
+için en iyi yer"* analyse the circle around the place instead of the whole district. The model fills
+`analiz.merkez` with the place name (`"Kadıköy İskelesi"`, `"Taksim"`) and `yaricap_m` only if the question gives
+a distance; the default is 1,000 m, and the radius is kept between 300 and 5,000 m. The server looks the place up
+itself, with the same stages as the model's SQL place lookup ([`app/places.py`](app/places.py)): `yerler`
+first, or the named transport stops first if the name has a transport word (*iskele, metro, metrobüs, tramvay,
+tren, Marmaray, istasyon, durak*), exact names before prefix matches, then neighbourhoods. A name that matches
+places more than 2 km apart in different districts (*Cumhuriyet*) is asked back with the options. A name that
+is not found gets the usual answer: *"'Atlantis Meydanı' veride bulunamadı."*, or *"… bulunamadı. Bunlardan
+birini mi demek istediniz: …?"* with the most similar real names and a suggested question. A district name given
+as the place (*Kadıköy*) is treated as the district, and a place the question does not mention is ignored.
+The candidate cells are those whose centre lies within the radius (across district borders), and all
+percentiles are computed among them, so the score compares spots inside that circle only. The map shows the
+place's marker and the dashed circle, as for other questions that refer to a place, and the title names the
+area: *"Kadıköy İskelesi çevresinde (1 km) yeni eczane için uygun yerler"*. In a small circle the choice is
+narrow (500 m around Taksim holds 6 cells and 3 candidates 500 m apart), and in a dense centre every cell has
+competition nearby: the best spot inside the circle can still be close to an existing place.
 
 **Candidate cells.** `02_build_db.py` (or `python scripts/06_build_candidates.py` alone; the app must not hold
 the database open) builds the table `aday_hucreler` from H3 resolution 9 hexagons (about 0.12 km², edge ≈ 175 m)
@@ -167,7 +187,7 @@ the candidates numbered; three sliders change the weights and re-run only `/api/
 CSV hold the candidates and all cells in one table with a `katman` column (`aday` / `hucre`); Shapefile and
 GeoPackage write them as two layers (`…_aday` points, `…_hucre` hexagons). For the server-made files the
 browser sends the analysis parameters with the current slider weights instead of SQL
-(`POST /api/export {analiz: {kategori, ilce, n, w_talep, w_rekabet, w_erisim}, format, crs}`), and the server
+(`POST /api/export {analiz: {kategori, ilce | merkez + yaricap_m, n, w_talep, w_rekabet, w_erisim}, format, crs}`), and the server
 re-runs the analysis with the same rules and rate limit as `/api/yer-secimi`.
 
 **Method check** (`python scripts/07_validate_site_selection.py`). If the score measures something real,

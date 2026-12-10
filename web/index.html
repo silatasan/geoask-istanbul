@@ -1903,7 +1903,7 @@ function ysTip(p, pinned) {
     r.appendChild(el("span", null, v));
     box.appendChild(r);
   });
-  if (!pinned && !filled(p.sira)) box.appendChild(el("div", "tip-hint", "Skor ilçe içinde göreli (0–100)"));
+  if (!pinned && !filled(p.sira)) box.appendChild(el("div", "tip-hint", `Skor ${ysAlan(a)} göreli (0–100)`));
   return box;
 }
 
@@ -1937,7 +1937,7 @@ function ysUnhover() {
 
 function ysLegend(st, box) {
   const a = st.analiz;
-  box.appendChild(el("div", "lg-label", "Uygunluk skoru (ilçe içinde, 0–100)"));
+  box.appendChild(el("div", "lg-label", `Uygunluk skoru (${ysAlan(a)}, 0–100)`));
   const scale = el("div", "lg-scale");
   const cls = st.ysClasses || [];
   if (cls.length) {
@@ -2049,13 +2049,23 @@ function ysAgirliklar(t) {
   return box;
 }
 
+// Aynı analizi yeniden çalıştırmak için parametreler (sunucunun "istek" alanı): ilçe, ya da yer adı + yarıçap.
+function ysIstek(a) {
+  const i = a.istek || { kategori: a.kategori, ilce: a.ilce, n: a.n };
+  return Object.fromEntries(Object.entries(i).filter(([, v]) => v !== null && v !== undefined && v !== ""));
+}
+
+// Skorun göreli olduğu alan: "ilçe içinde" ya da "Kadıköy İskelesi çevresi 1 km içinde"
+function ysAlan(a) {
+  return a && a.merkez ? `${a.merkez.ad} çevresi ${fmtDist(a.merkez.yaricap_m)} içinde` : "ilçe içinde";
+}
+
 async function ysYenile(t, w, note) {
   const a = t.data.analiz;
   const seq = (t.ysSeq = (t.ysSeq || 0) + 1);
   note.className = "ys-w-note";
   note.textContent = "güncelleniyor…";
-  const q = new URLSearchParams({ kategori: a.kategori, ilce: a.ilce, n: a.n,
-                                  w_talep: w.talep, w_rekabet: w.rekabet, w_erisim: w.erisim });
+  const q = new URLSearchParams({ ...ysIstek(a), w_talep: w.talep, w_rekabet: w.rekabet, w_erisim: w.erisim });
   try {
     const r = await fetch("api/yer-secimi?" + q);
     const j = await r.json().catch(() => ({}));
@@ -2095,7 +2105,7 @@ function ysExportData(data) {
                    "otobus_m", "gerekce", "h3"];
   const w = a.agirlik || {};
   return { ...data, sql: null, deger_etiketi: null,
-    exportAnaliz: { kategori: a.kategori, ilce: a.ilce, n: a.n, w_talep: w.talep, w_rekabet: w.rekabet, w_erisim: w.erisim },
+    exportAnaliz: { ...ysIstek(a), w_talep: w.talep, w_rekabet: w.rekabet, w_erisim: w.erisim },
     sonuc: { columns, rows: features.map((f) => f.properties),
     row_count: features.length, truncated: false, geojson: { type: "FeatureCollection", features } } };
 }

@@ -235,3 +235,85 @@ def test_api_export(mini, monkeypatch, tmp_path):
     assert post("shp", analiz={**params, "w_talep": 0, "w_erisim": 0}).status_code == 400
     assert post("shp").status_code == 422                                   # sql de analiz de yok
     assert post("shp", sql="SELECT 1", analiz=params).status_code == 422    # ikisi birden
+
+
+# ---------------- bir yerin çevresinde (merkez + yarıçap) ----------------
+@pytest.fixture(scope="module")
+def mini_yer(mini):
+    """mini'ye yer çözümlemesi için yerler tablosu ve ad_norm / ilce_norm kolonları ekler."""
+    con, ozet = mini
+    con.execute(f"""
+        CREATE TABLE IF NOT EXISTS yerler AS SELECT 1 AS id, 'Meydan' AS ad, 'meydan' AS ad_norm, 'square' AS tur,
+            'Deneme' AS ilce, 'deneme' AS ilce_norm, ST_GeomFromText('POINT(29.024 40.989)') AS geom,
+            ST_Transform(ST_GeomFromText('POINT(29.024 40.989)'), {TO_M}) AS geom_m;
+        ALTER TABLE poi ADD COLUMN IF NOT EXISTS ad_norm VARCHAR;
+        ALTER TABLE poi ADD COLUMN IF NOT EXISTS ilce_norm VARCHAR;
+        UPDATE poi SET ad_norm = norm(ad), ilce_norm = norm(ilce);
+        ALTER TABLE mahalleler ADD COLUMN IF NOT EXISTS ad_norm VARCHAR;
+        UPDATE mahalleler SET ad_norm = norm(ad);
+    """)
+    return con, ozet
+
+
+def test_score_around_place(mini_yer):
+    from app.places import yer_bul
+    con, ozet = mini_yer
+    db = _DB(con)
+    veri = ss.HucreVerisi(db.query)
+    yer = yer_bul(db.query, "Meydan")
+    r = ss.score(veri, "eczane", n=5, merkez=yer, yaricap_m=1000)
+    ilce = ss.score(veri, "eczane", "Deneme", n=5, ilce_norm="deneme")
+    assert 0 < r["hucre_sayisi"] < ilce["hucre_sayisi"]
+    merkez_xy = shapely.Point(yer["x"], yer["y"])
+    for f in r["hucreler"]["features"]:   # yalnızca dairedeki hücreler (merkezleri)
+        g = list(veri.h3).index(f["properties"]["h3"])
+        assert shapely.Point(veri.x[g], veri.y[g]).distance(merkez_xy) <= 1000
+    # yüzdelikler daire içinde: yalnız talebe bakılınca dairenin en kalabalık hücresi 100 alır
+    t = ss.score(veri, "eczane", n=1, agirlik={"talep": 1, "rekabet": 0, "erisim": 0}, merkez=yer, yaricap_m=1000)
+    assert t["adaylar"][0]["p_talep"] == 100 == t["adaylar"][0]["skor"]
+    assert t["adaylar"][0]["talep_500"] == max(f["properties"]["talep_500"] for f in r["hucreler"]["features"])
+    ilce_skor = {f["properties"]["h3"]: f["properties"]["skor"] for f in ilce["hucreler"]["features"]}
+    assert any(f["properties"]["skor"] != ilce_skor[f["properties"]["h3"]] for f in r["hucreler"]["features"])
+    assert r["baslik"] == "Meydan çevresinde (1 km) yeni eczane için uygun yerler"
+    assert ilce["baslik"] == "Deneme'de yeni eczane için uygun yerler"
+    assert r["merkez"] == {"ad": "Meydan", "tur": "yer", "ilce": "Deneme", "lon": 29.024, "lat": 40.989,
+                           "yaricap_m": 1000}
+    assert r["istek"] == {"kategori": "eczane", "merkez": "Meydan", "ilce": None, "yaricap_m": 1000, "n": 5}
+    assert ilce["istek"] == {"kategori": "eczane", "ilce": "Deneme", "n": 5} and ilce["merkez"] is None
+    assert r["mevcut_sayisi"] == 2   # iki eczane de dairenin 500 m yakınında
+    with pytest.raises(ss.BosAlan) as e:
+        ss.score(veri, "eczane", merkez={**yer, "x": yer["x"] + 50000}, yaricap_m=500)
+    assert "Meydan çevresinde (500 m)" in str(e.value) and e.value.durum == 404
+    assert ss.yaricap_metni(1500) == "1,5 km" and ss.yaricap_metni(2000) == "2 km"
+
+
+def test_api_around_place(mini_yer, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import main
+    con, _ = mini_yer
+
+    class DB(_DB):
+        def similar_places(self, names, limit=3, min_sim=0.88):
+            return []
+
+    monkeypatch.setitem(main.state, "db", DB(con))
+    main.analiz_limiter.hits.clear()
+    c = TestClient(main.app)
+    r = c.get("/api/yer-secimi", params={"kategori": "eczane", "merkez": "meydan", "yaricap_m": 800, "n": 3})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["merkez"]["yaricap_m"] == 800 and d["istek"]["merkez"] == "meydan"
+    assert d["baslik"].startswith("Meydan çevresinde (800 m)")
+    # ilçe adı merkez olarak verilirse ilçe analizi
+    d2 = c.get("/api/yer-secimi", params={"kategori": "eczane", "merkez": "Deneme"}).json()
+    assert d2["merkez"] is None and d2["ilce"] == "Deneme"
+    r3 = c.get("/api/yer-secimi", params={"kategori": "eczane", "merkez": "Atlantis Meydanı"})
+    assert r3.status_code == 404 and "veride bulunamadı" in r3.json()["detail"]
+    assert c.get("/api/yer-secimi", params={"kategori": "eczane", "merkez": "Meydan",
+                                            "yaricap_m": 100}).status_code == 422
+    # dışa aktarma aynı alanı kullanır
+    r4 = c.post("/api/export", json={"format": "csv", "crs": "EPSG:5254",
+                                     "analiz": {"kategori": "eczane", "merkez": "Meydan", "yaricap_m": 800, "n": 3}})
+    assert r4.status_code == 200, r4.text
+    assert sum(ln.startswith("hucre;") for ln in r4.content.decode("utf-8-sig").splitlines()) == d["hucre_sayisi"]
