@@ -503,6 +503,22 @@ def sicak_nokta_api(request: Request, kategori: str = Query(max_length=40),
         raise HTTPException(e.durum, str(e)) from e
 
 
+@app.get("/api/hizmet-acigi")
+def hizmet_acigi_api(request: Request, kategori: str = Query(max_length=40),
+                     ilce: str | None = Query(None, max_length=80),
+                     arz: Literal["oran", "sayi"] = "oran"):
+    """Hizmet açığı (çift değişkenli yerel Moran): yerleşik H3 hücrelerinde talep (halkadaki nüfus) ile arzın
+    (halkadaki yer; varsayılan 10 bin kişiye oran) ilişkisi; "yüksek talep – düşük arz" hücreleri. LLM yok."""
+    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?")
+    analiz_limiter.check(client_ip.split(",")[0].strip())
+    try:
+        ilce = (ilce or "").strip() or None
+        ilce_norm = state["db"].query("SELECT norm(?)", [ilce])[1][0][0] if ilce else None
+        return hotspot.hizmet_acigi(_sicak_verisi(), kategori, ilce, ilce_norm, arz)
+    except AnalizHatasi as e:
+        raise HTTPException(e.durum, str(e)) from e
+
+
 def _round_coords(c, nd=5):
     return [_round_coords(x, nd) for x in c] if isinstance(c[0], list) else [round(c[0], nd), round(c[1], nd)]
 

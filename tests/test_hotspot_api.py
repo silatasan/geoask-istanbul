@@ -87,6 +87,21 @@ def test_api_sicak_nokta(istemci):
     assert istemci.get("/api/sicak-nokta", params={"kategori": "eczane", "olcu": "x"}).status_code == 422
 
 
+def test_api_hizmet_acigi(istemci):
+    for arz in ("oran", "sayi"):
+        r = istemci.get("/api/hizmet-acigi", params={"kategori": "eczane", "ilce": "Deneme", "arz": arz})
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert d["tur"] == "hizmet_acigi" and d["arz_olcu"] == arz and d["k"] in hs.K_ARALIK
+        assert sum(d["sinif_sayilari"].values()) == d["hucre_sayisi"] == len(d["sonuc"]["geojson"]["features"])
+        p = d["sonuc"]["geojson"]["features"][0]["properties"]
+        assert p["sinif"] in hs.ACIK_SINIF and p["talep"] >= p["nufus"] and {"arz", "arz_10b", "I", "p_fdr"} <= set(p)
+        assert "Talep: halkadaki nüfus" in d["ozet"] and d["acik_sayisi"] == d["sinif_sayilari"]["acik"]
+    assert istemci.get("/api/hizmet-acigi", params={"kategori": "sinema"}).status_code == 400
+    assert istemci.get("/api/hizmet-acigi", params={"kategori": "eczane", "ilce": "Yok"}).status_code == 404
+    assert istemci.get("/api/hizmet-acigi", params={"kategori": "eczane", "arz": "x"}).status_code == 422
+
+
 @pytest.mark.parametrize("fmt", ["shp", "gpkg", "csv"])
 def test_export_sicak_nokta(istemci, fmt):
     analiz = {"tur": "sicak_nokta", "kategori": "eczane", "ilce": "Deneme", "olcu": "nufus"}

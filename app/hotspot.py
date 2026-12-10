@@ -175,8 +175,8 @@ def permutasyon_kimlikleri(n: int, en_cok: int, permutasyon: int = PERMUTASYON, 
 
 def kosullu_permutasyon(x, i, j, permutasyon: int = PERMUTASYON, tohum: int = TOHUM, kimlikler=None,
                         parti: int = 2_000_000):
-    """Gi* için koşullu permütasyon (vektörleştirilmiş). i, j: kendisi dahil komşu çiftleri, ikili ağırlık.
-    Hücre i'nin değeri sabit kalır; c_i komşusunun değerleri, i dışındaki hücrelerden aynı kimlik tablosuyla
+    """Koşullu permütasyon (vektörleştirilmiş). i, j: komşu çiftleri, ikili ağırlık; (i, i) çifti varsa (Gi*)
+    hücrenin kendi değeri toplamda sabit kalır, yoksa toplam yalnız komşulardır. Hücre i'nin değeri sabit kalır; c_i komşusunun değerleri, i dışındaki hücrelerden aynı kimlik tablosuyla
     çekilir. S ve x̄ permütasyonda değişmediğinden Gi* z'yi karşılaştırmak toplamı karşılaştırmakla aynıdır.
     Dönüş: (buyuk, kucuk, yon): rastgele toplamların gözlenenden ≥ / ≤ olduğu permütasyon sayısı ve yön
     (+1 gözlenen rastgelelerin ortalamasından büyük, -1 küçük). kimlikler: dışarıdan tablo (esda testi)."""
@@ -185,6 +185,7 @@ def kosullu_permutasyon(x, i, j, permutasyon: int = PERMUTASYON, tohum: int = TO
     gozlenen = np.bincount(i, weights=x[j], minlength=n)
     kendi = i == j
     kard = np.bincount(i[~kendi], minlength=n)                       # kendisi hariç komşu sayısı
+    sabit = np.bincount(i[kendi], weights=x[j[kendi]], minlength=n)  # (i, i) çifti varsa kendi değeri, yoksa 0
     if kimlikler is None:
         kimlikler = permutasyon_kimlikleri(n, int(kard.max()) if n else 0, permutasyon, tohum)
     P = kimlikler.shape[0]
@@ -211,7 +212,7 @@ def kosullu_permutasyon(x, i, j, permutasyon: int = PERMUTASYON, tohum: int = TO
         for b in range(0, len(hucre), adim):
             h = hucre[b:b + adim]
             konum = np.searchsorted(duz, (h[None, :] + satir * n).ravel()).reshape(P, len(h)) - satir * c
-            rast = taban[:, None] + sonek[satir, konum] + x[h][None, :]     # (P, B)
+            rast = taban[:, None] + sonek[satir, konum] + sabit[h][None, :]  # (P, B)
             g = gozlenen[h][None, :]
             buyuk[h] = (rast >= g - tol).sum(axis=0)
             kucuk[h] = (rast <= g + tol).sum(axis=0)
@@ -590,3 +591,168 @@ def eb_oran(sayi, nufus, onsel, K: float):
     """Ampirik Bayes düzeltmeli 10 bin kişiye düşen sayı: (sayı + K × önsel oran) / (nüfus + K) × 10 000.
     onsel: kişi başına oran (her hücrenin ilçesinin oranı)."""
     return (np.asarray(sayi, float) + K * np.asarray(onsel, float)) / (np.asarray(nufus, float) + K) * 10000
+
+
+# ======================================================================================
+# hizmet açığı: çift değişkenli yerel Moran (bivariate LISA; ArcGIS Cluster and Outlier Analysis'in karşılığı)
+# ======================================================================================
+# Talep: hücrenin k-halkasında (kendisi dahil) yaşayan nüfus. Arz: aynı halkadaki yer (POI) sayısı.
+# I_i = (n − 1) · z(talep)_i · gecikme_i / Σ z(talep)², gecikme_i = z(arz)'ın halka ortalaması (esda
+# Moran_Local_BV ile aynı tanım). Anlamlılık: koşullu permütasyon (talep ve hücrenin kendi arzı sabit, halkadaki
+# diğer hücrelerin arzı karıştırılır), iki yönlü sözde p, Benjamini-Hochberg FDR (ACIK_FDR).
+ACIK_FDR = 0.05
+ACIK_SINIF = {   # kod → (ad, talep yüksek mi, arz yüksek mi)
+    "acik": ("Hizmet açığı (yüksek talep – düşük arz)", True, False),
+    "yuksek_yuksek": ("Yüksek talep – yüksek arz", True, True),
+    "dusuk_dusuk": ("Düşük talep – düşük arz", False, False),
+    "dusuk_yuksek": ("Düşük talep – yüksek arz", False, True),
+    "anlamsiz": ("Anlamlı değil", None, None),
+}
+
+
+def bv_lisa(x, y, i, j, permutasyon: int = PERMUTASYON, kimlikler=None) -> dict:
+    """Çift değişkenli yerel Moran: x (odak, burada talep) ile y'nin (arz) mekânsal gecikmesi. i, j: komşu
+    çiftleri (satır standardize; (i, i) çifti varsa hücrenin kendi y'si gecikmeye girer ve permütasyonda sabit
+    kalır). Dönüş: I, zx, gecikme, iki yönlü permütasyon p'si ve esda karşılaştırması için ≥ / ≤ sayıları."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    n = len(x)
+    zx = (x - x.mean()) / (x.std() or 1.0)
+    zy = (y - y.mean()) / (y.std() or 1.0)
+    derece = np.bincount(i, minlength=n).astype(float)
+    gecikme = np.divide(np.bincount(i, weights=zy[j], minlength=n), derece, out=np.zeros(n), where=derece > 0)
+    I = (n - 1) * zx * gecikme / ((zx * zx).sum() or 1.0)
+    # S ve ortalama permütasyonda değişmez: gecikmeyi karşılaştırmak halka toplamını karşılaştırmakla aynı
+    buyuk, kucuk, _ = kosullu_permutasyon(y, i, j, permutasyon, kimlikler=kimlikler)
+    P = permutasyon if kimlikler is None else kimlikler.shape[0]
+    return {"I": I, "zx": zx, "gecikme": gecikme, "buyuk": buyuk, "kucuk": kucuk,
+            "p": p_permutasyon(buyuk, kucuk, P)}
+
+
+def acik_siniflari(zx, gecikme, q, alfa: float = ACIK_FDR) -> np.ndarray:
+    """Kadranlar (talep: zx, arz: gecikme); FDR düzeltmeli q > alfa ise "anlamsiz"."""
+    out = np.full(len(zx), "anlamsiz", dtype=object)
+    for kod, (_, talep_yuksek, arz_yuksek) in ACIK_SINIF.items():
+        if talep_yuksek is None:
+            continue
+        m = ((zx > 0) == talep_yuksek) & ((gecikme > 0) == arz_yuksek) & (q <= alfa)
+        out[m] = kod
+    return out
+
+
+ACIK_ARZ = ("oran", "sayi")
+
+
+def acik_hesapla(veri: SicakVeri, kategori: str, ilce_norm: str | None = None, arz: str = "oran",
+                 permutasyon: int = PERMUTASYON) -> dict:
+    """Hizmet açığı analizi, yerleşik hücrelerde. arz = "oran" (varsayılan): hücrenin 10 bin kişiye düşen yer
+    sayısı (ampirik Bayes, "nüfusa göre" ölçüsüyle aynı), k bu ölçünün artımsal Moran's I'sından. arz = "sayi":
+    ham yer sayısı, k yoğunluk ölçüsünden. Ham sayıda talep ile arz birlikte artar (eczaneler nüfusu izler),
+    anlamlı hücreler çoğunlukla yüksek–yüksek / düşük–düşük çıkar; açık için oran daha doğrudan bir ölçüdür."""
+    if arz not in ACIK_ARZ:
+        raise ValueError(f"arz: {', '.join(ACIK_ARZ)}")
+    anahtar = ("acik", kategori, ilce_norm, arz, permutasyon)
+    if anahtar in veri._sonuc:
+        veri._sonuc.move_to_end(anahtar)
+        return veri._sonuc[anahtar]
+    temel = hesapla(veri, kategori, "nufus" if arz == "oran" else "yogunluk", ilce_norm)  # alan, k, gerekçe
+    res, secim, k = temel["res"], temel["secim"], temel["k"]
+    nufus, sayi = temel["nufus"], temel["sayi"]
+    i, j = veri.komsular(res, secim, kendisi=True, k=k)
+    talep = np.bincount(i, weights=nufus[j], minlength=len(secim))
+    halka_sayi = np.bincount(i, weights=sayi[j], minlength=len(secim))
+    bv = bv_lisa(talep, temel["x"], i, j, permutasyon)
+    q = fdr_q(bv["p"])
+    sonuc = {**{k_: temel[k_] for k_ in ("res", "secim", "h3", "k", "k_gerekce", "k_km", "egri", "mahalle", "ilce",
+                                           "alan_hucre", "haric_hucre", "disarida", "yerlesik_disi_yer", "eb_k")},
+             "arz_olcu": arz, "nufus": nufus, "sayi": sayi, "talep": talep, "arz": halka_sayi,
+             "arz_oran": halka_sayi / np.maximum(talep, 1.0) * 10000, "I": bv["I"], "zx": bv["zx"],
+             "gecikme": bv["gecikme"], "p": bv["p"], "q": q, "sinif": acik_siniflari(bv["zx"], bv["gecikme"], q),
+             "permutasyon": permutasyon}
+    veri._sonuc[anahtar] = sonuc
+    while len(veri._sonuc) > SONUC_ONBELLEK:
+        veri._sonuc.popitem(last=False)
+    return sonuc
+
+
+def acik_bolgeleri(r: dict, adet: int = 5) -> list[dict]:
+    """Hizmet açığı hücreleri mahalleye göre: açık hücrelerinde yaşayan nüfusa göre azalan."""
+    grup: dict = {}
+    for n in np.flatnonzero(r["sinif"] == "acik"):
+        g = grup.setdefault((r["mahalle"][n], r["ilce"][n]), {"mahalle": r["mahalle"][n], "ilce": r["ilce"][n],
+                                                              "hucre": 0, "nufus": 0.0, "talep": 0.0, "arz": 0.0,
+                                                              "h3": r["h3"][n], "_I": 0.0})
+        g["hucre"] += 1
+        g["nufus"] += float(r["nufus"][n])
+        if abs(r["I"][n]) > g["_I"]:     # temsil: en güçlü hücre (halkasındaki talep ve arz)
+            g.update(_I=abs(float(r["I"][n])), h3=r["h3"][n], talep=float(r["talep"][n]), arz=float(r["arz"][n]),
+                     arz_oran=round(float(r["arz_oran"][n]), 2))
+    out = sorted(grup.values(), key=lambda g: -g["nufus"])[:adet]
+    return [{k: (round(v) if k in ("nufus", "talep", "arz") else v) for k, v in g.items() if k != "_I"}
+            for g in out]
+
+
+def hizmet_acigi(veri: SicakVeri, kategori: str, ilce: str | None = None, ilce_norm: str | None = None,
+                 arz: str = "oran") -> dict:
+    """Hizmet açığı cevabı (API; sohbet ve arayüz sonra): hücre sınıfları (GeoJSON), sınıf sayıları, en büyük
+    açık bölgeleri (mahalle, açık hücrelerde yaşayan nüfus, halkadaki talep ve arz), k ve gerekçesi, özet, öneri."""
+    t0 = time.time()
+    if kategori not in KATEGORILER:
+        raise AnalizHatasi(f"Bu kategori için hizmet açığı analizi yok: {kategori}. "
+                           f"Kategoriler: {', '.join(KATEGORILER)}")
+    if arz not in ACIK_ARZ:
+        raise AnalizHatasi(f"arz oran ya da sayi olmalı: {arz}")
+    if ilce_norm and ilce_norm not in set(veri.cozunurluk[COZUNURLUK["ilce"]]["ilce_norm"]):
+        raise AnalizHatasi(f"İlçe bulunamadı: {ilce}", 404)
+    tekil, cogul, _ = KATEGORILER[kategori]
+    try:
+        r = acik_hesapla(veri, kategori, ilce_norm, arz)
+    except ValueError as e:
+        raise AnalizHatasi(str(e), 404) from e
+    features = []
+    for n, h in enumerate(r["h3"]):
+        s = r["sinif"][n]
+        props = {"h3": h, "sinif": s, "sinif_ad": ACIK_SINIF[s][0], "mahalle": r["mahalle"][n], "ilce": r["ilce"][n],
+                 "talep": int(round(r["talep"][n])), "arz": int(round(r["arz"][n])),
+                 "arz_10b": round(float(r["arz_oran"][n]), 2), "nufus": int(round(r["nufus"][n])),
+                 "sayi": int(r["sayi"][n]), "I": round(float(r["I"][n]), 3), "p": float(f"{r['p'][n]:.4g}"),
+                 "p_fdr": float(f"{r['q'][n]:.4g}")}
+        features.append({"type": "Feature", "id": n, "geometry": {"type": "Polygon", "coordinates": [_halka(h)]},
+                         "properties": props})
+    sayim = {kod: int((r["sinif"] == kod).sum()) for kod in ACIK_SINIF}
+    bolgeler = acik_bolgeleri(r)
+    acik_nufus = int(round(float(r["nufus"][r["sinif"] == "acik"].sum())))
+    alan_ici = bulunma_eki(ilce) if ilce_norm else "İstanbul genelinde"
+    km = komsuluk_metni(r["k"], r["k_km"], r["k_gerekce"])
+    arz_metni = f"halkada 10 bin kişiye düşen {tekil} sayısı" if arz == "oran" else f"halkadaki {tekil} sayısı"
+    if bolgeler:
+        adlar = ", ".join(_kisa(b["mahalle"]) if ilce_norm else f"{_kisa(b['mahalle'])} ({b['ilce']})"
+                          for b in bolgeler[:3])
+        nufus_metni = f"{acik_nufus:,}".replace(",", ".")
+        ozet = (f"{alan_ici} {tekil} hizmet açığı olan {sayim['acik']} hücre var; bu hücrelerde yaklaşık "
+                f"{nufus_metni} kişi yaşıyor. En büyük açık: {adlar}.")
+        ozet = ozet[0].upper() + ozet[1:]
+    else:
+        ozet = (f"{alan_ici[0].upper()}{alan_ici[1:]} {tekil} için istatistiksel olarak anlamlı bir hizmet açığı "
+                f"bulunamadı (çevresine göre belirgin biçimde az {tekil} olan kalabalık bölge yok).")
+    ozet += (f" Talep: halkadaki nüfus; arz: {arz_metni}. {km[0].upper()}{km[1:]}.")
+    oneri = None
+    if bolgeler:
+        b = bolgeler[0]
+        oneri = (f"{b['ilce']} {b['mahalle']} çevresinde yeni {tekil} nereye açılmalı?"
+                 if kategori in YER_SECIMI_KATEGORILERI else karne_sorusu(b["ilce"], b["mahalle"]))
+    kolonlar = ["sinif", "mahalle", "ilce", "talep", "arz", "arz_10b", "nufus", "sayi", "I", "p", "p_fdr", "h3"]
+    onemli = sorted((f["properties"] for f in features if f["properties"]["sinif"] != "anlamsiz"),
+                    key=lambda p: (p["sinif"] != "acik", -abs(p["I"])))
+    return {
+        "tur": "hizmet_acigi", "kategori": kategori, "kategori_ad": tekil, "kategori_cogul": cogul,
+        "ilce": ilce if ilce_norm else None, "arz_olcu": arz, "cozunurluk": r["res"], "k": r["k"],
+        "k_km": round(r["k_km"], 2), "k_gerekce": r["k_gerekce"], "komsuluk": km, "moran_egrisi": r["egri"],
+        "permutasyon": r["permutasyon"], "tohum": TOHUM, "fdr": ACIK_FDR, "min_nufus": MIN_NUFUS,
+        "hucre_sayisi": len(features), "haric_hucre": r["haric_hucre"], "yerlesik_disi_yer": r["yerlesik_disi_yer"],
+        "sinif_sayilari": sayim, "acik_sayisi": sayim["acik"], "acik_nufus": acik_nufus, "acik_bolgeleri": bolgeler,
+        "ozet": ozet, "baslik": f"Hizmet açığı: {tekil} ({ilce if ilce_norm else 'İstanbul'})",
+        "istek": {"tur": "hizmet_acigi", "kategori": kategori, "ilce": ilce if ilce_norm else None, "arz": arz},
+        "oneri": oneri, "sure_ms": round((time.time() - t0) * 1000),
+        "sonuc": {"columns": kolonlar, "rows": onemli[:200], "row_count": len(features), "truncated": False,
+                  "geojson": {"type": "FeatureCollection", "features": features}},
+    }

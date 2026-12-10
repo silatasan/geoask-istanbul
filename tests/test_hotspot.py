@@ -170,6 +170,40 @@ def test_permutation_matches_esda(seed):
     assert (hs.p_permutasyon(b, k, P) >= yonlu).all()
 
 
+@pytest.mark.parametrize("kendisi", [False, True])
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_bv_lisa_matches_esda(seed, kendisi):
+    """Çift değişkenli yerel Moran: I ve kadranlar esda Moran_Local_BV ile aynı; esda'nın kimlik tablosuyla
+    permütasyon p'si (directed) birebir. kendisi=True: uygulamadaki kurulum (hücrenin kendi arzı halkada,
+    permütasyonda sabit). Bağ olmasın diye sürekli değerler."""
+    esda = pytest.importorskip("esda")
+    from esda.crand import vec_permutations
+    from libpysal.weights import fill_diagonal
+    hucreler, _ = _alan(seed)
+    rng = np.random.default_rng(seed)
+    x, y = rng.normal(size=len(hucreler)), rng.gamma(2.0, size=len(hucreler))
+    w = fill_diagonal(_w(hucreler), 1.0) if kendisi else _w(hucreler)
+    P, tohum = 199, 300 + seed
+    bv_esda = esda.Moran_Local_BV(x, y, w, transformation="r", permutations=P, seed=tohum, keep_simulations=False)
+    i, j = hs.komsu_ciftleri(hucreler, kendisi=kendisi)
+    kimlik = vec_permutations(int(np.bincount(i[i != j]).max()), len(x), P, tohum)
+    bv = hs.bv_lisa(x, y, i, j, kimlikler=kimlik)
+    np.testing.assert_allclose(bv["I"], bv_esda.Is, rtol=1e-9, atol=1e-12)
+    g = np.where(bv["zx"] > 0, bv["buyuk"], bv["kucuk"])            # esda I'yı karşılaştırır: zx < 0 ise yön döner
+    np.testing.assert_allclose((np.minimum(g, P - g) + 1) / (P + 1), bv_esda.p_sim, rtol=1e-6)
+    # kadranlar: esda q 1 HH, 2 LH, 3 LL, 4 HL
+    q = hs.acik_siniflari(bv["zx"], bv["gecikme"], np.zeros(len(x)))
+    harita = {1: "yuksek_yuksek", 2: "dusuk_yuksek", 3: "dusuk_dusuk", 4: "acik"}
+    assert [harita[v] for v in bv_esda.q] == q.tolist()
+
+
+def test_acik_siniflari():
+    zx, gecikme = np.array([1.0, 1.0, -1.0, -1.0, 1.0]), np.array([-1.0, 1.0, -1.0, 1.0, -1.0])
+    q = np.array([0.01, 0.01, 0.01, 0.01, 0.2])
+    assert hs.acik_siniflari(zx, gecikme, q).tolist() == ["acik", "yuksek_yuksek", "dusuk_dusuk", "dusuk_yuksek",
+                                                          "anlamsiz"]
+
+
 @pytest.mark.parametrize("seed", [0, 1, 2])
 def test_moran_matches_esda(seed):
     esda = pytest.importorskip("esda")
