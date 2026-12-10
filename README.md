@@ -436,6 +436,31 @@ dataset, *34 Dakika İstanbul Sağlık İndeksi*, is a hexagon index without cou
 carries only a general note ("OSM'de eksik kayıt varsa açık olduğundan büyük görünebilir"), not a coverage
 percentage.
 
+**Yön gösterici, resmi değil: pharmacy directory sites.** Commercial pharmacy directories list pharmacies per
+district. They are not official, give no update date for these totals, and disagree with each other by a few
+percent, so the figures below only indicate the direction. They are not used in the answer. Accessed
+10 December 2026; OSM = pharmacies in this project's database (OSM extract), counted by district.
+
+| district | OSM | [eczaneler.gen.tr](https://www.eczaneler.gen.tr/eczaneler/istanbul-sancaktepe) | [nobetcieczanen.com](https://nobetcieczanen.com/istanbul) | [enyakineczane.com.tr](https://enyakineczane.com.tr/istanbul) | OSM / directory (rough) |
+|---|---:|---:|---:|---:|---:|
+| Sancaktepe | 92 | 146 | – | 153 | ~60–63 % |
+| Sultangazi | 118 | 146 | – | 157 | ~75–81 % |
+| Küçükçekmece | 175 | 236–237 | 242 | 262 | ~67–74 % |
+| Esenyurt | 286 | 272–274 | 275 | 301 | ~95–105 % |
+
+- eczaneler.gen.tr shows the count next to each district in its district menu
+  ([Sultangazi](https://www.eczaneler.gen.tr/eczaneler/istanbul-sultangazi),
+  [Küçükçekmece](https://www.eczaneler.gen.tr/eczaneler/istanbul-kucukcekmece),
+  [Esenyurt](https://www.eczaneler.gen.tr/eczaneler/istanbul-esenyurt)); it varied by one or two between page
+  loads.
+- nobetcieczanen.com gives "kayıtlı eczane" totals only for the districts in its top-five list.
+- enyakineczane.com.tr shows two unlabelled numbers per district; the larger one is taken as the total (the
+  smaller matches on-duty counts). This is an assumption.
+
+Read this way, OSM appears to hold roughly two thirds to four fifths of the pharmacies in Sancaktepe,
+Sultangazi and Küçükçekmece (the districts with the largest pharmacy gaps) and about all of them in Esenyurt.
+Part of the pharmacy gap in those three districts may therefore be missing data rather than a real shortage.
+
 **Limitations.** Everything listed for hot spots applies (MAUP, k heuristic, settled-cell threshold, edge
 effects, residents rather than daytime population). The ring is a straight-line neighbourhood: a motorway or the
 sea between a cell and a pharmacy is ignored. A significant gap is relative to the rest of the study area, not
