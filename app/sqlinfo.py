@@ -198,7 +198,8 @@ def _distance(conjuncts, alias: str):
 
 
 def reference_specs(sql: str) -> list[dict]:
-    """SQL'deki referans yerler: yerler/poi alias'ı + yalnızca o alias'a ait ve ad_norm içeren WHERE parçaları.
+    """SQL'deki referans yerler: yerler/poi alias'ı + yalnızca o alias'a ait ve ad_norm ya da id içeren WHERE
+    parçaları.
 
     Dönüş: [{tablo, kosul (DuckDB SQL), mesafe_m}]. Sonucun kendisi (dış sorgunun poi alias'ı) referans sayılmaz.
     """
@@ -216,7 +217,9 @@ def reference_specs(sql: str) -> list[dict]:
             own = [c for c in conj if not c.find(exp.Select)
                    and (cols := list(c.find_all(exp.Column)))
                    and all(col.table.lower() == alias for col in cols)]
-            if not any(_is_col(col, alias, "ad_norm") for c in own for col in c.find_all(exp.Column)):
+            # ad_norm ile ya da sunucunun çözdüğü kayıt kimliğiyle (referans_yer → r.id = 123) seçilen yer
+            if not any(_is_col(col, alias, "ad_norm") or _is_col(col, alias, "id")
+                       for c in own for col in c.find_all(exp.Column)):
                 continue
             cond = " AND ".join(c.sql(dialect="duckdb") for c in own)
             specs.append({"tablo": table, "alias": alias, "kosul": cond, "mesafe_m": _distance(conj, alias)})

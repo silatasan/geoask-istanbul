@@ -26,7 +26,7 @@ from .llm import (HISTORY_LIMITS, HISTORY_MAX_TURNS, SIMILAR_MIN, AskFailed, LLM
                   build_system_prompt, create_backend)
 from .schema import build_schema_text
 from .scorecard import karne
-from .places import YerBelirsiz, YerBulunamadi, soruda_geciyor, yer_bul
+from .places import YerBelirsiz, YerBulunamadi, referans_bul, soruda_geciyor, yer_bul
 from .site_selection import (KATEGORILER, VARSAYILAN_AGIRLIK, VARSAYILAN_YARICAP_M, YARICAP_SINIR, AnalizHatasi,
                              BosAlan, HucreVerisi, agirliklar, bulunma_eki, disa_aktarim, katla, soru_uyumu,
                              yaricap_metni)
@@ -56,6 +56,31 @@ UI_EXAMPLES = [
 state: dict = {}
 
 
+def _ad_degistir(soru: str, ad: str, yeni: str) -> str | None:
+    """Sorudaki yer adını benzer gerçek adla değiştirir ("Atlantis Meydanı'na ..." → "Taksim Meydanı'na ...")."""
+    yeni_soru = re.sub(re.escape(ad), lambda _: yeni, soru, count=1, flags=re.I)
+    return yeni_soru if yeni_soru != soru else None
+
+
+def referans_coz(db: Database, ref: dict, soru: str) -> dict | None:
+    """submit_query.referans_yer → tek kayıt ({id, tablo, ad, ad_veri, tur, ilce}). Yer yoksa "bulunamadı / bunu
+    mu demek istediniz", aynı adlı birden çok yer sorudaki ilçeyle ayrılamıyorsa "hangisi?" (AnalysisNeedsInput).
+    Bir ilçenin adı alan süzgecidir, referans yer değildir: None (model SQL'ini ilce_norm ile yazar)."""
+    ad, tur = ref["ad"], ref.get("tur") or "yer"
+    if tur == "yer" and db.query("SELECT count(*) FROM ilceler WHERE norm(ad) = norm(?)", [ad])[1][0][0]:
+        return None
+    try:
+        return referans_bul(db.query, ad, tur, ref.get("ilce"), soru,
+                            benzer=lambda adlar: db.similar_places(adlar, min_sim=SIMILAR_MIN))
+    except YerBulunamadi as e:
+        oneri = _ad_degistir(soru, ad, e.benzer[0]["ad"]) if e.benzer else None
+        raise AnalysisNeedsInput(str(e), str(e), oneri, "Yer bulunamadı") from e
+    except YerBelirsiz as e:
+        s = e.secenekler[0]
+        raise AnalysisNeedsInput(str(e), str(e), f"{s['ilce']} ilçesindeki {soru}" if s.get("ilce") else None,
+                                 "Hangi yer?") from e
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db = Database(settings.db_path, settings.max_rows, settings.query_timeout_s)
@@ -64,7 +89,8 @@ async def lifespan(app: FastAPI):
     system = build_system_prompt(schema_text)
     backend = create_backend(settings, system)
     state["gen"] = SqlGenerator(backend, settings.max_attempts,
-                                similar=lambda names: db.similar_places(names, min_sim=SIMILAR_MIN))
+                                similar=lambda names: db.similar_places(names, min_sim=SIMILAR_MIN),
+                                resolve_place=lambda ref, soru: referans_coz(db, ref, soru))
     # Prompt (şema dahil) değişirse de eski cevaplar kullanılmasın: özeti parmak izine girer.
     state["cache"] = (AnswerCache(settings.answer_cache_dir, settings.db_path, system, UI_EXAMPLES + EXAMPLES)
                       if settings.answer_cache else None)

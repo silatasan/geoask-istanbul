@@ -15,8 +15,10 @@ class FakeClient:
 
     def _create(self, **kw):
         self.calls.append(kw)
-        sql, expl, *rest = self.answers.pop(0)  # (sql, açıklama[, oneri[, rota[, baslik[, deger_etiketi]]]])
-        inp = {"sql": sql, "explanation": expl}
+        # (sql, açıklama[, oneri[, rota[, baslik[, deger_etiketi]]]][, {ek alanlar}])
+        sql, expl, *rest = self.answers.pop(0)
+        ek = rest.pop() if rest and isinstance(rest[-1], dict) else {}
+        inp = {"sql": sql, "explanation": expl, **ek}
         if rest and rest[0] is not None:
             inp["oneri"] = rest[0]
         if len(rest) > 1 and rest[1] is not None:
@@ -179,7 +181,8 @@ def test_retries_after_error_then_succeeds():
 YER_SQL = ("SELECT p.ad, p.geom FROM poi p WHERE p.kategori = 'eczane' AND EXISTS (SELECT 1 FROM yerler y "
            "WHERE y.ad_norm = norm('Kadıköy İskelesi') AND ST_DWithin(p.geom_m, y.geom_m, 500))")
 ISKELE_SQL = ("SELECT p.ad, p.geom FROM poi p WHERE p.kategori = 'eczane' AND EXISTS (SELECT 1 FROM poi r "
-              "WHERE r.kategori = 'iskele' AND r.ad_norm LIKE '%kadikoy%' AND ST_DWithin(p.geom_m, r.geom_m, 500))")
+              "WHERE r.kategori = 'iskele' AND r.ad_norm IN (norm('Kadıköy'), norm('Kadıköy İskelesi')) "
+              "AND ST_DWithin(p.geom_m, r.geom_m, 500))")
 
 
 def _rows(n_by_sql):
@@ -367,12 +370,121 @@ def test_prompt_requires_poi_kategori_in_every_poi_example():
 
 
 def test_prompt_place_lookup_rules():
-    from app.llm import SYSTEM_TEMPLATE
-    assert "(a) yerler" in SYSTEM_TEMPLATE and "(b) named transport stops in poi" in SYSTEM_TEMPLATE
-    assert "use (b) FIRST" in SYSTEM_TEMPLATE and "Otherwise use (a) first" in SYSTEM_TEMPLATE
-    assert "'Atlantis Meydanı' veride bulunamadı." in SYSTEM_TEMPLATE
-    assert "always submit the lookup query" in SYSTEM_TEMPLATE  # yerin yokluğuna sorgusuz karar verilmez
-    assert "Never locate a place with LIKE on poi.ad_norm:" not in SYSTEM_TEMPLATE  # eski mutlak yasak kalktı
+    from app.llm import SYSTEM_TEMPLATE, build_system_prompt
+    assert "resolved by the SERVER" in SYSTEM_TEMPLATE and "refer to the place ONLY by that id" in SYSTEM_TEMPLATE
+    assert "Never locate a reference place by name in SQL" in SYSTEM_TEMPLATE
+    prompt = build_system_prompt("")
+    assert "referans_yer = {ad, tur, ilce}" in prompt  # format() kaçışları doğru
+    examples = prompt.split("EXAMPLES", 1)[1]
+    # örneklerde referans yer adla aranmaz
+    assert "y.ad_norm" not in examples and "r.ad_norm" not in examples
+
+
+# ---------------- referans_yer: sunucu tarafında yer çözümleme ----------------
+TURYOL = {"referans_yer": {"ad": "Turyol İskelesi", "tur": "iskele", "ilce": "Beyoğlu"}}
+REF = {"id": 9721, "tablo": "poi", "ad": "Turyol İskelesi", "ad_veri": "Turyol İskelesi", "tur": "iskele",
+       "ilce": "Beyoğlu"}
+ID_SQL = ("SELECT p.ad, p.kategori, p.geom FROM poi p WHERE p.kategori = 'restoran' AND EXISTS (SELECT 1 FROM poi r "
+          "WHERE r.id = 9721 AND ST_DWithin(p.geom_m, r.geom_m, 300))")
+LIKE_SQL = ("SELECT p.ad, p.kategori, p.geom FROM poi p WHERE p.kategori = 'restoran' AND EXISTS (SELECT 1 FROM poi r "
+            "WHERE r.kategori = 'iskele' AND r.ad_norm LIKE '%turyol%' AND ST_DWithin(p.geom_m, r.geom_m, 300))")
+
+
+def test_reference_place_is_resolved_and_fed_back_without_using_an_attempt():
+    client = FakeClient([("", "yer", TURYOL), (ID_SQL, "Beyoğlu'ndaki Turyol İskelesi çevresi")])
+    asked = []
+    gen = SqlGenerator(AnthropicBackend("sys", "m", client=client), max_attempts=3,
+                       resolve_place=lambda ref, soru: asked.append((ref, soru)) or REF)
+    out = gen.ask("Beyoğlu'ndaki Turyol iskelesine 300 m içindeki restoranlar", _rows(lambda s: 3))
+    assert out.sql == ID_SQL and out.attempts == 1 and len(client.calls) == 2
+    assert asked == [({"ad": "Turyol İskelesi", "tur": "iskele", "ilce": "Beyoğlu"},
+                      "Beyoğlu'ndaki Turyol iskelesine 300 m içindeki restoranlar")]
+    fb = client.calls[1]["messages"][-1]["content"][0]["content"]
+    assert fb.startswith("Referans: poi.id=9721, Turyol İskelesi (iskele), Beyoğlu")
+    assert "r.id = 9721" in fb
+
+
+def test_reference_place_needs_input_is_returned_to_user():
+    from app.errors import AnalysisNeedsInput
+
+    def belirsiz(ref, soru):
+        raise AnalysisNeedsInput("x", "'Turyol İskelesi' adında birden çok yer var: ... Hangisine bakayım?",
+                                 "Beyoğlu ilçesindeki Turyol iskelesi çevresindeki kafeler", "Hangi yer?")
+
+    client = FakeClient([("", "yer", TURYOL)])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client), resolve_place=belirsiz).ask(
+        "Turyol iskelesi çevresindeki kafeler", _rows(lambda s: 1))
+    assert len(client.calls) == 1 and out.sql is None and "Hangisine" in out.explanation
+    assert out.oneri.startswith("Beyoğlu ilçesindeki") and out.baslik == "Hangi yer?"
+
+
+def test_like_reference_is_bounced_once():
+    client = FakeClient([(LIKE_SQL, "ilk"), ("", "yer", TURYOL), (ID_SQL, "id ile")])
+    gen = SqlGenerator(AnthropicBackend("sys", "m", client=client), max_attempts=3,
+                       resolve_place=lambda ref, soru: REF)
+    out = gen.ask("q", _rows(lambda s: 2))
+    assert out.sql == ID_SQL and len(client.calls) == 3 and out.attempts == 1
+    msgs = client.calls[-1]["messages"]  # [soru, model, LIKE uyarısı, model, referans]
+    assert "with LIKE" in msgs[2]["content"][0]["content"] and msgs[4]["content"][0]["content"].startswith("Referans:")
+    assert "referans yer LIKE ile arandı" in out.errors
+
+
+def test_like_warning_only_once_then_query_runs():
+    client = FakeClient([(LIKE_SQL, "ilk"), (LIKE_SQL, "yine LIKE")])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask("q", _rows(lambda s: 2))
+    assert out.sql == LIKE_SQL and len(client.calls) == 2
+
+
+def test_resolved_reference_without_id_is_bounced_once():
+    client = FakeClient([("", "yer", TURYOL), (LIKE_SQL.replace("LIKE '%turyol%'", "= norm('Turyol')"), "adla"),
+                         (ID_SQL, "id")])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client), resolve_place=lambda r, s: REF).ask(
+        "q", _rows(lambda s: 2))
+    assert out.sql == ID_SQL and len(client.calls) == 3
+    fb = client.calls[2]["messages"][-1]["content"][0]["content"]
+    assert fb.startswith("The SQL does not use the resolved reference id.")
+
+
+def test_resolved_reference_empty_result_is_not_fed_back():
+    client = FakeClient([("", "yer", TURYOL), (ID_SQL, "yakında restoran yok")])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client), resolve_place=lambda r, s: REF).ask(
+        "q", _rows(lambda s: 0))
+    assert len(client.calls) == 2 and out.result["row_count"] == 0
+
+
+def test_resolver_returning_none_keeps_model_sql():
+    sql = "SELECT p.ad, p.kategori, p.geom FROM poi p WHERE p.ilce_norm = norm('Kadıköy')"
+    client = FakeClient([(sql, "ilçe", {"referans_yer": {"ad": "Kadıköy", "tur": "yer"}})])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client), resolve_place=lambda r, s: None).ask(
+        "q", _rows(lambda s: 4))
+    assert out.sql == sql and len(client.calls) == 1
+
+
+@pytest.mark.parametrize("sql,expected", [
+    (LIKE_SQL, True),
+    ("SELECT 1 FROM yerler y WHERE y.ad_norm LIKE '%moda%'", True),
+    ("SELECT 1 FROM poi p WHERE p.kategori = 'kafe' AND p.ad ILIKE '%moda%'", False),
+    ("SELECT 1 FROM mahalleler m WHERE m.ad_norm LIKE '%' || norm('cafer') || '%'", False),
+    ("SELECT 1 FROM poi p WHERE p.mahalle_norm LIKE '%moda%'", False),
+    (YER_SQL, False),
+])
+def test_like_reference(sql, expected):
+    from app.llm import like_reference
+    assert like_reference(sql) is expected
+
+
+def test_uses_ref_id():
+    from app.llm import uses_ref_id
+    assert uses_ref_id(ID_SQL, 9721) and uses_ref_id("... WHERE 9721 = r.id", 9721)
+    assert uses_ref_id("... WHERE r.id IN (12, 9721)", 9721)
+    assert not uses_ref_id(ID_SQL, 972) and not uses_ref_id("... r.mahalle_id = 9721", 9721)
+
+
+def test_tool_schema_has_referans_yer():
+    from app.llm import PLACE_TYPES, TOOL
+    ry = TOOL["input_schema"]["properties"]["referans_yer"]
+    assert ry["properties"]["tur"]["enum"] == PLACE_TYPES and ry["required"] == ["ad", "tur"]
+    assert "referans_yer" not in TOOL["input_schema"]["required"]
 
 
 def test_unanswerable_returns_no_sql():

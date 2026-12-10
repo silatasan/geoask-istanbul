@@ -21,7 +21,7 @@ def q():
     con.execute(f"""
         CREATE MACRO norm(s) AS
             trim(strip_accents(lower(replace(replace(replace(s, 'İ', 'i'), 'I', 'i'), 'ı', 'i'))));
-        CREATE TABLE ilceler AS SELECT * FROM (VALUES (1, 'Kadıköy'), (2, 'Beyoğlu'), (3, 'Sarıyer'), (4, 'Kartal'))
+        CREATE TABLE ilceler AS SELECT * FROM (VALUES (1, 'Kadıköy'), (2, 'Beyoğlu'), (3, 'Sarıyer'), (4, 'Kartal'), (5, 'Fatih'))
             t(id, ad);
         CREATE TABLE yerler AS SELECT * FROM (VALUES
             (1, 'Taksim', 'quarter', 'Beyoğlu', 'POINT(28.9869 41.0369)'),
@@ -36,7 +36,9 @@ def q():
             (4, 'Kadıköy', 'metro_istasyonu', 'Kadıköy', 'POINT(29.02204 40.99059)'),
             (5, 'Taksim', 'metro_istasyonu', 'Beyoğlu', 'POINT(28.98555 41.03805)'),
             (6, 'Bostancı Deniz Otobüsü', 'iskele', 'Kadıköy', 'POINT(29.0950 40.9500)'),
-            (7, 'Moda Kafe', 'kafe', 'Kadıköy', 'POINT(29.0300 40.9800)')
+            (7, 'Moda Kafe', 'kafe', 'Kadıköy', 'POINT(29.0300 40.9800)'),
+            (8, 'Turyol İskelesi', 'iskele', 'Beyoğlu', 'POINT(28.9760 41.0230)'),
+            (9, 'Turyol İskelesi', 'iskele', 'Fatih', 'POINT(28.9690 41.0170)')
         ) t(id, ad, kategori, ilce, wkt);
         CREATE TABLE mahalleler AS SELECT * FROM (VALUES
             (1, 'Caferağa Mahallesi', 'caferaga', 'Kadıköy',
@@ -102,6 +104,52 @@ def test_not_found_with_and_without_similar(q):
         pl.yer_bul(q, "Taksimm", benzer=lambda adlar: seen.append(adlar) or aday)
     assert seen == [["Taksimm"]]
     assert str(e.value) == "'Taksimm' bulunamadı. Bunlardan birini mi demek istediniz: Taksim (Beyoğlu)?"
+
+
+def test_result_carries_record_id_and_table(q):
+    y = pl.yer_bul(q, "Kadıköy İskelesi")
+    assert (y["id"], y["tablo"]) == (1, "poi")
+    assert (pl.yer_bul(q, "Moda")["id"], pl.yer_bul(q, "Moda")["tablo"]) == (2, "yerler")
+    assert pl.yer_bul(q, "Caferağa Mahallesi")["tablo"] == "mahalleler"
+
+
+def test_referans_same_name_in_two_districts_asks_user(q):
+    with pytest.raises(pl.YerBelirsiz) as e:
+        pl.referans_bul(q, "Turyol İskelesi", "iskele", None, "Turyol iskelesi çevresindeki kafeler")
+    assert {s["ilce"] for s in e.value.secenekler} == {"Beyoğlu", "Fatih"}
+    assert "Hangisine bakayım" in str(e.value)
+
+
+def test_referans_district_from_model_or_question(q):
+    soru = "Beyoğlu'ndaki Turyol iskelesine 300 m içindeki restoranlar"
+    y = pl.referans_bul(q, "Turyol İskelesi", "iskele", "Beyoğlu", soru)
+    assert (y["id"], y["tablo"], y["ilce"]) == (8, "poi", "Beyoğlu")
+    # model ilçeyi yazmadı: sorudaki ilçe adaylardan biriyse o seçilir
+    assert pl.referans_bul(q, "Turyol", "iskele", None, "Fatih'teki Turyol iskelesine yakın kafeler")["id"] == 9
+    # modelin uydurduğu ilçe (soruda yok) kullanılmaz → belirsiz kalır
+    with pytest.raises(pl.YerBelirsiz):
+        pl.referans_bul(q, "Turyol İskelesi", "iskele", "Beyoğlu", "Turyol iskelesine yakın kafeler")
+    # aynı adlı iki kayıt farklı ilçede ama soruda başka bir ilçe geçiyor: yine sorulur
+    with pytest.raises(pl.YerBelirsiz):
+        pl.referans_bul(q, "Turyol İskelesi", "iskele", None, "Kadıköy'den Turyol iskelesine yakın kafeler")
+
+
+def test_referans_exact_full_name_wins(q):
+    y = pl.referans_bul(q, "Kadıköy Turyol İskelesi", "iskele", None, "Kadıköy Turyol iskelesi yakınındaki eczaneler")
+    assert (y["id"], y["ad_veri"]) == (2, "Kadıköy Turyol İskelesi")
+    # tür ulaşım ise ilçe noktası değil durak aranır
+    assert pl.referans_bul(q, "Kadıköy", "iskele", None, "Kadıköy iskelesindeki eczaneler")["id"] == 1
+    assert pl.referans_bul(q, "Cumhuriyet", "yer", None, "Kartal'daki Cumhuriyet semtine yakın kafeler")["id"] == 4
+
+
+def test_referans_not_found_offers_similar(q):
+    aday = [{"ad": "Taksim", "tur": "yer", "ilce": "Beyoğlu", "benzerlik": 0.93}]
+    with pytest.raises(pl.YerBulunamadi) as e:
+        pl.referans_bul(q, "Taksimm", "yer", None, "Taksimm çevresi", benzer=lambda adlar: aday)
+    assert str(e.value) == "'Taksimm' bulunamadı. Bunlardan birini mi demek istediniz: Taksim (Beyoğlu)?"
+    with pytest.raises(pl.YerBulunamadi) as e:
+        pl.referans_bul(q, "Atlantis Meydanı", "yer", None, "x", benzer=lambda adlar: [])
+    assert str(e.value) == "'Atlantis Meydanı' veride bulunamadı."
 
 
 def test_soruda_geciyor_and_display_name():

@@ -42,6 +42,16 @@ def test_reference_specs():
     assert reference_specs(ILCE) == [] and reference_specs(MAHALLE) == [] and reference_specs(KONUM) == []
 
 
+def test_reference_specs_by_resolved_id():
+    # sunucunun çözdüğü kayıt kimliğiyle yazılan sorgu da haritada referans işaretçisi verir
+    sql = ("SELECT p.ad, p.kategori, p.geom FROM poi p WHERE p.kategori = 'eczane' AND EXISTS (SELECT 1 FROM poi r "
+           "WHERE r.id = 9717 AND ST_DWithin(p.geom_m, r.geom_m, 300))")
+    (r,) = reference_specs(sql)
+    assert r["tablo"] == "poi" and r["mesafe_m"] == 300 and "id = 9717" in r["kosul"]
+    # sonuç tablosunun kendi id'si referans değildir
+    assert reference_specs("SELECT p.ad, p.geom FROM poi p WHERE p.id = 5") == []
+
+
 DB = Path(__file__).resolve().parents[1] / "data" / "istanbul.duckdb"
 needs_db = pytest.mark.skipif(not DB.exists(), reason="data/istanbul.duckdb yok")
 

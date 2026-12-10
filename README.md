@@ -33,7 +33,17 @@ flowchart LR
    query timeout and row cap.
 5. **Self-correction**: if the guard or DuckDB raises an error, the error is fed back to the model,
    which fixes its query (up to 3 attempts).
-6. **Rendering**: if the result has a numeric `deger` column, the map becomes a choropleth automatically.
+6. **Reference places resolved by the server**: when a question depends on a named place (*"Kadıköy
+   iskelesindeki eczaneler"*, *"Moda civarında"*), the model does not look the place up by name in SQL. It fills
+   `referans_yer = {ad, tur, ilce}`, the server resolves it to one record with [`app/places.py`](app/places.py)
+   (exact name, then exact name within the district, then prefix matches and neighbourhoods) and sends back
+   *"Referans: poi.id=9657, Kadıköy (iskele), Kadıköy"*; the model then writes the SQL with `r.id = 9657`.
+   Same-name places in different districts more than 150 m apart (the two *Turyol İskelesi* piers on either
+   side of the Golden Horn, 402 m apart; *Göztepe* metro in Üsküdar and Bağcılar) are separated by a district
+   named in the question, otherwise the user is asked which one. Unknown names get *"… bulunamadı. Bunlardan
+   birini mi demek istediniz: …?"*. A query that still looks a reference place up with `LIKE`, or ignores the
+   resolved id, is sent back to the model once. This step costs one extra model turn per place question.
+7. **Rendering**: if the result has a numeric `deger` column, the map becomes a choropleth automatically.
 
 ## Data model
 
@@ -141,7 +151,7 @@ default 1200 per IP).
 için en iyi yer"* analyse the circle around the place instead of the whole district. The model fills
 `analiz.merkez` with the place name (`"Kadıköy İskelesi"`, `"Taksim"`) and `yaricap_m` only if the question gives
 a distance; the default is 1,000 m, and the radius is kept between 300 and 5,000 m. The server looks the place up
-itself, with the same stages as the model's SQL place lookup ([`app/places.py`](app/places.py)): `yerler`
+itself, with the same resolver that SQL questions use ([`app/places.py`](app/places.py)): `yerler`
 first, or the named transport stops first if the name has a transport word (*iskele, metro, metrobüs, tramvay,
 tren, Marmaray, istasyon, durak*), exact names before prefix matches, then neighbourhoods. A name that matches
 places more than 2 km apart in different districts (*Cumhuriyet*) is asked back with the options. A name that
