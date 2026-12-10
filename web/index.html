@@ -811,11 +811,13 @@ const CARTO_TEAL = {
 const SN_RENK = { 3: "#d0587e", 2: "#d98994", 1: "#e5b9ad", 0: "#bdbdbd", "-1": "#b1c7b3", "-2": "#72aaa1", "-3": "#009392" };
 const SN_SOLUK = 0.22;
 const SN_SIRA = [3, 2, 1, 0, -1, -2, -3];
-// Hizmet açığı (çift değişkenli yerel Moran) sınıfları aynı TealRose paletinden: açık (yüksek talep – düşük arz)
-// en koyu gül, düşük–düşük açık gül; arzı yüksek sınıflar camgöbeği; anlamsız soluk gri. Haritada sayısal kodla
-// (AC_NO) çizilir; sunucunun sınıf adı sinif_kod'da kalır.
+// Hizmet açığı (çift değişkenli yerel Moran): soru açığı soruyor, harita da onu öne çıkarır. Açık (yüksek talep –
+// düşük arz) TealRose'un en koyu gülü, tam dolgu; düşük–düşük açık gül; arzı yüksek iki sınıf (açık olmayan yerler)
+// grileşmiş camgöbeği ve soluk dolgu (AC_SOLUK); anlamsız çok soluk gri. Haritada sayısal kodla (AC_NO) çizilir;
+// sunucunun sınıf adı sinif_kod'da kalır.
 const AC_NO = { acik: 2, dusuk_dusuk: 1, anlamsiz: 0, dusuk_yuksek: -1, yuksek_yuksek: -2 };
-const AC_RENK = { 2: "#d0587e", 1: "#e5b9ad", 0: "#bdbdbd", "-1": "#72aaa1", "-2": "#009392" };
+const AC_RENK = { 2: "#d0587e", 1: "#e5b9ad", 0: "#bdbdbd", "-1": "#b9cdc9", "-2": "#9dbcb7" };
+const AC_SOLUK = { 2: 1, 1: 0.75, 0: SN_SOLUK, "-1": 0.45, "-2": 0.45 };   // dolgu saydamlığı çarpanı
 const AC_SIRA = [2, 1, 0, -1, -2];
 const AC_AD = { 2: "Hizmet açığı (yüksek talep – düşük arz)", 1: "Düşük talep – düşük arz", 0: "Anlamlı değil",
                 "-1": "Düşük talep – yüksek arz", "-2": "Yüksek talep – yüksek arz" };
@@ -1830,7 +1832,10 @@ function draw(st, { fit = true } = {}) {
 function setResultOpacity(fill, other, dur) {
   const tr = { duration: dur, delay: 0 };
   // Sıcak nokta: anlamsız hücreler (sınıf 0) çok soluk; anlamlı kümeler öne çıkar.
-  const fillV = current && current.sicak && fill > 0
+  // Hizmet açığı: açık tam, açık olmayan sınıflar soluk (AC_SOLUK).
+  const fillV = current && current.acik && fill > 0
+    ? ["match", ["to-number", ["get", "sinif"]], ...AC_SIRA.flatMap((s) => [s, fill * AC_SOLUK[s]]), fill]
+    : current && current.sicak && fill > 0
     ? ["case", ["==", ["to-number", ["get", "sinif"]], 0], fill * SN_SOLUK, fill] : fill;
   const lineV = current && current.sicak && other > 0
     ? ["case", ["==", ["to-number", ["get", "sinif"]], 0], other * 0.4, other] : other;
@@ -1859,6 +1864,13 @@ function fadeInResults(fill) {
 function fitResults(st) {
   if (!mapReady || !st) return;
   let b = bbox(st.analiz ? st.analiz.hucreler : st.fc);   // yer seçimi: ilçenin tüm hücreleri görünsün
+  // Hizmet açığı: en büyük açık bölgelere (listedeki ilk CHAT_ROWS mahalle) yakınlaşılır; tüm alan uzaklaşınca görünür.
+  if (st.acik && st.groups && st.groups.size) {
+    const top = new Set([...st.groups.values()].slice(0, CHAT_ROWS).map((g) => `${g.mahalle}\u0000${g.ilce}`));
+    const fs = st.fc.features.filter((f) => f.properties.sinif === AC_NO.acik
+      && top.has(`${f.properties.mahalle}\u0000${f.properties.ilce}`));
+    b = bbox({ features: fs }) || b;
+  }
   const rb = st.refFc ? bbox(st.refFc) : null;   // referans yer ve mesafe dairesi de görünsün
   if (b && rb) b = [Math.min(b[0], rb[0]), Math.min(b[1], rb[1]), Math.max(b[2], rb[2]), Math.max(b[3], rb[3])];
   const k = st.data._konum;
@@ -2542,7 +2554,7 @@ function acLegend(st, box) {
   AC_SIRA.forEach((s) => {
     const i = el("i");
     i.style.background = AC_RENK[s];
-    if (s === 0) i.style.opacity = 0.45;
+    i.style.opacity = s === 0 ? 0.45 : AC_SOLUK[s];   // haritadaki dolguyla aynı vurgu
     g.appendChild(i);
     g.appendChild(el("span", null, AC_AD[s]));
     g.appendChild(el("span", null, fmt((a.sinif_sayilari || {})[kod[s]] || 0)));
