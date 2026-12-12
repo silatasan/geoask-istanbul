@@ -125,7 +125,7 @@
      ctx (isteğe bağlı, sayfanın sonuçtan çıkardıkları):
        kategoriler: sonuçtaki kategori adları (okunur, tekil: "eczane"), tek kategoride sayı satırında kullanılır
        geomTable: sonucun geometri tablosu (ilceler, mahalleler, poi, mahalle_karnesi …)
-       ilkAd: yol tarifi hedefinin okunur adı ("Kadıköy İskelesi") */
+       ilkAd: ilk sonucun okunur adı ("Kadıköy İskelesi"); tek sonuçlu listede satır onunla yazılır */
   function adimlar(data, ctx = {}) {
     if (!data) return [];
     const out = baslangic(data);
@@ -163,8 +163,9 @@
     const ne = kat.length === 1 ? kat[0] : (BIRIM[geo] || "sonuç");
     const d = sqlMesafe(data.sql);
     if (d !== null && !(data.referans || []).some((r) => r && +r.mesafe_m === d)) out.push(`Mesafe koşulu uygulandı · ${mesafe(d)}`);
-    out.push(`${ilce ? bulunma(ilce) + " " : ""}${nTxt} ${ne} bulundu${kat.length > 1 ? " · " + liste(kat) : ""}`);
-    if (data.rota && dolu(ctx.ilkAd)) out.push(`Yol tarifi için hedef: ${ctx.ilkAd}`);
+    if (n === 1 && dolu(ctx.ilkAd)) out.push(`${ctx.ilkAd} bulundu`);   // tek sonuç: adıyla
+    else out.push(`${ilce ? bulunma(ilce) + " " : ""}${nTxt} ${ne} bulundu${kat.length > 1 ? " · " + liste(kat) : ""}`);
+    if (data.rota && n > 0) out.push("Yol tarifinin hedefi seçildi");
     return out;
   }
 

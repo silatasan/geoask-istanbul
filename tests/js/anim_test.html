@@ -122,7 +122,8 @@ test("konum, yol tarifi hedefi", () => {
   const data = { _konum: { lon: 29, lat: 41 }, rota: true, sql: "SELECT … WHERE p.id = 9657",
                  sonuc: { row_count: 1, rows: [{ ad: "Kadıköy", kategori: "iskele" }] } };
   eq(A.adimlar(data, { kategoriler: ["iskele"], ilkAd: "Kadıköy İskelesi" }),
-     ["Konumun haritaya eklendi", "1 iskele bulundu", "Yol tarifi için hedef: Kadıköy İskelesi"]);
+     ["Konumun haritaya eklendi", "Kadıköy İskelesi bulundu", "Yol tarifinin hedefi seçildi"]);
+  eq(A.adimlar({ ...data, rota: false }, { kategoriler: ["iskele"] }), ["Konumun haritaya eklendi", "1 iskele bulundu"]);
 });
 
 test("sonuç yok / cevaplanamayan soru", () => {
