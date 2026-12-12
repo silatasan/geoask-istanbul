@@ -34,28 +34,18 @@ from .site_selection import score as site_score
 
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 
+# Boş ekrandaki örnek kartlar: tek kaynak. Arayüz /api/ornekler'den çeker; önbellek anahtarları da bu sorulardır.
 EXAMPLES = [
-    "Kadıköy'deki eczaneler",
-    "Beşiktaş'ta metro istasyonuna 500 metreden yakın okullar",
-    "İlçelere göre km² başına park sayısı",
-    "Üsküdar'da en yakın hastaneye 2 km'den uzak mahalleler",
-    "Taksim'e 1 km içindeki metro ve tramvay durakları",
-    "En çok kafeye sahip 10 mahalle",
-    "Avrupa yakasında itfaiyeye en uzak 20 mahalle",
-    "Moda civarında 400 metre içindeki kafeler",
+    {"etiket": "Mesafe filtresi", "soru": "Beşiktaş'ta metro istasyonuna 500 metreden yakın okullar"},
+    {"etiket": "Nüfusa oranla", "soru": "İlçelere göre 10 bin kişiye düşen eczane sayısı"},
+    {"etiket": "Çevre taraması", "soru": "Taksim'e 1 km içindeki metro ve tramvay durakları"},
+    {"etiket": "Yol tarifi", "soru": "Kadıköy iskelesine yürüyerek yol tarifi"},
+    {"etiket": "Mahalle karnesi", "soru": "Caferağa mahallesinin karnesi"},
+    {"etiket": "Yer seçimi", "soru": "Kadıköy'de yeni eczane nereye açılmalı?"},
+    {"etiket": "Kümelenme", "soru": "Kadıköy'de kafeler nerede kümeleniyor?"},
+    {"etiket": "Hizmet açığı", "soru": "Esenyurt'ta park açığı olan yerler"},
 ]
-
-# Arayüzün boş durumundaki örnek kartlar (web/index.html → EXAMPLES). Bir test ikisinin aynı kaldığını denetler.
-UI_EXAMPLES = [
-    "Beşiktaş'ta metro istasyonuna 500 metreden yakın okullar",
-    "İlçelere göre 10 bin kişiye düşen eczane sayısı",
-    "Taksim'e 1 km içindeki metro ve tramvay durakları",
-    "Kadıköy iskelesine yürüyerek yol tarifi",
-    "Caferağa mahallesinin karnesi",
-    "Kadıköy'de yeni eczane nereye açılmalı?",
-    "Kadıköy'de kafeler nerede kümeleniyor?",
-    "Esenyurt'ta park açığı olan yerler",
-]
+EXAMPLE_QUESTIONS = [e["soru"] for e in EXAMPLES]
 
 state: dict = {}
 
@@ -96,7 +86,7 @@ async def lifespan(app: FastAPI):
                                 similar=lambda names: db.similar_places(names, min_sim=SIMILAR_MIN),
                                 resolve_place=lambda ref, soru: referans_coz(db, ref, soru))
     # Prompt (şema dahil) değişirse de eski cevaplar kullanılmasın: özeti parmak izine girer.
-    state["cache"] = (AnswerCache(settings.answer_cache_dir, settings.db_path, system, UI_EXAMPLES + EXAMPLES)
+    state["cache"] = (AnswerCache(settings.answer_cache_dir, settings.db_path, system, EXAMPLE_QUESTIONS)
                       if settings.answer_cache else None)
     print(f"LLM: {settings.llm_provider} / {settings.llm_model}")
     yield

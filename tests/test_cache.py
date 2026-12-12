@@ -1,7 +1,6 @@
 """Örnek soru önbelleği: anahtar, uygunluk, veritabanı değişince geçersizlik ve API davranışı."""
 import json
 import os
-import re
 from pathlib import Path
 
 from app import main
@@ -9,13 +8,14 @@ from app.cache import AnswerCache, normalize
 from tests.test_api import make_client
 
 ESQL = "SELECT ad, mahalle, geom FROM poi WHERE kategori='eczane'"
+SORU = "Kadıköy'deki eczaneler"  # önbellek davranışı testleri için anahtar listesine eklenen test sorusu
 
 
 def make_cache(tmp_path, salt="prompt"):
     db = tmp_path / "istanbul.duckdb"
     if not db.exists():
         db.write_bytes(b"v1")
-    return AnswerCache(tmp_path / "cache", db, salt, main.UI_EXAMPLES + main.EXAMPLES), db
+    return AnswerCache(tmp_path / "cache", db, salt, main.EXAMPLE_QUESTIONS + [SORU]), db
 
 
 def test_normalize_ignores_case_spacing_and_punctuation():
@@ -97,16 +97,18 @@ def test_non_example_and_empty_results_are_not_cached(tmp_path):
     assert not (tmp_path / "cache").exists()
 
 
-def test_ui_examples_match_backend_list():
+def test_examples_come_from_one_list():
+    # Kartlar yalnızca app/main.py'de: endpoint onları döndürür, arayüzde ikinci bir liste yok.
+    c = make_client([])
+    assert c.get("/api/ornekler").json() == main.EXAMPLES
+    assert len(main.EXAMPLES) == 8 and all(e["etiket"] and e["soru"] for e in main.EXAMPLES)
     html = (Path(main.WEB_DIR) / "index.html").read_text(encoding="utf-8")
-    block = re.search(r"const EXAMPLES = \[(.*?)\n\];", html, re.S).group(1)
-    ui = re.findall(r'\["[^"]+", "([^"]+)"\]', block)
-    assert ui == main.UI_EXAMPLES
-    assert len(ui) == 8
+    assert 'fetch("api/ornekler")' in html
+    assert not any(e["soru"] in html for e in main.EXAMPLES)
 
 
 def test_every_ui_example_is_cacheable(tmp_path):
     # Önbellek ısıtılınca boş ekrandaki her örnek kartın cevabı saklanabilmeli.
     cache, _ = make_cache(tmp_path)
-    assert all(cache.eligible(q) for q in main.UI_EXAMPLES)
-    assert len({normalize(q) for q in main.UI_EXAMPLES}) == len(main.UI_EXAMPLES)
+    assert all(cache.eligible(q) for q in main.EXAMPLE_QUESTIONS)
+    assert len({normalize(q) for q in main.EXAMPLE_QUESTIONS}) == len(main.EXAMPLE_QUESTIONS)

@@ -3592,26 +3592,17 @@ $("gis-copy").onclick = () => {
   }, () => { $("gis-copy").textContent = "Kopyalanamadı"; });
 };
 
-// Boş durumdaki 8 örnek: her biri bir yeteneği gösterir (sorgular ve sunucudaki analizler).
-const EXAMPLES = [
-  ["Mesafe filtresi", "Beşiktaş'ta metro istasyonuna 500 metreden yakın okullar"],
-  ["Nüfusa oranla", "İlçelere göre 10 bin kişiye düşen eczane sayısı"],
-  ["Çevre taraması", "Taksim'e 1 km içindeki metro ve tramvay durakları"],
-  ["Yol tarifi", "Kadıköy iskelesine yürüyerek yol tarifi"],
-  ["Mahalle karnesi", "Caferağa mahallesinin karnesi"],
-  ["Yer seçimi", "Kadıköy'de yeni eczane nereye açılmalı?"],
-  ["Kümelenme", "Kadıköy'de kafeler nerede kümeleniyor?"],
-  ["Hizmet açığı", "Esenyurt'ta park açığı olan yerler"],
-];
-EXAMPLES.forEach(([k, q]) => {
+// Boş durumdaki 8 örnek: her biri bir yeteneği gösterir. Liste sunucuda tek yerde (app/main.py EXAMPLES);
+// önbelleğe alınan sorular da onlar. Gelmezse kartsız boş ekran kalır, soru kutusu yine çalışır.
+fetch("api/ornekler").then((r) => (r.ok ? r.json() : [])).then((list) => list.forEach(({ etiket, soru }) => {
   const b = el("button", "ex");
   b.type = "button";
-  b.appendChild(el("span", "k", k));
-  b.appendChild(el("span", "t", q));
+  b.appendChild(el("span", "k", etiket));
+  b.appendChild(el("span", "t", soru));
   b.appendChild(el("span", "go", "→"));
-  b.onclick = () => ask(q);
+  b.onclick = () => ask(soru);
   $("examples").appendChild(b);
-});
+})).catch(() => {});
 
 // Paylaşılan bağlantı (?q=...): soru harita yüklenmeyi beklemeden gönderilir; çizim harita hazır olunca yapılır.
 const initialQ = new URLSearchParams(location.search).get("q");

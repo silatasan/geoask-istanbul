@@ -1,6 +1,6 @@
 # GeoAsk İstanbul doğruluk ölçümü (eval). scripts/run_eval.py bu dosyayı okur.
 #
-# Sorular prompt'taki örneklerden farklı tutuldu (app/llm.py EXAMPLES, app/main.py EXAMPLES / UI_EXAMPLES); tek
+# Sorular prompt'taki örneklerden farklı tutuldu (app/llm.py EXAMPLES, app/main.py EXAMPLES); tek
 # istisna "kadikoy eczane": prompt'taki "Kadıköy'deki eczaneler"in aksansız, eksik yazımı (yazım hatası testi).
 # Prompt bu sorulara göre ayarlanmaz.
 #

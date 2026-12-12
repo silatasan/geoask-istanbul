@@ -182,7 +182,8 @@ def test_deger_etiketi_is_null_when_model_gives_none():
 
 def test_static_and_examples():
     c = make_client([])
-    assert c.get("/api/ornekler").status_code == 200
+    r = c.get("/api/ornekler")
+    assert r.status_code == 200 and len(r.json()) == 8
     assert "GeoAsk" in c.get("/").text
 
 
