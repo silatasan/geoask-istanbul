@@ -57,5 +57,7 @@ class Settings:
     # Örnek soruların cevapları diskte saklanır (veritabanı değişince kendiliğinden geçersiz olur).
     answer_cache: bool = os.getenv("ANSWER_CACHE", "1").strip().lower() not in ("0", "false", "no", "off")
     answer_cache_dir: str = os.getenv("ANSWER_CACHE_DIR", str(ROOT / "data" / "cache"))
+    # Açılışta önbelleğe kopyalanan örnek cevaplar (konteyner imajı; scripts/build_cache_seed.py). Boş: yok.
+    answer_cache_seed_dir: str | None = _env_or_none("ANSWER_CACHE_SEED_DIR")
 
 settings = Settings()

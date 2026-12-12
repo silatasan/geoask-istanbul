@@ -643,15 +643,21 @@ To only serve an existing `data/istanbul.duckdb`, `pip install -r requirements.t
 
 ### Docker
 
-The image installs only `requirements.txt` and copies a database you have already built:
+The image installs only `requirements.txt` and copies a database you have already built, plus the cached
+answers of the example cards:
 
 ```bash
+python scripts/build_cache_seed.py   # data/cache → data/cache_seed: only the 8 example cards, checked
 docker build -t geoask-istanbul .
 docker run -p 7860:7860 -e GEMINI_API_KEY=... geoask-istanbul   # http://127.0.0.1:7860
 ```
 
 Logs and the answer cache go to `/tmp` (`LOG_PATH`, `ANSWER_CACHE_DIR`), so the container also runs as a
-non-root user (Hugging Face Spaces).
+non-root user (Hugging Face Spaces). At start-up the seed (`ANSWER_CACHE_SEED_DIR`) is copied into the empty
+cache, so the example cards answer from cache right after a cold start. A cache record's fingerprint is the
+database's size and content hash plus the prompt hash (not its modification time, which changes when the file is
+copied into the image); the seed script refuses to run if an example has no valid record yet. `.dockerignore`
+is an allow-list: `.env`, raw data, the local cache and the query log never reach the build context.
 
 ### Optional: population (TÜİK ADNKS 2025)
 Neighbourhood population comes from TÜİK's Address-Based Population Registration System (ADNKS) 2025 results,

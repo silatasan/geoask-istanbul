@@ -112,3 +112,47 @@ def test_every_ui_example_is_cacheable(tmp_path):
     cache, _ = make_cache(tmp_path)
     assert all(cache.eligible(q) for q in main.EXAMPLE_QUESTIONS)
     assert len({normalize(q) for q in main.EXAMPLE_QUESTIONS}) == len(main.EXAMPLE_QUESTIONS)
+
+
+def test_fingerprint_survives_copying_the_database(tmp_path):
+    """İmaja kopyalanan veritabanının değişme zamanı farklıdır; içerik aynıysa kayıtlar geçerli kalır."""
+    cache, db = make_cache(tmp_path)
+    cache.put("Kadıköy'deki eczaneler", {"sql": ESQL})
+    kopya = tmp_path / "imaj"
+    kopya.mkdir()
+    (kopya / "istanbul.duckdb").write_bytes(db.read_bytes())
+    os.utime(kopya / "istanbul.duckdb", ns=(0, 10**18))
+    yeni = AnswerCache(tmp_path / "cache", kopya / "istanbul.duckdb", "prompt", [SORU])
+    assert yeni.get("Kadıköy'deki eczaneler")["cevap"] == {"sql": ESQL}
+
+
+def test_seed_copies_only_example_records_and_keeps_existing_ones(tmp_path):
+    kaynak, _ = make_cache(tmp_path)
+    ornek = main.EXAMPLE_QUESTIONS[0]
+    kaynak.put(ornek, {"sql": "tohum"})
+    kaynak.put(SORU, {"sql": ESQL})  # örnek olmayan soru: tohuma girse de kopyalanmamalı
+    seed = tmp_path / "cache"
+
+    hedef = tmp_path / "tmp-cache"
+    c = AnswerCache(hedef, tmp_path / "istanbul.duckdb", "prompt", main.EXAMPLE_QUESTIONS, seed_dir=seed)
+    assert [p.name for p in hedef.glob("*.json")] == [c._path(ornek).name]
+    assert c.get(ornek)["cevap"] == {"sql": "tohum"}
+
+    c.put(ornek, {"sql": "daha yeni"})  # açılışta var olan kayıt tohumla ezilmez
+    c2 = AnswerCache(hedef, tmp_path / "istanbul.duckdb", "prompt", main.EXAMPLE_QUESTIONS, seed_dir=seed)
+    assert c2.get(ornek)["cevap"] == {"sql": "daha yeni"}
+    # tohum klasörü yoksa sessizce geçilir
+    AnswerCache(tmp_path / "bos", tmp_path / "istanbul.duckdb", "prompt", main.EXAMPLE_QUESTIONS,
+                seed_dir=tmp_path / "olmayan")
+
+
+def test_seeded_example_is_served_without_llm(tmp_path):
+    kaynak, _ = make_cache(tmp_path)
+    ornek = main.EXAMPLE_QUESTIONS[1]
+    kaynak.put(ornek, {"sql": ESQL, "sonuc": {"row_count": 1}, "sure_ms": 1234})
+    c = make_client([])
+    main.state["cache"] = AnswerCache(tmp_path / "tmp-cache", tmp_path / "istanbul.duckdb", "prompt",
+                                      main.EXAMPLE_QUESTIONS, seed_dir=tmp_path / "cache")
+    r = c.post("/api/ask", json={"soru": ornek})
+    assert r.status_code == 200 and r.json()["onbellek"] is True
+    assert c.fake_llm.calls == []

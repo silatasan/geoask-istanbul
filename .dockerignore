@@ -1,0 +1,11 @@
+# Allow-list: the build context sent to Azure (az acr build) holds only what the Dockerfile copies.
+# Everything else stays local: .env, data/raw, data/cache, query_log.jsonl, old databases, .git.
+# data/cache_seed holds only the example cards' answers (scripts/build_cache_seed.py).
+*
+!requirements.txt
+!app/
+!web/
+!data/istanbul.duckdb
+!data/cache_seed/
+**/__pycache__
+**/*.pyc

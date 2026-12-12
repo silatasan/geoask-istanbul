@@ -88,7 +88,8 @@ async def lifespan(app: FastAPI):
                                 similar=lambda names: db.similar_places(names, min_sim=SIMILAR_MIN),
                                 resolve_place=lambda ref, soru: referans_coz(db, ref, soru))
     # Prompt (şema dahil) değişirse de eski cevaplar kullanılmasın: özeti parmak izine girer.
-    state["cache"] = (AnswerCache(settings.answer_cache_dir, settings.db_path, system, EXAMPLE_QUESTIONS)
+    state["cache"] = (AnswerCache(settings.answer_cache_dir, settings.db_path, system, EXAMPLE_QUESTIONS,
+                                  seed_dir=settings.answer_cache_seed_dir)
                       if settings.answer_cache else None)
     print(f"LLM: {settings.llm_provider} / {settings.llm_model}")
     yield

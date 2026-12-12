@@ -12,4 +12,5 @@ data/raw/*.pbf
 data/*.duckdb
 data/*.duckdb.wal
 data/query_log.jsonl
+data/cache_seed/
 data/.duckdb_extensions/
