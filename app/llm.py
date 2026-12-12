@@ -181,7 +181,7 @@ SITE SELECTION (analiz)
   replaces it with the analysed area). Leave oneri empty: the server sets the follow-up suggestion.
 - Around a named place: if the question names a specific place that is not a whole district ("Kadıköy
   iskelede en iyi nereye eczane açabilirim", "Taksim'e 500 m içinde kafe açmak için en iyi yer", "Moda
-  civarında market"), also set "merkez" to the place's proper name in the nominative ("Kadıköy İskelesi",
+  civarında market açmak"), also set "merkez" to the place's proper name in the nominative ("Kadıköy İskelesi",
   "Taksim", "Moda") and "yaricap_m" only if the user gave a distance (default 1000 m). Fill "ilce" only if the
   user also named the district. The server looks the place up (yerler, then named transport stops) and analyses
   the circle around it; if it cannot find the place it tells the user itself. Do not look the place up with
@@ -812,11 +812,34 @@ _ANALIZ_IPUCU = re.compile(r"(?<![a-z0-9])(?:acig|acik|eksik|yetersiz|ihtiyac|az
                            r"uygun|acil|acma|acar|acac|en\s+iyi|analiz|dagilim|hizmet|firsat|potansiyel)", re.I)
 
 
-def short_list_question(question: str) -> bool:
-    """Kısa "yer + kategori" sorusu mu ("maltepe market"): en çok 3 sözcük ve analiz isteyen sözcük yok."""
-    m = _katla(question)
-    return 0 < len(re.findall(r"[a-z0-9]+", m)) <= 3 and not _ANALIZ_IPUCU.search(m)
+def _sozcukler(metin: str) -> list[str]:
+    """katla() edilmiş metnin sözcükleri; kesme işaretinden sonraki ek ayrı sözcük sayılmaz ("Moda'daki" → moda)."""
+    return re.findall(r"[a-z0-9]+", re.sub(r"['’`´][a-z]*", "", metin))
 
+
+def short_list_question(question: str) -> bool:
+    """Kısa "yer + kategori" sorusu mu ("maltepe market", "X Meydanı'ndaki kafeler"): en çok 3 sözcük (ekler
+    sayılmaz) ve analiz isteyen sözcük yok."""
+    m = _katla(question)
+    return 0 < len(_sozcukler(m)) <= 3 and not _ANALIZ_IPUCU.search(m)
+
+
+# Yer seçimi isteyen sözcükler (katla() edilmiş metinde, kelime başı): açılmalı / açmak / açacağım, nereye /
+# neresi, uygun yer, en iyi konum...
+_YER_SECIMI_IPUCU = re.compile(r"(?<![a-z0-9])(?:acil|acma|acar|acac|acsa|acip|acab|nere|uygun|yeni|en\s+iyi|"
+                               r"yer\s+sec|konum|yatirim|kurul|kurma|kurar|kurac)", re.I)
+
+
+def asks_site_selection(question: str) -> bool:
+    """Soru yeni bir yer açmayı / uygun yeri mi soruyor (yer seçimi analizine gerekçe var mı)?"""
+    return bool(_YER_SECIMI_IPUCU.search(_katla(question)))
+
+
+SITE_SELECTION_MSG = (
+    "The question does not ask where to open something or for a suitable location (no word like 'açmak', "
+    "'açılmalı', 'nereye', 'uygun yer'), so it is not a site selection. If it asks for existing places, return them "
+    "with SQL (use referans_yer for a named place) and no analiz. If the user really asked where to open "
+    "something, submit the same answer again.")
 
 SHORT_LIST_MSG = (
     "The question is a short 'place + category' query with no word asking for an analysis (nothing about where "
@@ -1079,7 +1102,7 @@ class SqlGenerator:
         ref, ref_tried, ref_warned = None, False, False  # çözülen referans yer; her geri besleme bir kez
         measure_warned = False  # veride olmayan ölçü (puan, popülerlik...) geri beslemesi, bir kez
         # kısa liste sorusuna analiz / tek ulaşım türüne başka türler / mesafesiz referansta 500 m dışı: bir kez
-        list_warned, transport_warned, radius_warned = False, False, False
+        list_warned, transport_warned, radius_warned, site_warned = False, False, False, False
 
         attempt = 0
         while attempt < self.max_attempts:
@@ -1110,6 +1133,16 @@ class SqlGenerator:
                 list_warned = True
                 errors.append(f"kısa liste sorusuna analiz ({analiz.get('tur')})")
                 self.backend.add_feedback(state, handle, SHORT_LIST_MSG)
+                attempt -= 1
+                continue
+
+            if (analiz is not None and analiz.get("tur") == "yer_secimi" and not site_warned and not list_warned
+                    and not history and not asks_site_selection(question)):
+                # Yer açma / uygun yer sözcüğü olmadan yer seçimi istenmiş: bir kez geri besle (deneme hakkından
+                # düşmez). Model ısrar ederse analiz çalışır.
+                site_warned = True
+                errors.append("yer seçimi sözcüğü olmadan yer seçimi analizi")
+                self.backend.add_feedback(state, handle, SITE_SELECTION_MSG)
                 attempt -= 1
                 continue
 

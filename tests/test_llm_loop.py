@@ -730,3 +730,68 @@ def test_prompt_metro_and_short_query_rules():
     assert "tramvay" not in rule.lower() and "metrob" not in rule.lower()   # türler yan yana sayılmaz
     assert "It is not an analysis" in SYSTEM_TEMPLATE
     assert "always\n  500 (not 600 or 1000)" in SYSTEM_TEMPLATE
+
+
+@pytest.mark.parametrize("q,expected", [
+    ("Zümrütkent Meydanı'ndaki kafeler", True),     # ek ("'ndaki") ayrı sözcük sayılmaz
+    ("Moda'daki restoranlar", True),
+    ("Beşiktaş’taki metro istasyonları", True),       # tipografik kesme işareti
+    ("Kadıköy'deki eczaneler ve okullar", False),
+])
+def test_short_list_ignores_suffix_after_apostrophe(q, expected):
+    from app.llm import short_list_question
+    assert short_list_question(q) is expected
+
+
+@pytest.mark.parametrize("q,expected", [
+    ("Kadıköy'de yeni eczane nereye açılmalı", True),
+    ("Ümraniye'de yeni eczane açmak için en uygun yer neresi?", True),
+    ("Bahçelievler'de market açacağım, nereyi önerirsin?", True),
+    ("Bebek civarında kafe açmak istiyorum, en iyi konum neresi?", True),
+    ("Ataşehir'de kreş açmak için uygun yerler", True),
+    ("Kadıköy iskelede en iyi nereye eczane açabilirim", True),
+    ("Moda civarında market açmak", True),
+    ("Kadıköy'de yeni eczane", True),
+    ("Zümrütkent Meydanı'ndaki kafeler", False),
+    ("Moda civarındaki marketler", False),
+    ("Kadıköy'deki eczaneler", False),
+])
+def test_asks_site_selection(q, expected):
+    from app.llm import asks_site_selection
+    assert asks_site_selection(q) is expected
+
+
+def test_site_selection_without_site_words_is_bounced_once():
+    yer = {"analiz": {"tur": "yer_secimi", "kategori": "kafe", "merkez": "Zümrütkent Meydanı"}}
+    calls = []
+    client = FakeClient([("", "analiz", yer), ("", "'Zümrütkent Meydanı' veride bulunamadı.")])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask(
+        "Zümrütkent Meydanı civarındaki kafeler ve barlar", _rows(lambda s: 0),
+        analyze=lambda a: calls.append(a) or ({}, {}))
+    assert calls == [] and out.sql is None and out.attempts == 1 and len(client.calls) == 2
+    fb = client.calls[1]["messages"][-1]["content"][0]["content"]
+    assert fb.startswith("The question does not ask where to open something")
+    assert "yer seçimi sözcüğü olmadan yer seçimi analizi" in out.errors
+    # ısrar ederse analiz çalışır
+    client = FakeClient([("", "a", yer), ("", "ısrar", yer)])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask(
+        "Zümrütkent Meydanı civarındaki kafeler ve barlar", _rows(lambda s: 0),
+        analyze=lambda a: calls.append(a) or (a, {"ok": 1}))
+    assert len(calls) == 1 and out.analiz is not None
+
+
+def test_short_list_bounce_is_not_repeated_by_site_selection_check():
+    yer = {"analiz": {"tur": "yer_secimi", "kategori": "kafe", "merkez": "Zümrütkent Meydanı"}}
+    client = FakeClient([("", "a", yer), ("", "ısrar", yer)])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask(
+        "Zümrütkent Meydanı'ndaki kafeler", _rows(lambda s: 0), analyze=lambda a: (a, {"ok": 1}))
+    assert len(client.calls) == 2 and out.analiz is not None
+    assert client.calls[1]["messages"][-1]["content"][0]["content"].startswith("The question is a short")
+
+
+def test_site_selection_with_site_words_runs_directly():
+    yer = {"analiz": {"tur": "yer_secimi", "kategori": "eczane", "ilce": "Kadıköy"}}
+    client = FakeClient([("", "a", yer)])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask(
+        "Kadıköy'de yeni eczane nereye açılmalı", _rows(lambda s: 0), analyze=lambda a: (a, {"ok": 1}))
+    assert len(client.calls) == 1 and out.analiz is not None
