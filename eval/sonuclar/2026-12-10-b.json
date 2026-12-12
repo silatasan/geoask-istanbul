@@ -1,0 +1,240 @@
+{
+  "etiket": "2026-12-10-b",
+  "set": "eval/sorular.yaml",
+  "tarih": "2026-12-12",
+  "ozet": {
+    "soru": 55,
+    "dogru": 53,
+    "dogruluk": 0.964,
+    "sql_dogruluk": 0.949,
+    "ilk_denemede_dogru": 51,
+    "ilk_denemede_dogru_oran": 0.927,
+    "self_correction_kurtarilan": [
+      "sira-1",
+      "sira-3"
+    ],
+    "kategori": {
+      "basit_filtre": {
+        "dogru": 6,
+        "soru": 6
+      },
+      "mesafe": {
+        "dogru": 6,
+        "soru": 6
+      },
+      "oran": {
+        "dogru": 5,
+        "soru": 5
+      },
+      "siralama": {
+        "dogru": 5,
+        "soru": 5
+      },
+      "yer_adi": {
+        "dogru": 5,
+        "soru": 6
+      },
+      "yazim": {
+        "dogru": 3,
+        "soru": 4
+      },
+      "karne": {
+        "dogru": 3,
+        "soru": 3
+      },
+      "yer_secimi": {
+        "dogru": 4,
+        "soru": 4
+      },
+      "sicak_nokta": {
+        "dogru": 3,
+        "soru": 3
+      },
+      "hizmet_acigi": {
+        "dogru": 3,
+        "soru": 3
+      },
+      "cevaplanamaz": {
+        "dogru": 4,
+        "soru": 4
+      },
+      "olmayan_yer": {
+        "dogru": 2,
+        "soru": 2
+      },
+      "takip": {
+        "dogru": 4,
+        "soru": 4
+      }
+    },
+    "ortanca_sn": 2.3,
+    "en_kotu_sn": 36.9,
+    "en_kotu_soru": "oran-2",
+    "modeller": {
+      "gemini-flash-lite-latest": 54,
+      "gemini-flash-latest": 1
+    },
+    "atlanan": [],
+    "eksik": []
+  },
+  "yanlislar": [
+    {
+      "id": "yer-1",
+      "kategori": "yer_adi",
+      "soru": "Moda'daki restoranlar",
+      "onceki": null,
+      "durum": 200,
+      "ms": 2690,
+      "model": "gemini-flash-lite-latest",
+      "llm": [
+        {
+          "model": "gemini-flash-lite-latest",
+          "ms": 1451,
+          "sonuc": "ok"
+        },
+        {
+          "model": "gemini-flash-lite-latest",
+          "ms": 1197,
+          "sonuc": "ok"
+        }
+      ],
+      "deneme": 1,
+      "model_sql": "SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p WHERE p.kategori = 'restoran' AND EXISTS (SELECT 1 FROM yerler y WHERE y.id = 725 AND ST_DWithin(p.geom_m, y.geom_m, 600))",
+      "aciklama": "Moda ve çevresindeki restoranları bulup haritada gösterdim.",
+      "analiz": null,
+      "hatalar": null,
+      "altin": "SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p\nWHERE p.kategori = 'restoran'\n  AND EXISTS (SELECT 1 FROM yerler y WHERE y.ad_norm = norm('Moda') AND ST_DWithin(p.geom_m, y.geom_m, 500))",
+      "dogru": false,
+      "neden": "altın 37, model 46 satır; eksik 0, fazla 9",
+      "model_ornek": [
+        {
+          "ad": "Chinese & Sushi Express",
+          "kategori": "restoran",
+          "mahalle": "Caferağa Mahallesi",
+          "__xy": "(29.02519, 40.98601)"
+        },
+        {
+          "ad": "Bizim Ev Moda",
+          "kategori": "restoran",
+          "mahalle": "Caferağa Mahallesi",
+          "__xy": "(29.02501, 40.98524)"
+        },
+        {
+          "ad": "Direkli Köftecisi",
+          "kategori": "restoran",
+          "mahalle": "Caferağa Mahallesi",
+          "__xy": "(29.02519, 40.98553)"
+        },
+        {
+          "ad": "Gorgonzo",
+          "kategori": "restoran",
+          "mahalle": "Caferağa Mahallesi",
+          "__xy": "(29.02686, 40.98498)"
+        },
+        {
+          "ad": "2Bites",
+          "kategori": "restoran",
+          "mahalle": "Caferağa Mahallesi",
+          "__xy": "(29.02577, 40.98539)"
+        }
+      ],
+      "altin_ornek": [
+        {
+          "ad": "Bizim Ev Moda",
+          "kategori": "restoran",
+          "mahalle": "Caferağa Mahallesi",
+          "__xy": "(29.02501, 40.98524)"
+        },
+        {
+          "ad": "Direkli Köftecisi",
+          "kategori": "restoran",
+          "mahalle": "Caferağa Mahallesi",
+          "__xy": "(29.02519, 40.98553)"
+        },
+        {
+          "ad": "Gorgonzo",
+          "kategori": "restoran",
+          "mahalle": "Caferağa Mahallesi",
+          "__xy": "(29.02686, 40.98498)"
+        },
+        {
+          "ad": "2Bites",
+          "kategori": "restoran",
+          "mahalle": "Caferağa Mahallesi",
+          "__xy": "(29.02577, 40.98539)"
+        },
+        {
+          "ad": "Yıldız 3 Köfte Salonu",
+          "kategori": "restoran",
+          "mahalle": "Caferağa Mahallesi",
+          "__xy": "(29.02648, 40.98516)"
+        }
+      ],
+      "altin_satir": 37,
+      "tarih": "2026-12-12T13:39:39"
+    },
+    {
+      "id": "yazim-2",
+      "kategori": "yazim",
+      "soru": "besiktas metro",
+      "onceki": null,
+      "durum": 200,
+      "ms": 3044,
+      "model": "gemini-flash-lite-latest",
+      "llm": [
+        {
+          "model": "gemini-flash-lite-latest",
+          "ms": 1170,
+          "sonuc": "ok"
+        }
+      ],
+      "deneme": 1,
+      "model_sql": null,
+      "aciklama": "Beşiktaş ilçesindeki metro istasyonu erişimini ve eksik bölgeleri analiz ettim.",
+      "analiz": {
+        "tur": "hizmet_acigi",
+        "kategori": "metro_istasyonu",
+        "ilce": "Beşiktaş",
+        "arz": "oran"
+      },
+      "hatalar": null,
+      "altin": "SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p\nWHERE p.kategori = 'metro_istasyonu' AND p.ilce_norm = norm('Beşiktaş')",
+      "dogru": false,
+      "neden": "analiz çalıştı",
+      "altin_ornek": [
+        {
+          "ad": "Nispetiye",
+          "kategori": "metro_istasyonu",
+          "mahalle": "Akat Mahallesi",
+          "__xy": "(29.024, 41.07739)"
+        },
+        {
+          "ad": "Etiler",
+          "kategori": "metro_istasyonu",
+          "mahalle": "Etiler Mahallesi",
+          "__xy": "(29.0376, 41.08246)"
+        },
+        {
+          "ad": "Yıldız",
+          "kategori": "metro_istasyonu",
+          "mahalle": "Yıldız Mahallesi",
+          "__xy": "(29.00967, 41.05407)"
+        },
+        {
+          "ad": "Fulya",
+          "kategori": "metro_istasyonu",
+          "mahalle": "Gayrettepe Mahallesi",
+          "__xy": "(29.00698, 41.06231)"
+        },
+        {
+          "ad": "Boğaziçi Üniversitesi/Hisarüstü",
+          "kategori": "metro_istasyonu",
+          "mahalle": "Bebek Mahallesi",
+          "__xy": "(29.04564, 41.08513)"
+        }
+      ],
+      "altin_satir": 5,
+      "tarih": "2026-12-12T13:41:37"
+    }
+  ]
+}

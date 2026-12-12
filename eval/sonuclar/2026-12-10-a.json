@@ -1,0 +1,80 @@
+{
+  "etiket": "2026-12-10-a",
+  "set": "eval/sorular.yaml",
+  "tarih": "2026-12-12",
+  "ozet": {
+    "soru": 55,
+    "dogru": 55,
+    "dogruluk": 1.0,
+    "sql_dogruluk": 1.0,
+    "ilk_denemede_dogru": 53,
+    "ilk_denemede_dogru_oran": 0.964,
+    "self_correction_kurtarilan": [
+      "sira-1",
+      "sira-3"
+    ],
+    "kategori": {
+      "basit_filtre": {
+        "dogru": 6,
+        "soru": 6
+      },
+      "mesafe": {
+        "dogru": 6,
+        "soru": 6
+      },
+      "oran": {
+        "dogru": 5,
+        "soru": 5
+      },
+      "siralama": {
+        "dogru": 5,
+        "soru": 5
+      },
+      "yer_adi": {
+        "dogru": 6,
+        "soru": 6
+      },
+      "yazim": {
+        "dogru": 4,
+        "soru": 4
+      },
+      "karne": {
+        "dogru": 3,
+        "soru": 3
+      },
+      "yer_secimi": {
+        "dogru": 4,
+        "soru": 4
+      },
+      "sicak_nokta": {
+        "dogru": 3,
+        "soru": 3
+      },
+      "hizmet_acigi": {
+        "dogru": 3,
+        "soru": 3
+      },
+      "cevaplanamaz": {
+        "dogru": 4,
+        "soru": 4
+      },
+      "olmayan_yer": {
+        "dogru": 2,
+        "soru": 2
+      },
+      "takip": {
+        "dogru": 4,
+        "soru": 4
+      }
+    },
+    "ortanca_sn": 2.3,
+    "en_kotu_sn": 38.6,
+    "en_kotu_soru": "takip-4",
+    "modeller": {
+      "gemini-flash-lite-latest": 55
+    },
+    "atlanan": [],
+    "eksik": []
+  },
+  "yanlislar": []
+}

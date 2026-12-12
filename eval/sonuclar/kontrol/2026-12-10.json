@@ -1,0 +1,33 @@
+{
+  "etiket": "2026-12-10",
+  "set": "eval/kontrol.yaml",
+  "tarih": "2026-12-12",
+  "ozet": {
+    "soru": 10,
+    "dogru": 10,
+    "dogruluk": 1.0,
+    "sql_dogruluk": 1.0,
+    "ilk_denemede_dogru": 10,
+    "ilk_denemede_dogru_oran": 1.0,
+    "self_correction_kurtarilan": [],
+    "kategori": {
+      "puan": {
+        "dogru": 4,
+        "soru": 4
+      },
+      "ayni_ad": {
+        "dogru": 6,
+        "soru": 6
+      }
+    },
+    "ortanca_sn": 2.6,
+    "en_kotu_sn": 7.8,
+    "en_kotu_soru": "puan-3",
+    "modeller": {
+      "gemini-flash-lite-latest": 10
+    },
+    "atlanan": [],
+    "eksik": []
+  },
+  "yanlislar": []
+}
