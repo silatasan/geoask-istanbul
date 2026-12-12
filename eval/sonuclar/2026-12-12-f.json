@@ -1,0 +1,110 @@
+{
+  "etiket": "2026-12-12-f",
+  "set": "eval/sorular.yaml",
+  "tarih": "2026-12-12",
+  "ozet": {
+    "soru": 55,
+    "dogru": 54,
+    "dogruluk": 0.982,
+    "sql_dogruluk": 1.0,
+    "ilk_denemede_dogru": 53,
+    "ilk_denemede_dogru_oran": 0.964,
+    "self_correction_kurtarilan": [
+      "sira-3"
+    ],
+    "kategori": {
+      "basit_filtre": {
+        "dogru": 6,
+        "soru": 6
+      },
+      "mesafe": {
+        "dogru": 6,
+        "soru": 6
+      },
+      "oran": {
+        "dogru": 5,
+        "soru": 5
+      },
+      "siralama": {
+        "dogru": 5,
+        "soru": 5
+      },
+      "yer_adi": {
+        "dogru": 6,
+        "soru": 6
+      },
+      "yazim": {
+        "dogru": 4,
+        "soru": 4
+      },
+      "karne": {
+        "dogru": 3,
+        "soru": 3
+      },
+      "yer_secimi": {
+        "dogru": 4,
+        "soru": 4
+      },
+      "sicak_nokta": {
+        "dogru": 3,
+        "soru": 3
+      },
+      "hizmet_acigi": {
+        "dogru": 3,
+        "soru": 3
+      },
+      "cevaplanamaz": {
+        "dogru": 4,
+        "soru": 4
+      },
+      "olmayan_yer": {
+        "dogru": 1,
+        "soru": 2
+      },
+      "takip": {
+        "dogru": 4,
+        "soru": 4
+      }
+    },
+    "ortanca_sn": 1.7,
+    "en_kotu_sn": 5.6,
+    "en_kotu_soru": "sn-2",
+    "modeller": {
+      "gemini-flash-lite-latest": 55
+    },
+    "atlanan": [],
+    "eksik": []
+  },
+  "yanlislar": [
+    {
+      "id": "olmayan-2",
+      "kategori": "olmayan_yer",
+      "soru": "Yıldızkaya Çarşısı'na yakın eczaneler",
+      "onceki": null,
+      "durum": 200,
+      "ms": 3816,
+      "model": "gemini-flash-lite-latest",
+      "llm": [
+        {
+          "model": "gemini-flash-lite-latest",
+          "ms": 1939,
+          "sonuc": "ok"
+        },
+        {
+          "model": "gemini-flash-lite-latest",
+          "ms": 1872,
+          "sonuc": "ok"
+        }
+      ],
+      "deneme": 1,
+      "model_sql": null,
+      "aciklama": "Yıldızkaya Çarşısı adında bir yer veritabanımda bulunmuyor; bunun yerine ilçedeki eczaneleri listeleyebilirim.",
+      "analiz": null,
+      "hatalar": null,
+      "dogru": false,
+      "neden": "0 satır döndü; açıklama: Yıldızkaya Çarşısı adında bir yer veritabanımda bulunmuyor; bunun yerine ilçedeki eczaneleri listeleyebilirim.",
+      "beklenen": "bulunamadi",
+      "tarih": "2026-12-12T19:18:29"
+    }
+  ]
+}
