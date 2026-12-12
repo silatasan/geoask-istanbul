@@ -6,3 +6,4 @@ xlrd>=2.0              # scripts/03_prepare_population.py (TÜİK .xls)
 pytest>=8.0
 owslib>=0.31           # tests/test_ogc.py (OGC API – Features istemcisi)
 esda>=2.5              # tests/test_hotspot.py: Gi* ve Moran's I sonuçları PySAL ile karşılaştırılır
+psutil>=7.0            # scripts/measure_memory.py (bellek ölçümü)
