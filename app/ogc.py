@@ -27,6 +27,8 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from pyproj import Transformer
 
+from .limits import istemci_adresi
+
 CRS84 = "http://www.opengis.net/def/crs/OGC/1.3/CRS84"
 EPSG_URI = "http://www.opengis.net/def/crs/EPSG/0/{}"
 CRS_URIS = {CRS84: "OGC:CRS84", **{EPSG_URI.format(c): f"EPSG:{c}" for c in (5254, 5253, 32635)}}
@@ -361,8 +363,7 @@ def make_router(get_db, limiter) -> APIRouter:
     router = APIRouter(prefix="/ogc", tags=["OGC API – Features"])
 
     def guard(request: Request):
-        ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?")
-        limiter.check(ip.split(",")[0].strip())
+        limiter.check(istemci_adresi(request))
 
     def run(request: Request, fn):
         guard(request)

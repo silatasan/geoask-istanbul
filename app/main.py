@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .cache import AnswerCache
+from .limits import GunlukSinir, istemci_adresi
 from .config import settings
 from .db import Database
 from .errors import AnalysisError, AnalysisNeedsInput, LocationError, RecoverableError
@@ -119,6 +120,8 @@ limiter = RateLimiter(settings.rate_limit_per_hour)
 # Yer seçimi kaydırıcıları LLM'siz ama ağır olmayan istekler atar: soru sınırından ayrı, daha geniş sınır.
 analiz_limiter = RateLimiter(settings.analysis_rate_limit_per_hour,
                              "Analiz için saatlik istek sınırına ulaşıldı. Biraz sonra tekrar dene.")
+# Güvenlik ağı: tüm kullanıcılar için günlük toplam LLM çağrısı. Önbellekteki örnek cevaplar buna takılmaz.
+gunluk_llm = GunlukSinir(settings.llm_daily_cap)
 
 
 class GecmisTur(BaseModel):
@@ -240,8 +243,7 @@ def ask(body: AskIn, request: Request):
             return {**ans, "soru": body.soru, "sure_ms": ms, "onbellek": True,
                     "onbellek_tarihi": hit["tarih"], "ilk_sure_ms": ans.get("sure_ms")}
 
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?")
-    limiter.check(client_ip.split(",")[0].strip())
+    limiter.check(istemci_adresi(request))
 
     db: Database = state["db"]
     gen: SqlGenerator = state["gen"]
@@ -345,6 +347,7 @@ def ask(body: AskIn, request: Request):
         analiz_sonucu.update(res)
         return dict(res["istek"]), res["sonuc"]
 
+    gunluk_llm.check()
     llm_calls: list[dict] = []  # her LLM denemesi: model, süre (ms), sonuç (ok / timeout / 429 / 503 / 404 ...)
     try:
         out = gen.ask(body.soru, execute, history, konum, llm_calls=llm_calls, analyze=analyze)
@@ -359,6 +362,8 @@ def ask(body: AskIn, request: Request):
         raise HTTPException(
             422, {"mesaj": str(e), "son_sql": e.last_sql, "hatalar": e.errors[-3:]}
         ) from e
+    finally:  # başarısız denemeler de kotadan yer; kaydı tutmayan arka uç için en az bir çağrı sayılır
+        gunluk_llm.add(max(len(llm_calls), 1))
 
     ms = round((time.perf_counter() - t0) * 1000)
     # Kullanıcının koordinatları loga yazılmaz: SQL'de maskelenir, yalnızca konumun açık olduğu kaydedilir.
@@ -509,8 +514,7 @@ def yer_secimi_api(request: Request, kategori: str, ilce: str | None = None,
                    w_talep: float | None = None, w_rekabet: float | None = None, w_erisim: float | None = None):
     """Yer seçimi (uygunluk analizi): kategoriye göre H3 hücre skorları ve en iyi n aday. LLM yok.
     Alan: ilce, ya da merkez (yer adı) çevresinde yaricap_m (varsayılan 1000 m)."""
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?")
-    analiz_limiter.check(client_ip.split(",")[0].strip())
+    analiz_limiter.check(istemci_adresi(request))
     try:
         w = agirliklar(w_talep, w_rekabet, w_erisim)
         return yer_secimi_calistir(kategori, ilce, n, w, merkez=merkez, yaricap_m=yaricap_m)
@@ -546,8 +550,7 @@ def sicak_nokta_api(request: Request, kategori: str = Query(max_length=40),
                     olcu: Literal["yogunluk", "nufus"] = "yogunluk"):
     """Sıcak nokta analizi (Getis-Ord Gi*, FDR, Moran's I): H3 hücre sınıfları ve z-skorları, en güçlü sıcak /
     soğuk noktalar, özet ve öneri. ilce verilmezse İstanbul geneli (çözünürlük 8). LLM yok."""
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?")
-    analiz_limiter.check(client_ip.split(",")[0].strip())
+    analiz_limiter.check(istemci_adresi(request))
     try:
         return sicak_nokta_calistir(kategori, ilce, olcu)
     except AnalizHatasi as e:
@@ -560,8 +563,7 @@ def hizmet_acigi_api(request: Request, kategori: str = Query(max_length=40),
                      arz: Literal["oran", "sayi"] = "oran"):
     """Hizmet açığı (çift değişkenli yerel Moran): yerleşik H3 hücrelerinde talep (halkadaki nüfus) ile arzın
     (halkadaki yer; varsayılan 10 bin kişiye oran) ilişkisi; "yüksek talep – düşük arz" hücreleri. LLM yok."""
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?")
-    analiz_limiter.check(client_ip.split(",")[0].strip())
+    analiz_limiter.check(istemci_adresi(request))
     try:
         return hizmet_acigi_calistir(kategori, ilce, arz)
     except AnalizHatasi as e:
@@ -649,7 +651,7 @@ def export(body: ExportIn, request: Request):
     gelir: güvenilmez, guard'dan geçer ve /api/ask ile aynı satır limiti, zaman aşımı ve rate limit uygulanır.
     sql yerine analiz verilirse yer seçimi /api/yer-secimi ile aynı kurallarla yeniden çalıştırılır; Shapefile ve
     GeoPackage'da adaylar ve hücreler ayrı katmandır."""
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?").split(",")[0].strip()
+    client_ip = istemci_adresi(request)
 
     t0 = time.perf_counter()
     if body.analiz is not None:

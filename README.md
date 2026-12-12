@@ -45,6 +45,13 @@ flowchart LR
    resolved id, is sent back to the model once. This step costs one extra model turn per place question.
 7. **Rendering**: if the result has a numeric `deger` column, the map becomes a choropleth automatically.
 
+**Limits.** Questions are limited per client (`RATE_LIMIT_PER_HOUR`, default 30). The client is the rightmost
+`X-Forwarded-For` value, which the single ingress proxy in front (Azure Container Apps) appends, or the connection
+address when there is no header, so sending a made-up header does not get around the limit. The analysis and OGC
+limits use the same address. On top of that, `LLM_DAILY_CAP` (default 500, `0` = off) caps LLM calls across all
+users per Istanbul day, failed attempts included; once it is reached new questions get a polite message, and
+cached example answers keep working. The counter lives in the process and starts again with it.
+
 ## Data model
 
 | table | content |

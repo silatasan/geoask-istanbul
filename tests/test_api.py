@@ -29,6 +29,7 @@ def make_client(answers):
     main.state["gen"] = SqlGenerator(AnthropicBackend("sys", "m", client=fake), max_attempts=3)
     main.state["cache"] = None  # önbellek testleri kendi geçici önbelleğini kurar
     main.limiter.hits.clear()
+    main.gunluk_llm.sayi = 0
     c = TestClient(main.app)
     c.fake_llm = fake
     return c
