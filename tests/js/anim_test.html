@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head><meta charset="utf-8" /><title>anim.js testleri</title></head>
+<body>
+<pre id="out">çalışmadı</pre>
+<script src="../../web/anim.js"></script>
+<script>
+/* tests/test_anim_js.py bu sayfayı headless tarayıcıda açar ve #out içindeki JSON'u okur. */
+const results = [];
+function test(name, fn) {
+  try { fn(); results.push({ name, ok: true }); }
+  catch (e) { results.push({ name, ok: false, error: String(e && e.message || e) }); }
+}
+function eq(actual, expected) {
+  const a = JSON.stringify(actual), b = JSON.stringify(expected);
+  if (a !== b) throw new Error(`beklenen ${b}, gelen ${a}`);
+}
+const A = window.GeoAnim;
+const FC = (n) => ({ type: "FeatureCollection", features: Array.from({ length: n }, () => ({})) });
+
+// Önbellekteki gerçek cevaptan (data/cache_seed: "Kadıköy'de yeni eczane nereye açılmalı?") kısaltılmış
+const YER = {
+  sql: null, referans: [], aciklama: "…",
+  analiz: { tur: "yer_secimi", kategori: "eczane", kategori_ad: "eczane", ilce: "Kadıköy", merkez: null,
+            agirlik: { talep: 0.4, rekabet: 0.4, erisim: 0.2 }, n: 10, hucre_sayisi: 212, mevcut_sayisi: 489,
+            adaylar: Array.from({ length: 10 }, (_, i) => ({ sira: i + 1 })), hucreler: FC(212), mevcut: FC(489) },
+  sonuc: { row_count: 10, rows: [], truncated: false },
+};
+
+test("yer seçimi: ilçe, hücre, mevcut, aday satırları", () => {
+  eq(A.adimlar(YER), [
+    "Kadıköy sınırı yüklendi",
+    "212 H3 hücresi puanlandı · talep, rekabet, erişim",
+    "Mevcut 489 eczane hesaba katıldı",
+    "En iyi 10 aday seçildi · en az 500 m aralıkla",
+  ]);
+});
+
+test("yer seçimi: sıfır ağırlık listelenmez, binlik ayırıcı", () => {
+  const a = { ...YER.analiz, agirlik: { talep: 1, rekabet: 0, erisim: 0 }, hucre_sayisi: 1248,
+              adaylar: [{}, {}, {}, {}, {}] };
+  eq(A.adimlar({ ...YER, analiz: a })[1], "1.248 H3 hücresi puanlandı · talep");
+  eq(A.adimlar({ ...YER, analiz: a })[3], "En iyi 5 aday seçildi · en az 500 m aralıkla");
+});
+
+test("yer seçimi: cevapta olmayan sayı için satır yok", () => {
+  const a = { ...YER.analiz };
+  delete a.mevcut_sayisi;
+  delete a.hucre_sayisi;
+  eq(A.adimlar({ ...YER, analiz: a }), ["Kadıköy sınırı yüklendi", "En iyi 10 aday seçildi · en az 500 m aralıkla"]);
+});
+
+test("yer seçimi: merkez çevresinde (referans yer önce, ilçe sınırı yok)", () => {
+  const data = { ...YER, referans: [{ ad: "Moda", tur: "yer", mesafe_m: 1500 }],
+                 analiz: { ...YER.analiz, ilce: null, merkez: { ad: "Moda", yaricap_m: 1500 }, adaylar: [{}] } };
+  eq(A.adimlar(data), ["Moda bulundu · 1,5 km çevresi", "212 H3 hücresi puanlandı · talep, rekabet, erişim",
+                       "Mevcut 489 eczane hesaba katıldı", "En uygun aday seçildi"]);
+});
+
+test("sıcak nokta", () => {
+  const data = { analiz: { tur: "sicak_nokta", ilce: "Kadıköy", kategori_ad: "kafe", hucre_sayisi: 227,
+                           toplam_sayi: 751, moran: { yorum: "anlamlı biçimde kümelenmiş" },
+                           sicak_sayisi: 22, soguk_sayisi: 24 }, sonuc: { row_count: 227, rows: [] } };
+  eq(A.adimlar(data), ["Kadıköy sınırı yüklendi · 227 H3 hücresi", "751 kafe hücrelere dağıtıldı",
+                       "Kümelenme sınandı · anlamlı biçimde kümelenmiş",
+                       "22 sıcak, 24 soğuk nokta hücresi bulundu"]);
+});
+
+test("hizmet açığı: açık var ve yok", () => {
+  const a = { tur: "hizmet_acigi", ilce: "Esenyurt", kategori_ad: "park", hucre_sayisi: 370,
+              acik_sayisi: 9, acik_nufus: 54618 };
+  eq(A.adimlar({ analiz: a }), ["Esenyurt sınırı yüklendi · 370 H3 hücresi", "Nüfus ile park arzı karşılaştırıldı",
+                                "9 hücrede açık bulundu · yaklaşık 54.618 kişi"]);
+  eq(A.adimlar({ analiz: { ...a, acik_sayisi: 0 } })[2], "Belirgin bir hizmet açığı bulunmadı");
+});
+
+test("mahalle karnesi", () => {
+  const data = { sonuc: { row_count: 1, rows: [{ ad: "Caferağa Mahallesi", ilce: "Kadıköy", deger: 81.6,
+    istanbul_sira: 37, ilce_sira: 7, hastane_m: 918, rayli_m: 234, eczane_m: 184, okul_m: 188, park_m: 122 }] } };
+  eq(A.adimlar(data, { geomTable: "mahalle_karnesi" }), [
+    "Caferağa Mahallesi bulundu · Kadıköy",
+    "Hastane, raylı sistem, eczane, okul ve park uzaklığı ölçüldü",
+    "Erişim skoru 81,6 · İstanbul'da 37. sırada",
+  ]);
+});
+
+test("koroplet: ilçe başına değer ve en yüksek", () => {
+  const data = { deger_etiketi: "10 bin kişiye eczane",
+    sonuc: { row_count: 39, rows: [{ ad: "Fatih", deger: 11.34 }, { ad: "Esenyurt", deger: 1.2 }] } };
+  eq(A.adimlar(data, { geomTable: "ilceler" }), ["39 ilçe için 10 bin kişiye eczane hesaplandı",
+                                                 "En yüksek değer: Fatih · 11,34"]);
+});
+
+test("düz liste: ilçe SQL'den, kategori sayfadan", () => {
+  const data = { sql: "SELECT p.ad, p.geom FROM poi p WHERE p.kategori = 'eczane' AND p.ilce_norm = norm('Üsküdar')",
+                 sonuc: { row_count: 195, rows: [{ ad: "A" }], truncated: false } };
+  eq(A.adimlar(data, { kategoriler: ["eczane"], geomTable: "poi" }), ["Üsküdar'da 195 eczane bulundu"]);
+});
+
+test("düz liste: ilçe satırlardan, kesik sonuç", () => {
+  const data = { sql: "SELECT …", sonuc: { row_count: 200, truncated: true,
+                 rows: [{ ad: "A", ilce: "Beşiktaş" }, { ad: "B", ilce: "Beşiktaş" }] } };
+  eq(A.adimlar(data, { kategoriler: ["kafe"] }), ["Beşiktaş'ta 200+ kafe bulundu"]);
+});
+
+test("düz liste: mesafe koşulu SQL'den", () => {
+  const data = { sql: "SELECT o.ad FROM poi o WHERE o.kategori = 'okul' AND o.ilce_norm = norm('Beşiktaş') AND EXISTS "
+                    + "(SELECT 1 FROM poi m WHERE m.kategori = 'metro_istasyonu' AND ST_DWithin(o.geom_m, m.geom_m, 500))",
+                 sonuc: { row_count: 14, rows: [{ ad: "X", mahalle: "Gayrettepe" }] } };
+  eq(A.adimlar(data, { kategoriler: ["okul"] }), ["Mesafe koşulu uygulandı · 500 m", "Beşiktaş'ta 14 okul bulundu"]);
+});
+
+test("referans yer: mesafe bir kez, birden çok kategori", () => {
+  const data = { referans: [{ ad: "Taksim", tur: "yer", mesafe_m: 1000 }],
+                 sql: "SELECT p.ad FROM poi p, yerler r WHERE r.id = 349 AND ST_DWithin(p.geom_m, r.geom_m, 1000)",
+                 sonuc: { row_count: 5, rows: [{ ad: "Taksim", mesafe_m: 60 }] } };
+  eq(A.adimlar(data, { kategoriler: ["metro istasyonu", "tramvay durağı"] }),
+     ["Taksim bulundu · 1 km çevresi", "5 sonuç bulundu · metro istasyonu ve tramvay durağı"]);
+});
+
+test("konum, yol tarifi hedefi", () => {
+  const data = { _konum: { lon: 29, lat: 41 }, rota: true, sql: "SELECT … WHERE p.id = 9657",
+                 sonuc: { row_count: 1, rows: [{ ad: "Kadıköy", kategori: "iskele" }] } };
+  eq(A.adimlar(data, { kategoriler: ["iskele"], ilkAd: "Kadıköy İskelesi" }),
+     ["Konumun haritaya eklendi", "1 iskele bulundu", "Yol tarifi için hedef: Kadıköy İskelesi"]);
+});
+
+test("sonuç yok / cevaplanamayan soru", () => {
+  eq(A.adimlar({ sonuc: { row_count: 0, rows: [] } }), ["Veriler tarandı · eşleşen kayıt yok"]);
+  eq(A.adimlar({ sql: null, sonuc: null, aciklama: "Bu veri yok." }), []);
+  eq(A.adimlar(null), []);
+});
+
+test("bulunma hâli", () => {
+  eq(["Kadıköy", "Üsküdar", "Beşiktaş", "Fatih", "Esenyurt", "Şişli", "Kartal", "Sarıyer", "Bakırköy", "Eyüpsultan",
+      "Ataşehir", "Beykoz", "Silivri", "Tuzla", "Kağıthane"].map(A.bulunma),
+     ["Kadıköy'de", "Üsküdar'da", "Beşiktaş'ta", "Fatih'te", "Esenyurt'ta", "Şişli'de", "Kartal'da", "Sarıyer'de",
+      "Bakırköy'de", "Eyüpsultan'da", "Ataşehir'de", "Beykoz'da", "Silivri'de", "Tuzla'da", "Kağıthane'de"]);
+});
+
+test("SQL yardımcıları", () => {
+  eq(A.sqlIlce("x WHERE ilce_norm = norm('Kadıköy') AND k.ilce_norm=norm('kadıköy')"), "Kadıköy");
+  eq(A.sqlIlce("ilce_norm = norm('Kadıköy') OR ilce_norm = norm('Üsküdar')"), null);
+  eq(A.sqlMesafe("ST_DWithin(ST_Transform(a.geom, 'x', 'y'), b.geom_m, 750)"), 750);
+  eq(A.sqlMesafe("ST_DWithin(a, b, 500) AND ST_DWithin(a, c, 1000)"), null);
+  eq(A.sqlMesafe("ST_DWithin(a, b, r.yaricap)"), null);
+});
+
+test("kelimeler: birleştirince aynı metin", () => {
+  const s = "Kadıköy'deki nüfus yoğunluğu,  mevcut eczaneler\nve duraklar.";
+  eq(A.kelimeler(s).join(""), s);
+  eq(A.kelimeler(s).length, 7);
+  eq(A.kelimeler(""), []);
+});
+
+test("zamanlama: üst sınırı aşmaz, sıra korunur", () => {
+  const z = A.zamanlama({ adim: 4, kelime: 30, satir: 3 });
+  eq(z.adimAra, 250);
+  eq(z.metinBas, 1000);
+  eq(z.metinSure, 1050);
+  if (!(z.metinBas <= z.satirBas && z.satirBas <= z.ozet && z.toplam <= 2600)) throw new Error(JSON.stringify(z));
+  const uzun = A.zamanlama({ adim: 6, kelime: 200, satir: 10, ust: 2600 });
+  if (Math.abs(uzun.toplam - 2600) > 1) throw new Error("sınır: " + JSON.stringify(uzun));
+});
+
+document.getElementById("out").textContent = JSON.stringify(results);
+</script>
+</body>
+</html>
