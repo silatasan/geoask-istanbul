@@ -599,10 +599,10 @@ the fallback model after a timeout.
 asked about), all on the first attempt.
 
 The two failures in run b (both right in run a):
-- *Moda'daki restoranlar*: the model searched 600 m around Moda where the gold query uses 500 m, so 46
-  restaurants instead of 37 (all 37 are included).
-- *besiktas metro*: the model ran the service gap analysis for metro stations in Beşiktaş instead of listing
-  the stations.
+- *Moda'daki restoranlar*: every correct result was found, but the model used a 600 m radius instead of 500 m,
+  so it returned 46 restaurants instead of 37.
+- *besiktas metro*: this short "place + category" question was once read as a request for an analysis (service
+  gaps for metro stations) instead of a list; a known limitation.
 
 For reference, the first run on the morning of 10 December, before the fixes (`eval/sonuclar/2026-12-10.json`),
 scored 53 / 55: it matched every Turyol pier with `LIKE '%turyol%'` and answered a rating question with the
