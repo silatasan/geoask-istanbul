@@ -14,9 +14,25 @@ _DEFAULT_MODEL = {"gemini": "gemini-flash-lite-latest,gemini-flash-latest",
                   "anthropic": "claude-sonnet-5-5"}.get(_PROVIDER, "")
 
 
+def _env_or_none(name: str) -> str | None:
+    v = os.getenv(name, "").strip()
+    return v or None
+
+
+def _int_env_or_none(name: str) -> int | None:
+    v = _env_or_none(name)
+    return int(v) if v else None
+
+
 @dataclass(frozen=True)
 class Settings:
     db_path: str = os.getenv("DB_PATH", str(ROOT / "data" / "istanbul.duckdb"))
+    # DuckDB kaynakları: boşsa DuckDB varsayılanı (tüm çekirdekler, RAM'in %80'i, veritabanının yanında geçici
+    # klasör). Konteynerde DuckDB ana makinenin çekirdeklerini / belleğini görebilir; küçük bir CPU / bellek payında
+    # açıkça verilmeli (Dockerfile; ölçüm: scripts/measure_memory.py).
+    duckdb_threads: int | None = _int_env_or_none("DUCKDB_THREADS")
+    duckdb_memory_limit: str | None = _env_or_none("DUCKDB_MEMORY_LIMIT")   # ör. 256MB
+    duckdb_temp_dir: str | None = _env_or_none("DUCKDB_TEMP_DIR")           # bellek sınırı aşılınca taşma yeri
 
     # LLM: "gemini" (ücretsiz katman), "anthropic" veya "openai_compat" (Ollama, Groq vb.)
     llm_provider: str = _PROVIDER

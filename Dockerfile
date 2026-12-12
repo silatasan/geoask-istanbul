@@ -16,5 +16,10 @@ RUN python -c "import duckdb; c=duckdb.connect(); c.execute(\"SET extension_dire
 # Yazılabilir yerler /tmp altında (Spaces konteyneri root olmayan kullanıcıyla çalıştırır).
 ENV LOG_PATH=/tmp/query_log.jsonl \
     ANSWER_CACHE_DIR=/tmp/geoask-cache
+# DuckDB kaynakları: konteyner ana makinenin tüm çekirdeklerini / belleğini görebilir; 0.5 vCPU / 1 GiB için
+# (scripts/measure_memory.py ölçümü). Daha büyük boyutta ör. DUCKDB_THREADS=2, DUCKDB_MEMORY_LIMIT=512MB.
+ENV DUCKDB_THREADS=1 \
+    DUCKDB_MEMORY_LIMIT=256MB \
+    DUCKDB_TEMP_DIR=/tmp/duckdb
 EXPOSE 7860
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "7860"]

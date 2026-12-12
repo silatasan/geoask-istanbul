@@ -34,10 +34,15 @@ def _jsonable(v):
 
 
 class Database:
-    def __init__(self, path: str, max_rows: int = 5000, timeout_s: float = 15):
+    def __init__(self, path: str, max_rows: int = 5000, timeout_s: float = 15, threads: int | None = None,
+                 memory_limit: str | None = None, temp_dir: str | None = None):
         self.max_rows = max_rows
         self.timeout_s = timeout_s
-        self.con = duckdb.connect(path, read_only=True)
+        # Kaynak sınırları bağlantı açılırken verilir; aşağıdaki lock_configuration'dan sonra değiştirilemez.
+        # Verilmeyen değer için DuckDB varsayılanı geçerli kalır.
+        config = {k: v for k, v in (("threads", threads), ("memory_limit", memory_limit),
+                                    ("temp_directory", temp_dir)) if v not in (None, "")}
+        self.con = duckdb.connect(path, read_only=True, config=config)
         ext_dir = (Path(__file__).resolve().parents[1] / "data" / ".duckdb_extensions").as_posix()
         self.con.execute(f"SET extension_directory = '{ext_dir}'")
         self.con.execute("INSTALL spatial; LOAD spatial;")

@@ -77,7 +77,8 @@ def referans_coz(db: Database, ref: dict, soru: str) -> dict | None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    db = Database(settings.db_path, settings.max_rows, settings.query_timeout_s)
+    db = Database(settings.db_path, settings.max_rows, settings.query_timeout_s, threads=settings.duckdb_threads,
+                  memory_limit=settings.duckdb_memory_limit, temp_dir=settings.duckdb_temp_dir)
     schema_text = build_schema_text(db.con)
     state["db"] = db
     system = build_system_prompt(schema_text)

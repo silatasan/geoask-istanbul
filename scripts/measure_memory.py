@@ -10,8 +10,8 @@ dokunmaz; yalnızca ortam değişkenleriyle ayarlanır:
   birlikte boş başlar; her senaryo o süreçte daha önce hesaplanmamış bir kategori kullanır.
 - İstek sınırları ölçüm boyunca yükseltilir.
 - --tek-cekirdek: süreç tek bir mantıksal çekirdeğe sabitlenir (CPU affinity) ve OMP / OpenBLAS / MKL / numexpr
-  iş parçacıkları 1'e indirilir. DuckDB'nin threads ayarı uygulamada kilitli (SET lock_configuration), bu yüzden
-  değiştirilemez; DuckDB iş parçacıkları da aynı tek çekirdeği paylaşır.
+  iş parçacıkları 1'e indirilir. DuckDB'nin kendi iş parçacıkları için DUCKDB_THREADS (ve DUCKDB_MEMORY_LIMIT,
+  DUCKDB_TEMP_DIR) ortamdan sunucuya aynen geçer; verilmezse DuckDB varsayılanı (tüm çekirdekler).
 - --max-rows N: MAX_ROWS'u N yapar (ör. tüm POI'leri dışa aktarmak için; varsayılan sınır 5000 satır).
 
 Senaryolar (--senaryo ile virgülle seçilir; varsayılan hepsi):
