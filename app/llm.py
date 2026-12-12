@@ -64,6 +64,12 @@ OUTPUT RULES
 - Use unique column aliases (no duplicate names).
 - For proximity filters prefer EXISTS (SELECT 1 FROM poi x WHERE ... AND ST_DWithin(a.geom_m, x.geom_m, N)) over JOIN to avoid duplicates.
 - For "en yakın / en çok / ilk N" questions use ORDER BY + LIMIT.
+- "metro" means metro stations only (kategori = 'metro_istasyonu'). Add Metrobüs, train, tram or funicular
+  stops only when the user names them or asks for rail / public transport in general ("raylı sistem",
+  "toplu taşıma").
+- A bare "place + category" query with no other words ("maltepe market", "Beykoz park") lists those places
+  with SQL. It is not an analysis: analyses need words about where to open something, a shortage / gap, or
+  clustering.
 
 NAME MATCHING (Turkish characters!)
 - A macro norm(text) exists that lowercases and folds Turkish characters (İ/ı/ş/ğ/ç/ö/ü → ascii).
@@ -79,8 +85,8 @@ PLACE LOOKUP (only when the question names ONE specific place by its proper name
   "Referans: <table>.id=<N>, <name>, <ilçe>"; then write the SQL with that id only (r.id = <N> / y.id = <N>),
   e.g. EXISTS (SELECT 1 FROM poi r WHERE r.id = <N> AND ST_DWithin(p.geom_m, r.geom_m, 500)). Before you know
   the id you may leave sql empty. If the name is ambiguous or unknown the server answers the user itself.
-- "X'teki / X'te / X civarında" without a distance means within 500 m of that place; state the radius and the
-  place in the explanation.
+- "X'teki / X'te / X civarında / X çevresinde" without a distance means within 500 m of that place, always
+  500 (not 600 or 1000); state the radius and the place in the explanation.
 
 SPARSE REFERENCE DATA
 - OSM coverage of some categories is very incomplete; check the counts in "poi.kategori values" (e.g. toplanma_alani).
@@ -717,6 +723,84 @@ MISSING_MEASURE_MSG = (
     "oneri what the data can show instead. If the question actually asks for something the data has (e.g. "
     "'kalabalık mahalle' = population), submit the same answer again.")
 
+# "metro" (metroya, metro istasyonu; metrobüs değil) tek başına yalnızca metro_istasyonu demektir. Diğer ulaşım
+# türleri ancak adıyla ya da genel bir sözcükle (raylı sistem, toplu taşıma, ulaşım) istenirse eklenir.
+_METRO = re.compile(r"(?<![a-z0-9])metro(?!bus)", re.I)
+_GENIS_ULASIM = re.compile(r"(?<![a-z0-9])(?:metrobus|rayli|toplu\s+tasim|ulasim|tramvay|tren|marmaray|banliyo|"
+                           r"funikuler|teleferik)", re.I)
+_METRO_DISI = ("metrobus_duragi", "tren_istasyonu", "tramvay_duragi", "funikuler", "rayli_m")
+
+
+def metro_scope_issue(question: str, sql: str) -> list[str]:
+    """Soru yalnızca "metro" diyor ama SQL başka ulaşım kategorileri de kullanıyor mu? Dönüş: o kategoriler."""
+    m = _katla(question)
+    if not sql or not _METRO.search(m) or _GENIS_ULASIM.search(m):
+        return []
+    return [k for k in _METRO_DISI if f"'{k}'" in sql]
+
+
+METRO_MSG = (
+    "The question says 'metro', which means metro stations only (kategori = 'metro_istasyonu'), but the query "
+    "also uses {cats}. Metrobüs stops, train / Marmaray stations, tram stops and funiculars count only when the "
+    "user names them or asks for rail / public transport in general. Rewrite the query with "
+    "kategori = 'metro_istasyonu' only. If the user did ask for those, submit the same answer again.")
+
+# Soruda açık bir mesafe ("300 m", "1,5 km", "500 metre") var mı (katla() edilmiş metinde)
+_MESAFE = re.compile(r"\d+(?:[.,]\d+)?\s*(?:m|mt|km|metre|metreden|kilometre)(?![a-z])", re.I)
+VARSAYILAN_YARICAP_M = 500
+
+
+def dwithin_radii(sql: str) -> list[float]:
+    """SQL'deki ST_DWithin(a, b, N) çağrılarının sabit yarıçapları."""
+    try:
+        import sqlglot
+        from sqlglot import exp
+
+        tree = sqlglot.parse_one(sql, read="duckdb")
+    except Exception:  # noqa: BLE001 - ayrıştırılamazsa kontrol yok (guard zaten hata verir)
+        return []
+    out = []
+    for f in tree.find_all(exp.Anonymous):
+        args = f.expressions
+        if f.name.lower() == "st_dwithin" and len(args) == 3 and isinstance(args[2], exp.Literal) \
+                and not args[2].is_string:
+            try:
+                out.append(float(args[2].this))
+            except ValueError:
+                pass
+    return out
+
+
+def default_radius_issue(question: str, sql: str) -> list[float]:
+    """Soru mesafe vermediği hâlde referans yer çevresi 500 m dışında bir yarıçapla mı aranmış? Dönüş: o
+    yarıçaplar (boşsa sorun yok). Yalnızca sunucunun çözdüğü bir referans yer varken çağrılır."""
+    if not sql or _MESAFE.search(_katla(question)):
+        return []
+    return [r for r in dwithin_radii(sql) if r != VARSAYILAN_YARICAP_M]
+
+
+RADIUS_MSG = (
+    "The question gives no distance, so the area around the reference place is within 500 m "
+    "(ST_DWithin(..., 500)), but the query uses {radii} m. Rewrite it with 500 m and state the radius in the "
+    "explanation. If the user did give a distance, submit the same answer again.")
+
+# Analiz isteyen sözcükler (katla() edilmiş metinde, kelime başı): açık / eksik / ihtiyaç, sıcak nokta / küme,
+# nereye açılmalı / uygun yer...
+_ANALIZ_IPUCU = re.compile(r"(?<![a-z0-9])(?:acig|acik|eksik|yetersiz|ihtiyac|az|yok|sicak|soguk|kume|yogun|nere|"
+                           r"uygun|acil|acma|acar|acac|en\s+iyi|analiz|dagilim|hizmet|firsat|potansiyel)", re.I)
+
+
+def short_list_question(question: str) -> bool:
+    """Kısa "yer + kategori" sorusu mu ("maltepe market"): en çok 3 sözcük ve analiz isteyen sözcük yok."""
+    m = _katla(question)
+    return 0 < len(re.findall(r"[a-z0-9]+", m)) <= 3 and not _ANALIZ_IPUCU.search(m)
+
+
+SHORT_LIST_MSG = (
+    "The question is a short 'place + category' query with no word asking for an analysis (nothing about where "
+    "to open something, a shortage / gap or clustering). Treat it as a list request: return those places with "
+    "SQL and no analiz. If the user really asked for an analysis, submit the same answer again.")
+
 
 def _json_from_text(text: str) -> dict:
     m = re.search(r"\{.*\}", text or "", re.S)
@@ -972,6 +1056,8 @@ class SqlGenerator:
         empty_retried, empty, candidates = False, None, []
         ref, ref_tried, ref_warned = None, False, False  # çözülen referans yer; her geri besleme bir kez
         measure_warned = False  # veride olmayan ölçü (puan, popülerlik...) geri beslemesi, bir kez
+        # kısa liste sorusuna analiz / "metro"ya başka ulaşım türleri / mesafesiz referansta 500 m dışı: bir kez
+        list_warned, metro_warned, radius_warned = False, False, False
 
         attempt = 0
         while attempt < self.max_attempts:
@@ -993,6 +1079,15 @@ class SqlGenerator:
                 errors.append("veride olmayan ölçü: " + ", ".join(eksik_olcu))
                 self.backend.add_feedback(state, handle, MISSING_MEASURE_MSG.format(
                     words=", ".join(f"'{w}'" for w in eksik_olcu)))
+                attempt -= 1
+                continue
+
+            if analiz is not None and not list_warned and not history and short_list_question(question):
+                # "yer + kategori" gibi kısa bir soru analize çevrilmiş: liste olarak bir kez geri besle (deneme
+                # hakkından düşmez). Model ısrar ederse analiz çalışır.
+                list_warned = True
+                errors.append(f"kısa liste sorusuna analiz ({analiz.get('tur')})")
+                self.backend.add_feedback(state, handle, SHORT_LIST_MSG)
                 attempt -= 1
                 continue
 
@@ -1040,6 +1135,25 @@ class SqlGenerator:
                 else:
                     errors.append(f"referans yer adla arandı ({op})")
                     self.backend.add_feedback(state, handle, NAME_REF_MSG.format(op=op))
+                attempt -= 1
+                continue
+
+            fazla = [] if metro_warned else metro_scope_issue(question, sql)
+            if fazla:
+                # "metro" dendi ama metrobüs / tren / tramvay da sorguda: bir kez geri besle (deneme hakkından düşmez)
+                metro_warned = True
+                errors.append("metro sorusunda başka ulaşım türü: " + ", ".join(fazla))
+                self.backend.add_feedback(state, handle, METRO_MSG.format(cats=", ".join(f"'{k}'" for k in fazla)))
+                attempt -= 1
+                continue
+
+            yaricap = [] if (radius_warned or ref is None or konum) else default_radius_issue(question, sql)
+            if yaricap:
+                # Mesafe verilmemiş referans yer çevresi 500 m dışında bir yarıçapla aranmış: bir kez geri besle
+                radius_warned = True
+                errors.append("mesafesiz referans yer, yarıçap " + ", ".join(f"{r:g}" for r in yaricap) + " m")
+                self.backend.add_feedback(state, handle, RADIUS_MSG.format(
+                    radii=", ".join(f"{r:g}" for r in yaricap)))
                 attempt -= 1
                 continue
 

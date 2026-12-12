@@ -407,6 +407,7 @@ REF = {"id": 9721, "tablo": "poi", "ad": "Turyol İskelesi", "ad_veri": "Turyol 
        "ilce": "Beyoğlu"}
 ID_SQL = ("SELECT p.ad, p.kategori, p.geom FROM poi p WHERE p.kategori = 'restoran' AND EXISTS (SELECT 1 FROM poi r "
           "WHERE r.id = 9721 AND ST_DWithin(p.geom_m, r.geom_m, 300))")
+Q300 = "Turyol iskelesine 300 m içindeki restoranlar"
 LIKE_SQL = ("SELECT p.ad, p.kategori, p.geom FROM poi p WHERE p.kategori = 'restoran' AND EXISTS (SELECT 1 FROM poi r "
             "WHERE r.kategori = 'iskele' AND r.ad_norm LIKE '%turyol%' AND ST_DWithin(p.geom_m, r.geom_m, 300))")
 
@@ -443,7 +444,7 @@ def test_like_reference_is_bounced_once():
     client = FakeClient([(LIKE_SQL, "ilk"), ("", "yer", TURYOL), (ID_SQL, "id ile")])
     gen = SqlGenerator(AnthropicBackend("sys", "m", client=client), max_attempts=3,
                        resolve_place=lambda ref, soru: REF)
-    out = gen.ask("q", _rows(lambda s: 2))
+    out = gen.ask(Q300, _rows(lambda s: 2))
     assert out.sql == ID_SQL and len(client.calls) == 3 and out.attempts == 1
     msgs = client.calls[-1]["messages"]  # [soru, model, LIKE uyarısı, model, referans]
     assert "(ad_norm LIKE)" in msgs[2]["content"][0]["content"] and msgs[4]["content"][0]["content"].startswith("Referans:")
@@ -460,7 +461,7 @@ def test_resolved_reference_without_id_is_bounced_once():
     client = FakeClient([("", "yer", TURYOL), (LIKE_SQL.replace("LIKE '%turyol%'", "= norm('Turyol')"), "adla"),
                          (ID_SQL, "id")])
     out = SqlGenerator(AnthropicBackend("sys", "m", client=client), resolve_place=lambda r, s: REF).ask(
-        "q", _rows(lambda s: 2))
+        Q300, _rows(lambda s: 2))
     assert out.sql == ID_SQL and len(client.calls) == 3
     fb = client.calls[2]["messages"][-1]["content"][0]["content"]
     assert fb.startswith("The SQL does not use the resolved reference id.")
@@ -469,7 +470,7 @@ def test_resolved_reference_without_id_is_bounced_once():
 def test_resolved_reference_empty_result_is_not_fed_back():
     client = FakeClient([("", "yer", TURYOL), (ID_SQL, "yakında restoran yok")])
     out = SqlGenerator(AnthropicBackend("sys", "m", client=client), resolve_place=lambda r, s: REF).ask(
-        "q", _rows(lambda s: 0))
+        Q300, _rows(lambda s: 0))
     assert len(client.calls) == 2 and out.result["row_count"] == 0
 
 
@@ -485,7 +486,7 @@ def test_exact_name_lookup_is_bounced_when_server_can_resolve():
     sql = YER_SQL.replace("Kadıköy İskelesi", "Moda")
     client = FakeClient([(sql, "adla"), ("", "yer", {"referans_yer": {"ad": "Moda", "tur": "yer"}}), (ID_SQL, "id")])
     out = SqlGenerator(AnthropicBackend("sys", "m", client=client), resolve_place=lambda r, s: REF).ask(
-        "Moda'daki eczaneler", _rows(lambda s: 2))
+        "Moda'ya 300 m içindeki eczaneler", _rows(lambda s: 2))
     assert out.sql == ID_SQL and len(client.calls) == 3
     assert "(ad_norm =)" in client.calls[-1]["messages"][2]["content"][0]["content"]
     assert "referans yer adla arandı (=)" in out.errors
@@ -594,3 +595,123 @@ def test_gives_up_after_max_attempts():
     with pytest.raises(AskFailed) as e:
         SqlGenerator(AnthropicBackend("sys", "m", client=client), max_attempts=3).ask("q", execute)
     assert e.value.last_sql == "SELECT c" and len(e.value.errors) == 3
+
+
+# ---------------- metro kapsamı, mesafesiz referans yarıçapı, kısa liste sorusu ----------------
+METRO_SQL = ("SELECT p.ad, p.kategori, p.geom FROM poi p WHERE p.kategori = 'park' AND EXISTS (SELECT 1 FROM poi m "
+             "WHERE m.kategori = 'metro_istasyonu' AND ST_DWithin(p.geom_m, m.geom_m, 300))")
+GENIS_SQL = METRO_SQL.replace("m.kategori = 'metro_istasyonu'",
+                              "m.kategori IN ('metro_istasyonu', 'metrobus_duragi', 'tren_istasyonu')")
+
+
+@pytest.mark.parametrize("q,sql,expected", [
+    ("Sarıyer'de metroya 200 m'den yakın okullar", GENIS_SQL, ["metrobus_duragi", "tren_istasyonu"]),
+    ("Sarıyer'de metro istasyonuna yakın okullar", GENIS_SQL, ["metrobus_duragi", "tren_istasyonu"]),
+    ("Sarıyer'de metroya 200 m'den yakın okullar", METRO_SQL, []),
+    ("Sarıyer'de metrobüse yakın okullar", GENIS_SQL, []),          # metrobüs açıkça istendi
+    ("metro ya da tramvaya yakın okullar", GENIS_SQL, []),          # başka tür adıyla istendi
+    ("raylı sisteme ve metroya yakın okullar", GENIS_SQL, []),
+    ("toplu taşıma ve metro durakları", GENIS_SQL, []),
+    ("Sarıyer'deki okullar", GENIS_SQL, []),                        # metro yok
+])
+def test_metro_scope_issue(q, sql, expected):
+    from app.llm import metro_scope_issue
+    assert metro_scope_issue(q, sql) == expected
+
+
+def test_metro_scope_is_bounced_once_then_model_decides():
+    client = FakeClient([(GENIS_SQL, "geniş"), (METRO_SQL, "yalnız metro")])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask(
+        "Sarıyer'de metroya 300 m'den yakın parklar", _rows(lambda s: 4))
+    assert out.sql == METRO_SQL and out.attempts == 1 and len(client.calls) == 2
+    fb = client.calls[1]["messages"][-1]["content"][0]["content"]
+    assert fb.startswith("The question says 'metro'") and "'metrobus_duragi', 'tren_istasyonu'" in fb
+    client = FakeClient([(GENIS_SQL, "a"), (GENIS_SQL, "ısrar")])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask("metroya yakın parklar", _rows(lambda s: 4))
+    assert out.sql == GENIS_SQL and len(client.calls) == 2
+
+
+@pytest.mark.parametrize("sql,expected", [
+    (ID_SQL, [300.0]),
+    (METRO_SQL + " AND ST_DWithin(p.geom_m, x.geom_m, 1e3)", [300.0, 1000.0]),
+    ("SELECT 1 AS x", []),
+    ("SELECT ((", []),
+])
+def test_dwithin_radii(sql, expected):
+    from app.llm import dwithin_radii
+    assert sorted(dwithin_radii(sql)) == expected
+
+
+@pytest.mark.parametrize("q,expected", [
+    ("Turyol iskelesi çevresindeki restoranlar", [300.0]),
+    ("Turyol iskelesine 300 m içindeki restoranlar", []),
+    ("Turyol iskelesine 300m içindeki restoranlar", []),
+    ("Turyol iskelesine 1,5 km mesafedeki restoranlar", []),
+    ("Turyol iskelesine 300 metreden yakın restoranlar", []),
+])
+def test_default_radius_issue(q, expected):
+    from app.llm import default_radius_issue
+    assert default_radius_issue(q, ID_SQL) == expected
+    assert default_radius_issue(q, ID_SQL.replace(", 300))", ", 500))")) == []
+
+
+def test_default_radius_is_bounced_once_with_resolved_reference():
+    sql500 = ID_SQL.replace(", 300))", ", 500))")
+    client = FakeClient([("", "yer", TURYOL), (ID_SQL, "300 m"), (sql500, "500 m")])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client), resolve_place=lambda r, s: REF).ask(
+        "Turyol iskelesi civarındaki restoranlar", _rows(lambda s: 5))
+    assert out.sql == sql500 and out.attempts == 1 and len(client.calls) == 3
+    fb = client.calls[2]["messages"][-1]["content"][0]["content"]
+    assert fb.startswith("The question gives no distance") and "uses 300 m" in fb
+    # referans çözülmediyse (ör. ilçe süzgeci) ya da konum varsa yarıçap kontrolü yok
+    client = FakeClient([(ID_SQL, "a")])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask("q", _rows(lambda s: 5))
+    assert len(client.calls) == 1
+    client = FakeClient([("", "yer", TURYOL), (ID_SQL, "a")])
+    SqlGenerator(AnthropicBackend("sys", "m", client=client), resolve_place=lambda r, s: REF).ask(
+        "Turyol iskelesi civarındaki restoranlar", _rows(lambda s: 5), konum=KONUM)
+    assert len(client.calls) == 2
+
+
+@pytest.mark.parametrize("q,expected", [
+    ("besiktas metro", True),
+    ("maltepe market", True),
+    ("Beykoz parkları", True),
+    ("Esenyurt park açığı", False),
+    ("kafe sıcak noktaları", False),
+    ("eczane nereye açılır", False),
+    ("Kadıköy'de eczane eksik mi", False),
+    ("Kadıköy'de yeni eczane nereye açılmalı", False),
+    ("Beşiktaş'taki metro istasyonları ve okullar", False),   # uzun soru: kontrol yok
+    ("", False),
+])
+def test_short_list_question(q, expected):
+    from app.llm import short_list_question
+    assert short_list_question(q) is expected
+
+
+def test_short_list_question_analysis_is_bounced_once():
+    sql = "SELECT p.ad, p.kategori, p.geom FROM poi p WHERE p.kategori = 'metro_istasyonu'"
+    calls = []
+    analiz = {"analiz": {"tur": "hizmet_acigi", "kategori": "metro_istasyonu", "ilce": "Beşiktaş"}}
+    client = FakeClient([("", "analiz", analiz), (sql, "liste")])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask(
+        "sariyer metro", _rows(lambda s: 5), analyze=lambda a: calls.append(a) or ({}, {}))
+    assert out.sql == sql and calls == [] and out.attempts == 1
+    assert client.calls[1]["messages"][-1]["content"][0]["content"].startswith("The question is a short")
+    # ısrar ederse analiz çalışır; geçmişli kısa takip sorusu ("olur") geri gönderilmez
+    client = FakeClient([("", "a", analiz), ("", "ısrar", analiz)])
+    out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask(
+        "sariyer metro", _rows(lambda s: 5), analyze=lambda a: calls.append(a) or (a, {"ok": 1}))
+    assert len(calls) == 1 and out.analiz is not None and len(client.calls) == 2
+    client = FakeClient([("", "a", analiz)])
+    SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask(
+        "olur", _rows(lambda s: 5), KAFE_GECMIS, analyze=lambda a: (a, {"ok": 1}))
+    assert len(client.calls) == 1
+
+
+def test_prompt_metro_and_short_query_rules():
+    from app.llm import SYSTEM_TEMPLATE
+    assert "\"metro\" means metro stations only (kategori = 'metro_istasyonu')" in SYSTEM_TEMPLATE
+    assert "It is not an analysis" in SYSTEM_TEMPLATE
+    assert "always\n  500 (not 600 or 1000)" in SYSTEM_TEMPLATE

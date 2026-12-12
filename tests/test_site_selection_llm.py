@@ -112,7 +112,7 @@ def test_gemini_analiz_as_json_string_and_feedback():
     seen_http, seen = [], []
     be = _gemini([{"sql": "", "explanation": "x", "analiz": json.dumps({**ANALIZ, "ilce": "Atlantis"})},
                   {"sql": "", "explanation": "y", "analiz": json.dumps(ANALIZ)}], seen_http)
-    out = SqlGenerator(be).ask("Atlantis'te eczane", _no_sql, analyze=_analyze_ok(seen))
+    out = SqlGenerator(be).ask("Atlantis'te eczane nereye açılmalı", _no_sql, analyze=_analyze_ok(seen))
     assert out.analiz["ilce"] == "Kadıköy" and out.attempts == 2
     last = seen_http[1]["messages"][-1]
     assert last["role"] == "tool" and "Atlantis" in last["content"]
