@@ -109,6 +109,19 @@
   .ans-meta { font-size: var(--fs-meta); color: var(--text-3); margin: var(--sp-2) 0 var(--sp-1);
     font-variant-numeric: tabular-nums; }
   .ans.err { border-color: var(--error-line); }
+  /* cevap akışı (web/anim.js): gerçek bilgilerden adım satırları; öğeler sırayla belirir */
+  .ans-steps { list-style: none; margin: 0 0 var(--sp-2); padding: 0; font-size: var(--fs-xs); line-height: 1.55;
+    color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .ans-steps li { display: flex; align-items: flex-start; gap: 6px; }
+  .ans-steps .ic { flex: none; width: 10px; height: 10px; margin-top: 3px; color: var(--accent); }
+  .ans-steps .ic svg { display: block; width: 10px; height: 10px; }
+  .fl-pre { opacity: 0; transform: translateY(3px); }
+  .fl-in { transition: opacity .24s var(--ease), transform .24s var(--ease); }
+  .fl-w { opacity: 0; transition: opacity .12s linear; }
+  .fl-w.on { opacity: 1; }
+  .ys-pin.fl-pre { opacity: 0 !important; }   /* MapLibre işaretçide satır içi opacity yazar */
+  .ys-pin.fl-drop { animation: pin-drop .42s cubic-bezier(.3, 1.4, .5, 1) both; }
+  @keyframes pin-drop { from { opacity: 0; translate: 0 -22px; } 55% { opacity: 1; } to { opacity: 1; translate: 0 0; } }
   .cache-tag { display: inline-block; margin-left: var(--sp-2); padding: 0 6px; border-radius: var(--r-full);
     background: var(--gray-100); color: var(--text-2); font-size: var(--fs-meta); font-weight: var(--fw-medium);
     line-height: 18px; cursor: help; }
@@ -788,6 +801,7 @@
 </dialog>
 
 <script src="export.js"></script>
+<script src="anim.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const EMPTY = { type: "FeatureCollection", features: [] };
@@ -951,6 +965,12 @@ map.once("style.load", () => {
   map.addLayer({ id: "ys-cell-line", type: "line", source: "ys-cell",
     paint: { "line-color": ["case", isHot, INK, "#ffffff"], "line-width": ["case", isHot, 2, 0.4],
              "line-opacity": ["case", isHot, 1, 0.6] } });
+  // Çalışma alanı: analizin ya da sorgunun ilçesinin sınırı (OGC ilceler), hücrelerin üstünde ince çizgi.
+  map.addSource("alan", { type: "geojson", data: EMPTY });
+  map.addLayer({ id: "alan-casing", type: "line", source: "alan", layout: { "line-join": "round" },
+    paint: { "line-color": "#ffffff", "line-width": 4, "line-opacity": 0.7 } });
+  map.addLayer({ id: "alan-line", type: "line", source: "alan", layout: { "line-join": "round" },
+    paint: { "line-color": INK, "line-width": 1.5, "line-opacity": 0.75 } });
   map.addSource("ys-poi", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "ys-poi-dot", type: "circle", source: "ys-poi",
     paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 2, 13.5, 4],
@@ -1889,7 +1909,7 @@ function colorExpr(st) {
 // İkon kaynağı: ikonu olan her obje için bir nokta (alanlarda temsil noktası); id sonuçtakiyle aynı.
 function iconFeatures(st) {
   return { type: "FeatureCollection", features: st.fc.features.filter((f) => f.properties.__ikon).map((f) => ({
-    type: "Feature", id: f.id, properties: { k: f.properties.__ikon },
+    type: "Feature", id: f.id, properties: { k: f.properties.__ikon, __sira: f.properties.__sira },
     geometry: { type: "Point", coordinates: repPoint(f.geometry) } })) };
 }
 
@@ -1897,7 +1917,271 @@ function iconFeatures(st) {
 const resLayers = () => (map.getLayer("res-icon") ? ["res-icon", "res-point", "res-fill"] : ["res-point", "res-fill"]);
 
 // fit=false: harita görünümü korunur (yer seçimi ağırlıkları değişince yalnızca boyama ve liste yenilenir)
-function draw(st, { fit = true } = {}) {
+/* ---- cevap akışı ----
+   Cevap geldikten sonra (önbellekten gelen de) kademeli sunum. Sohbette: adım satırları → kelime kelime metin
+   → tablo satırları → kalın özet. Haritada: flyTo → çalışma alanı sınırı → hücreler (yer seçiminde skora göre
+   düşükten yükseğe) → mevcut yerler, numaralı işaretler ve noktalar → en iyi sonucun kartı kısa süre.
+   Toplam ≤ ~2,6 sn; tıklama, tuş, tekerlek ya da yeni soru akışı anında tamamlar. LLM beklenirken gecikme
+   eklenmez. prefers-reduced-motion açıksa akış yok. Zayıf telefonda (ya da kareler takılırsa) hafif kip:
+   kare kare boyama yapılmaz, katmanlar sırayla tek adımda belirir. */
+const AZ_HAREKET = window.matchMedia("(prefers-reduced-motion: reduce)");
+let akisHafif = isMobile() && ((navigator.deviceMemory || 8) <= 2 || (navigator.hardwareConcurrency || 8) <= 4);
+let akis = null;   // süren akış
+
+function akisBitir() { if (akis) akis.bitir(); }
+["pointerdown", "keydown", "wheel"].forEach((ev) => document.addEventListener(ev, akisBitir, { capture: true, passive: true }));
+
+function yeniAkis() {
+  akisBitir();
+  const isler = [], donguler = new Set(), sonlar = [];
+  let bitti = false;
+  const calis = (j) => { if (j.done) return; j.done = true; try { j.fn(); } catch (e) { console.warn(e); } };
+  const a = {
+    hizli: false,   // zorla bitiriliyor: geçişsiz, hemen son hâl
+    sonMs: 0,       // en geç biten işin zamanı
+    // ms sonra fn (zorla bitirmede sırası gelmemiş işler hemen, sırayla çalışır)
+    at(ms, fn) {
+      const j = { fn, done: false };
+      isler.push(j);
+      a.sonMs = Math.max(a.sonMs, ms);
+      if (a.hizli) calis(j); else j.timer = setTimeout(() => calis(j), ms);
+    },
+    // ms sonra sure boyunca kare kare adim(0..1), sonunda (ya da zorla bitirmede) son()
+    dongu(ms, sure, adim, son) {
+      a.sonMs = Math.max(a.sonMs, ms + sure);
+      a.at(ms, () => {
+        if (a.hizli || akisHafif || sure <= 0) { son(); return; }
+        const d = { son, raf: 0 };
+        donguler.add(d);
+        const t0 = performance.now();
+        let once = t0, yavas = 0;
+        const kare = (now) => {
+          if (now - once > 50 && ++yavas >= 3) akisHafif = true;   // kareler takılıyor: bundan sonra hafif kip
+          once = now;
+          const t = Math.min(1, (now - t0) / sure);
+          if (t >= 1 || akisHafif) { donguler.delete(d); son(); return; }
+          adim(t);
+          d.raf = requestAnimationFrame(kare);
+        };
+        d.raf = requestAnimationFrame(kare);
+      });
+    },
+    // bitince (doğal ya da zorla) çalışır; argüman: zorla bitirildi mi
+    son(fn) { sonlar.push(fn); },
+    kapat() { a.at(a.sonMs + 30, tamamla); },
+    bitir() {
+      if (bitti) return;
+      a.hizli = true;
+      for (let i = 0; i < isler.length; i++) { clearTimeout(isler[i].timer); calis(isler[i]); }
+      tamamla();
+    },
+  };
+  function tamamla() {
+    if (bitti) return;
+    bitti = true;
+    donguler.forEach((d) => { cancelAnimationFrame(d.raf); d.son(); });
+    donguler.clear();
+    isler.forEach((j) => clearTimeout(j.timer));
+    if (akis === a) akis = null;
+    sonlar.forEach((fn) => { try { fn(a.hizli); } catch (e) { console.warn(e); } });
+  }
+  akis = a;
+  return a;
+}
+
+// Öğeyi gizler ve ms'de yumuşakça gösterir; akış bitince sınıflar temizlenir.
+function akisGoster(a, e, ms) {
+  if (!e) return;
+  e.classList.add("fl-pre");
+  a.at(ms, () => {
+    if (!a.hizli) e.classList.add("fl-in");
+    e.classList.remove("fl-pre");
+  });
+  a.son(() => e.classList.remove("fl-in", "fl-pre"));
+}
+
+// Adım satırları (sohbette cevabın en üstünde, küçük ve gri); hepsi cevaptaki alanlardan.
+function adimListesi(data, st) {
+  const kat = st.cats.length ? st.cats.map(([k]) => katAd(k)) : outerCategories(data.sql).map(katAd);
+  const ilk = st.ranked[0];
+  const satirlar = GeoAnim.adimlar(data, { kategoriler: kat, geomTable: st.geomTable,
+                                           ilkAd: ilk ? displayName(ilk.properties).text : null });
+  if (!satirlar.length) return null;
+  const ul = el("ul", "ans-steps");
+  ul.setAttribute("aria-label", "Yapılanlar");
+  satirlar.forEach((s) => {
+    const li = el("li");
+    const ic = el("span", "ic");
+    ic.innerHTML = CHECK_SVG;
+    li.appendChild(ic);
+    li.appendChild(el("span", null, s));
+    ul.appendChild(li);
+  });
+  return ul;
+}
+
+// Sohbet paneli: adımlar → ilk paragraf kelime kelime → liste/tablo satırları → özet ve geri kalan her şey.
+function akisPanel(a, t, steps, prose) {
+  const node = t.ans;
+  const items = steps ? [...steps.children] : [];
+  const rows = [...node.querySelectorAll("table.res tbody tr, .ys-list > .ys-row, .ys-list > .sn-h, .ys-list > .sn-bos")];
+  const kaplar = new Set(rows.map((r) => [...node.children].find((c) => c.contains(r))));
+  const words = prose ? GeoAnim.kelimeler(prose.textContent) : [];
+  const z = GeoAnim.zamanlama({ adim: items.length, kelime: words.length, satir: rows.length });
+  items.forEach((li, i) => akisGoster(a, li, i * z.adimAra));
+  if (prose && words.length) {
+    const metin = prose.textContent;
+    prose.textContent = "";
+    const spans = words.map((w) => prose.appendChild(el("span", "fl-w", w)));
+    let k = 0;
+    const goster = (n) => { for (; k < n; k++) spans[k].classList.add("on"); };
+    a.dongu(z.metinBas, z.metinSure, (u) => goster(Math.ceil(u * spans.length)), () => { prose.textContent = metin; });
+  }
+  kaplar.forEach((c) => akisGoster(a, c, z.satirBas));
+  rows.forEach((r, i) => akisGoster(a, r, z.satirBas + i * z.satirAra));
+  // Geri kalan (özet, meta, uyarı, ağırlıklar, İndir, öneri) en son, birlikte
+  [...node.children].filter((c) => !c.classList.contains("ans-by") && c !== steps && c !== prose && !kaplar.has(c))
+    .forEach((c) => akisGoster(a, c, z.ozet));
+  if (t.oneriEl && !node.contains(t.oneriEl)) akisGoster(a, t.oneriEl, z.ozet);
+}
+
+// Çalışma alanının ilçesi: analizin ilçesi (merkez çevresi değilse) ya da tek ilçeye süzülen POI sorgusu.
+const ALAN_ONBELLEK = new Map();
+function alanIlcesi(st) {
+  const a = st.analiz || st.sicak;
+  if (a) return a.ilce && !a.merkez ? a.ilce : null;
+  const res = st.data.sonuc;
+  return st.geomTable === "poi" && res && res.row_count > 1 ? GeoAnim.sqlIlce(st.data.sql) : null;
+}
+function alanGoster(st) {
+  const src = map.getSource("alan");
+  src.setData(EMPTY);
+  const ad = alanIlcesi(st);
+  if (!ad) return;
+  const key = ad.toLocaleLowerCase("tr");
+  if (!ALAN_ONBELLEK.has(key)) {
+    ALAN_ONBELLEK.set(key, fetch(`ogc/collections/ilceler/items?ad=${encodeURIComponent(ad)}&f=json`)
+      .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .catch(() => { ALAN_ONBELLEK.delete(key); return EMPTY; }));
+  }
+  ALAN_ONBELLEK.get(key).then((fc) => { if (current === st) src.setData(fc); });
+}
+
+// Harita: kamera, sınır, dolgu, işaretler; her parça zorla bitirmede son hâline geçer.
+function akisHarita(a, st, fill, fit) {
+  const kademe = (ms, sure, uygula) => {
+    uygula(0);
+    a.dongu(ms, sure, (k) => uygula(EASE_IO(k)), () => uygula(1));
+  };
+  // 1. kamera
+  const cam = fit ? fitResults(st, { fly: akisHafif ? 700 : 1000 }) : null;
+  if (cam) a.son((zorla) => { if (zorla && map.isEasing()) map.jumpTo(cam); });
+  // 2. çalışma alanı sınırı
+  ["alan-line", "alan-casing"].forEach((l) => {
+    const v = l === "alan-line" ? 0.75 : 0.7;
+    map.setPaintProperty(l, "line-opacity-transition", { duration: 0, delay: 0 });
+    map.setPaintProperty(l, "line-opacity", 0);
+    a.at(150, () => {
+      map.setPaintProperty(l, "line-opacity-transition", { duration: a.hizli ? 0 : 500, delay: 0 });
+      map.setPaintProperty(l, "line-opacity", v);
+    });
+  });
+  // Kademeli belirme feature-state "g" (0..1) ile: veriye bağlı ifadeyi her karede değiştirmek MapLibre'de
+  // kaynağı yeniden işletir (akış bitene kadar görünmez); ifade bir kez kurulur, karelerde yalnızca durum değişir.
+  const G = ["coalesce", ["feature-state", "g"], 0];
+  const durum = (src, fs) => {
+    const once = new Map();
+    return (gFn) => fs.forEach((f, i) => {
+      const g = Math.round(Math.max(0, Math.min(1, gFn(f, i))) * 10) / 10;
+      if (once.get(f.id) !== g) { once.set(f.id, g); map.setFeatureState({ source: src, id: f.id }, { g }); }
+    });
+  };
+  const sabitGecis = (l, p, v, dur) => {
+    map.setPaintProperty(l, p + "-transition", { duration: dur, delay: 0 });
+    map.setPaintProperty(l, p, v);
+  };
+  if (st.analiz) {
+    // 3. yer seçimi: hücre çizgileri, ardından skora göre düşükten yükseğe dolgu
+    sabitGecis("ys-cell-line", "line-opacity", 0, 0);
+    a.at(200, () => sabitGecis("ys-cell-line", "line-opacity", 0.6, a.hizli ? 0 : 400));
+    const hucre = st.analiz.hucreler.features.filter((f) => f.id !== undefined && f.id !== null);
+    const hg = durum("ys-cell", hucre);
+    const cls = st.ysClasses || [];
+    const lo = cls.length ? cls[0].from : 0, hi = cls.length ? cls[cls.length - 1].to : 100;
+    const bant = Math.max((hi - lo) * 0.25, 1e-6);
+    map.setPaintProperty("ys-cell-fill", "fill-opacity", ["*", G, 0.72]);
+    hg(() => 0);
+    a.dongu(650, 800, (u) => {
+      const esik = lo + EASE_IO(u) * (hi - lo + bant);
+      hg((f) => (esik - Number(f.properties.skor)) / bant);
+    }, () => hg(() => 1));
+    a.son(() => {
+      sabitGecis("ys-cell-line", "line-opacity", ["case", isHot, 1, 0.6], 0);
+      map.setPaintProperty("ys-cell-fill", "fill-opacity", ["case", isHover, 0.92, 0.72]);
+    });
+    // mevcut yerler (soluk noktalar; yalnızca zoom ifadesi, yeniden işleme yok), sonra adaylar tek tek düşer
+    kademe(1150, 450, (k) => {
+      map.setPaintProperty("ys-poi-dot", "circle-opacity", ["interpolate", ["linear"], ["zoom"], 13.5, 0.55 * k, 14, 0]);
+      map.setPaintProperty("ys-poi-dot", "circle-stroke-opacity", ["interpolate", ["linear"], ["zoom"], 13.5, 0.8 * k, 14, 0]);
+      if (map.getLayer("ys-poi-icon")) {
+        map.setPaintProperty("ys-poi-icon", "icon-opacity", ["interpolate", ["linear"], ["zoom"], 13.5, 0, 14, 0.5 * k]);
+      }
+    });
+    ysMarkers.forEach((m, i) => {
+      const e = m.getElement();
+      e.classList.add("fl-pre");
+      a.at(1450 + i * 60, () => {
+        e.classList.remove("fl-pre");
+        if (a.hizli) return;
+        e.classList.add("fl-drop");
+        e.addEventListener("animationend", () => e.classList.remove("fl-drop"), { once: true });
+      });
+    });
+  } else {
+    // 3. alanlar (ve çizgiler) opaklığı artarak dolar; 4. noktalar ve ikonlar listedeki sırayla tek tek belirir
+    const feats = st.fc.features;
+    const alanlar = feats.filter((f) => f.geometry && !isPointGeom(f.geometry));
+    const noktalar = feats.filter((f) => f.geometry && isPointGeom(f.geometry));
+    setResultOpacity(fill, 1, 0);   // son hâlin ifadeleri; akış boyunca "g" ile çarpılır
+    const sar = (l, p) => map.setPaintProperty(l, p, ["*", G, map.getPaintProperty(l, p)]);
+    sar("res-fill", "fill-opacity");
+    sar("res-line", "line-opacity");
+    sar("res-point", "circle-opacity");
+    sar("res-point", "circle-stroke-opacity");
+    if (map.getLayer("res-icon")) {
+      map.setPaintProperty("res-icon", "icon-opacity", ["interpolate", ["linear"], ["zoom"], ICON_ZOOM - 0.5, 0, ICON_ZOOM, G]);
+    }
+    const ag = durum("res", alanlar), ng = durum("res", noktalar);
+    const ikonlar = (st.iconFc && st.iconFc.features) || [];   // ikon objeleri sonuçla aynı kimlikte
+    const ig = durum("res-icon", ikonlar);
+    ag(() => 0); ng(() => 0); ig(() => 0);
+    if (alanlar.length) a.dongu(650, 750, (u) => { const k = EASE_IO(u); ag(() => k); }, () => ag(() => 1));
+    if (noktalar.length || ikonlar.length) {
+      const n = Math.min(st.ranked.length, 12);
+      const sira = (f) => (Number.isFinite(f.properties.__sira) ? f.properties.__sira : 1e6);
+      const adim = (k) => { const x = k * (n + 1); ng((f) => x - sira(f)); ig((f) => x - sira(f)); };
+      a.dongu(alanlar.length ? 1400 : 800, 750, (u) => adim(u), () => { ng(() => 1); ig(() => 1); });
+    }
+    a.son(() => setResultOpacity(fill, 1, 0));
+  }
+  // 5. bitince en iyi sonucun kartı kısa süre açık kalır (zorla bitirilince ve mobilde açılmaz: küçük
+  // haritayı kapatır, alt sayfanın altında kalır)
+  a.son((zorla) => {
+    const f = st.ranked[0], res = st.data.sonuc;
+    if (zorla || isMobile() || !f || !f.geometry || current !== st || pinnedId !== null || st.data.rota) return;
+    if (st.geomTable === "mahalle_karnesi" && res && res.row_count === 1) return;   // karne paneli açılıyor
+    const box = tipFor(f, false);
+    tipPopup.setLngLat(st.analiz ? f.geometry.coordinates : repPoint(f.geometry)).setDOMContent(box).addTo(map);
+    setHover(f.id);
+    setTimeout(() => {
+      const pe = tipPopup.getElement();
+      if (pe && pe.contains(box)) { tipPopup.remove(); if (hoverId === f.id) setHover(null); }
+    }, 2500);
+  });
+}
+
+function draw(st, { fit = true, anim = null } = {}) {
+  if (!anim) akisBitir();   // eski cevabı gösterme / yeniden boyama: süren akış hemen tamamlanır
   current = st;
   if (!mapReady) { pending = st; return; }
   unhover();
@@ -1906,11 +2190,13 @@ function draw(st, { fit = true } = {}) {
   clearRoute();  // rota eski sonucun objesine aitti
   setResultOpacity(0, 0, 0);   // yeni sonuç görünmez başlar, yüklenince yumuşakça belirir
   // Yer seçimi: adaylar numaralı HTML işaretçileriyle çizilir; sonuç katmanı (nokta) boş kalır.
+  if (anim) st.ranked.forEach((f, i) => { f.properties.__sira = i; });   // noktalar listedeki sırayla belirsin
   map.getSource("res").setData(st.analiz ? EMPTY : st.fc);
-  map.getSource("res-icon").setData(st.analiz ? EMPTY : iconFeatures(st));
+  map.getSource("res-icon").setData(st.analiz ? EMPTY : (st.iconFc = iconFeatures(st)));
   drawAnaliz(st);
   st.refFc = refFeatures(st.data);
   map.getSource("ref").setData(st.refFc);
+  alanGoster(st);
 
   const color = colorExpr(st);
   st.color = color;
@@ -1923,6 +2209,14 @@ function draw(st, { fit = true } = {}) {
   map.setPaintProperty("res-point", "circle-color", katli ? color : ["case", isHot, ACCENT_STRONG, color]);
   map.setPaintProperty("res-sel", "circle-color", katli ? color : ACCENT);
   map.setPaintProperty("res-sel", "circle-stroke-color", katli ? color : ACCENT);
+  if (anim) {
+    akisHarita(anim, st, koroplet ? 0.82 : 0.38, fit);
+    renderCard(st);
+    return;
+  }
+  // akış dışında yer seçimi katmanları son hâlinde
+  map.setPaintProperty("ys-cell-fill", "fill-opacity", ["case", isHover, 0.92, 0.72]);
+  map.setPaintProperty("ys-cell-line", "line-opacity", ["case", isHot, 1, 0.6]);
   fadeInResults(koroplet ? 0.82 : 0.38);
   renderCard(st);
   if (fit) fitResults(st);
@@ -1961,8 +2255,9 @@ function fadeInResults(fill) {
 }
 
 // Haritayı sonucun tamamına sığdırır ("bana en yakın ..." sonuçlarında başlangıç noktası da görünür).
-function fitResults(st) {
-  if (!mapReady || !st) return;
+// fly (ms): cevap akışında yumuşak flyTo; kamera hedefi döner (akış zorla bitirilince oraya atlanır).
+function fitResults(st, { fly = 0 } = {}) {
+  if (!mapReady || !st) return null;
   let b = bbox(st.analiz ? st.analiz.hucreler : st.fc);   // yer seçimi: ilçenin tüm hücreleri görünsün
   // Hizmet açığı: en büyük açık bölgelere (listedeki ilk CHAT_ROWS mahalle) yakınlaşılır; tüm alan uzaklaşınca görünür.
   if (st.acik && st.groups && st.groups.size) {
@@ -1975,7 +2270,14 @@ function fitResults(st) {
   if (b && rb) b = [Math.min(b[0], rb[0]), Math.min(b[1], rb[1]), Math.max(b[2], rb[2]), Math.max(b[3], rb[3])];
   const k = st.data._konum;
   if (b && k) b = [Math.min(b[0], k.lon), Math.min(b[1], k.lat), Math.max(b[2], k.lon), Math.max(b[3], k.lat)];
-  if (b) map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: mapPadding(), maxZoom: 15.5, duration: 1100, easing: EASE_IO });
+  if (!b) return null;
+  if (fly) {
+    const cam = map.cameraForBounds([[b[0], b[1]], [b[2], b[3]]], { padding: mapPadding(), maxZoom: 15.5 });
+    if (cam) map.flyTo({ ...cam, duration: fly, curve: 1.3, essential: false });
+    return cam || null;
+  }
+  map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: mapPadding(), maxZoom: 15.5, duration: 1100, easing: EASE_IO });
+  return null;
 }
 
 function mapPadding() {
@@ -3250,7 +3552,9 @@ function renderSuccess(t, data) {
   const st = prepare(data);
   t.state = st;
 
-  // Sıra: özet (kalın) → açıklama → meta → SQL (kapalı) → tablo → öneri → İndir
+  // Sıra: adım satırları → özet (kalın) → açıklama → meta → SQL (kapalı) → tablo → öneri → İndir
+  const steps = adimListesi(data, st);
+  if (steps) node.appendChild(steps);
   if (st.sicak) {
     // Sıcak nokta: bulgular sunucunun metni (Moran's I, en güçlü noktalar); modelin açıklaması yöntemi anlatır.
     node.appendChild(t.summaryEl = el("p", "summary", st.acik ? acSummary(st.sicak) : snSummary(st.sicak)));
@@ -3261,6 +3565,7 @@ function renderSuccess(t, data) {
     if (sum) node.appendChild(t.summaryEl = el("p", "summary", sum));
   }
   if (data.aciklama) node.appendChild(el("p", "prose" + (st.sicak ? " muted" : ""), data.aciklama));
+  const prose = node.querySelector(".prose");   // akışta kelime kelime akan paragraf
   if (res && res.row_count === 0) {
     node.appendChild(el("p", "prose", "Bu soruya uyan bir sonuç bulunamadı."));
   }
@@ -3300,7 +3605,8 @@ function renderSuccess(t, data) {
   t.qn.classList.add("clickable");
   t.qn.onclick = () => activate(t);
   keyActivate(t.qn);
-  draw(st);
+  const ak = AZ_HAREKET.matches ? null : yeniAkis();   // hareket azaltma açıksa akış yok
+  draw(st, { anim: ak });
   // Tek mahallenin karnesi soruldu (mahalle_karnesi'nden tek satır): karne paneli de açılır.
   const kr1 = st.geomTable === "mahalle_karnesi" && res && res.row_count === 1 ? res.rows[0] : null;
   if (kr1 && filled(kr1.ad)) openKarneByName(kr1.ad, kr1.ilce);
@@ -3311,6 +3617,7 @@ function renderSuccess(t, data) {
   if (st.sicak) node.appendChild(exportMenu(st.acik ? acExportData(data) : snExportData(data)));
   else if (st.analiz && res && res.rows.length) node.appendChild(t.ysDl = exportMenu(ysExportData(data)));
   else if (res && res.rows.length) node.appendChild(exportMenu(data));
+  if (ak) { akisPanel(ak, t, steps, prose); ak.kapat(); }
   // Cevap panele sığmıyorsa başından göster (özet satırı görünsün), sığıyorsa sonuna kaydır.
   const tall = t.node.getBoundingClientRect().height > $("thread").clientHeight;
   t.node.scrollIntoView({ block: tall ? "start" : "end" });
@@ -3561,6 +3868,7 @@ const konumSorusu = (q) => KONUM_SORUSU.test(q.toLocaleLowerCase("tr"));
 
 async function ask(q) {
   if (busy) return;
+  akisBitir();   // önceki cevabın akışı hemen tamamlanır
   if (!userLoc && etkilesim && konumSorusu(q) && !(await konumIste())) {
     bekleyenSoru = q;   // konum işaretlenince gönderilir
     return;
@@ -3635,7 +3943,8 @@ $("new").onclick = () => {
   unhover();
   pinPopup.remove();
   clearRoute();
-  if (mapReady) ["res", "res-icon", "ref"].forEach((s) => map.getSource(s).setData(EMPTY));
+  akisBitir();
+  if (mapReady) ["res", "res-icon", "ref", "alan"].forEach((s) => map.getSource(s).setData(EMPTY));
   $("card").classList.remove("show");
   history.replaceState(null, "", soruAdresi(null));
   map.flyTo({ center: [29.0, 41.04], zoom: 9.4, duration: 700 });
