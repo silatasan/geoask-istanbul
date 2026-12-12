@@ -572,52 +572,67 @@ which one is meant, or use the district in the question to pick the right one). 
 example (a test checks this). `--karsilastir ETIKET...` prints runs side by side and lists the questions whose
 result changed.
 
-**Results, 10-12 December 2026** (Gemini `gemini-flash-lite-latest`, with `gemini-flash-latest` as fallback).
-Runs a and b came after the reference-place and prompt fixes; they started on 10 December and finished on
-12 December with `--sadece-eksikler` after the free quota reset. Run c was on 12 December, after the prompt
-stopped naming the location buttons (one question, `takip-1`, timed out at Gemini and was asked again with
-`--sadece-eksikler`). Every question was scored in all three runs.
+**Results, 10-12 December 2026** (Gemini `gemini-flash-lite-latest`, with `gemini-flash-latest` as fallback,
+temperature 0).
+- Runs a and b came after the reference-place and prompt fixes. They started on 10 December and finished on
+  12 December with `--sadece-eksikler` after the free quota reset.
+- Run c was on 12 December, after the prompt stopped naming the location buttons (`takip-1` timed out at Gemini
+  and was asked again with `--sadece-eksikler`).
+- Runs d, e and f were on 12 December, after the fix batch for the three questions that failed in b and c
+  (below); each run is on the code after the previous fix. A question the provider could not answer (one Gemini
+  503 in run d) was asked again with `--sadece-eksikler`. Every question was scored in every run.
 
-| category | run a | run b | run c |
-|---|---:|---:|---:|
-| simple filter | 6 / 6 | 6 / 6 | 6 / 6 |
-| distance / proximity | 6 / 6 | 6 / 6 | 5 / 6 |
-| ratio / population | 5 / 5 | 5 / 5 | 5 / 5 |
-| ranking / top N | 5 / 5 | 5 / 5 | 5 / 5 |
-| place names | 6 / 6 | 5 / 6 | 5 / 6 |
-| misspelt / unaccented | 4 / 4 | 3 / 4 | 4 / 4 |
-| scorecard | 3 / 3 | 3 / 3 | 3 / 3 |
-| site selection | 4 / 4 | 4 / 4 | 4 / 4 |
-| hot spots | 3 / 3 | 3 / 3 | 3 / 3 |
-| service gaps | 3 / 3 | 3 / 3 | 3 / 3 |
-| unanswerable | 4 / 4 | 4 / 4 | 4 / 4 |
-| non-existent place | 2 / 2 | 2 / 2 | 2 / 2 |
-| follow-up | 4 / 4 | 4 / 4 | 4 / 4 |
-| **total** | **55 / 55 (100 %)** | **53 / 55 (96 %)** | **53 / 55 (96 %)** |
-| SQL questions | 35 / 35 | 33 / 35 | 33 / 35 |
-| right on the first attempt | 53 | 51 | 52 |
-| median / worst time | 2.3 s / 38.6 s | 2.3 s / 36.9 s | 1.8 s / 41.4 s |
+| category | run a | run b | run c | run d | run e | run f |
+|---|---:|---:|---:|---:|---:|---:|
+| simple filter | 6 / 6 | 6 / 6 | 6 / 6 | 6 / 6 | 6 / 6 | 6 / 6 |
+| distance / proximity | 6 / 6 | 6 / 6 | 5 / 6 | 5 / 6 | 6 / 6 | 6 / 6 |
+| ratio / population | 5 / 5 | 5 / 5 | 5 / 5 | 5 / 5 | 5 / 5 | 5 / 5 |
+| ranking / top N | 5 / 5 | 5 / 5 | 5 / 5 | 5 / 5 | 5 / 5 | 5 / 5 |
+| place names | 6 / 6 | 5 / 6 | 5 / 6 | 6 / 6 | 6 / 6 | 6 / 6 |
+| misspelt / unaccented | 4 / 4 | 3 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 |
+| scorecard | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 |
+| site selection | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 |
+| hot spots | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 |
+| service gaps | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 |
+| unanswerable | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 |
+| non-existent place | 2 / 2 | 2 / 2 | 2 / 2 | 2 / 2 | 1 / 2 | 1 / 2 |
+| follow-up | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 |
+| **total** | **55 / 55** | **53 / 55** | **53 / 55** | **54 / 55** | **54 / 55** | **54 / 55** |
+| SQL questions | 35 / 35 | 33 / 35 | 33 / 35 | 34 / 35 | 35 / 35 | 35 / 35 |
+| right on the first attempt | 53 | 51 | 52 | 53 | 53 | 53 |
+| median / worst time | 2.3 s / 38.6 s | 2.3 s / 36.9 s | 1.8 s / 41.4 s | 2.1 s / 5.4 s | 1.8 s / 5.2 s | 1.7 s / 5.6 s |
 
-**Average of the three runs: 161 / 165 (98 %).** In runs a and b two ranking questions needed a second model
-turn (`sira-1`, `sira-3`), in run c only `sira-1`. `gemini-flash-lite-latest` answered every question except one
-in run b and one in run c, which went to the fallback model after a timeout.
+**Current code (run f): 54 / 55 (98 %), every SQL question right. Average of the six runs: 323 / 330 (98 %).**
+`sira-1` and `sira-3` (ranking) sometimes need a second model turn; in runs d–f only `sira-3` did.
 
 **Control set: 10 / 10** (4 / 4 rating and popularity questions refused, 6 / 6 same-name places resolved or
 asked about), all on the first attempt.
 
-The failures in runs b and c (all right in run a):
-- *Moda'daki restoranlar*: every correct result was found, but the model used a 600 m radius instead of 500 m,
-  so it returned 46 restaurants instead of 37 (runs b and c).
-- *besiktas metro*: this short "place + category" question was once read as a request for an analysis (service
-  gaps for metro stations) instead of a list; a known limitation.
-- *Üsküdar'da metroya 300 m'den yakın parklar* (run c): "metro" is sometimes read broadly enough to include
-  metrobus stops, which adds 5 parks; asked three more times separately (`2026-12-12-c2-*`), it was right twice.
+The failures in runs b and c (all right in run a), and the fix batch after them:
+- *Moda'daki restoranlar* (runs b and c): the model used a 600 m radius instead of 500 m (46 restaurants
+  instead of 37). Fix: when the server has resolved a named place and the question gives no distance, a query
+  with any radius other than 500 m is sent back once.
+- *besiktas metro* (run b): this short "place + category" question was read as a request for an analysis
+  (service gaps for metro stations). Fix: a bare place + category question (at most three words, suffixes after
+  an apostrophe not counted, no analysis words) answered with an analysis is sent back once as a list request.
+- *Üsküdar'da metroya 300 m'den yakın parklar* (run c, and once in three separate retries): "metro" was read
+  broadly enough to include Metrobüs stops. Fix: a transport word selects only its own category; when the
+  question names a single kind of transport, a query that also uses other kinds is sent back once. Several
+  kinds, a general phrase (*raylı sistem*, *toplu taşıma*) or a bare *durak* / *istasyon* allow several.
+
+Each check sends the answer back at most once and does not use up an attempt; if the model gives the same answer
+again, it stands. The first version of the metro rule named the kinds side by side in the prompt, and in run d
+the model added metro stations to a tram question (`mesafe-5`); the general rule fixed it. In run e a
+non-existent square's cafés became a site selection analysis (`olmayan-1`); now a site selection for a question
+with no word about opening or a suitable location (*açmak*, *açılmalı*, *nereye*, *uygun*, *yeni*) is sent back
+once too. In run f the answer to `olmayan-2` said the place is not in the data, but without the word the scorer
+looks for (*bulunamadı*). No question was wrong in both e and f.
 
 For reference, the first run on the morning of 10 December, before the fixes (`eval/sonuclar/2026-12-10.json`),
 scored 53 / 55: it matched every Turyol pier with `LIKE '%turyol%'` and answered a rating question with the
 access score. Both questions were right in runs a and b.
 
-55 questions are a small sample and the model is not deterministic: runs differ by two answers, so the
+55 questions are a small sample and the model is not deterministic, even at temperature 0: runs differ by up to two answers, so the
 numbers show the order of magnitude, not a precise rate.
 
 ## Quick start
