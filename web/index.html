@@ -115,7 +115,7 @@
   .ans-steps li { display: flex; align-items: flex-start; gap: 6px; }
   .ans-steps .ic { flex: none; width: 10px; height: 10px; margin-top: 3px; color: var(--accent); }
   .ans-steps .ic svg { display: block; width: 10px; height: 10px; }
-  .fl-pre { opacity: 0; transform: translateY(3px); }
+  .fl-pre { opacity: 0; transform: translateY(3px); pointer-events: none; }   /* gizliyken fareye tepki vermesin */
   .fl-in { transition: opacity .24s var(--ease), transform .24s var(--ease); }
   .fl-w { opacity: 0; transition: opacity .12s linear; }
   .fl-w.on { opacity: 1; }
