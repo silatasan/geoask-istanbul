@@ -604,28 +604,41 @@ GENIS_SQL = METRO_SQL.replace("m.kategori = 'metro_istasyonu'",
                               "m.kategori IN ('metro_istasyonu', 'metrobus_duragi', 'tren_istasyonu')")
 
 
+TRAM_SQL = METRO_SQL.replace("m.kategori = 'metro_istasyonu'", "(m.kategori = 'tramvay_duragi' OR m.kategori = "
+                                                                "'metro_istasyonu')")
+YALNIZ_TRAM = METRO_SQL.replace("'metro_istasyonu'", "'tramvay_duragi'")
+
+
 @pytest.mark.parametrize("q,sql,expected", [
-    ("Sarıyer'de metroya 200 m'den yakın okullar", GENIS_SQL, ["metrobus_duragi", "tren_istasyonu"]),
-    ("Sarıyer'de metro istasyonuna yakın okullar", GENIS_SQL, ["metrobus_duragi", "tren_istasyonu"]),
-    ("Sarıyer'de metroya 200 m'den yakın okullar", METRO_SQL, []),
-    ("Sarıyer'de metrobüse yakın okullar", GENIS_SQL, []),          # metrobüs açıkça istendi
-    ("metro ya da tramvaya yakın okullar", GENIS_SQL, []),          # başka tür adıyla istendi
-    ("raylı sisteme ve metroya yakın okullar", GENIS_SQL, []),
-    ("toplu taşıma ve metro durakları", GENIS_SQL, []),
-    ("Sarıyer'deki okullar", GENIS_SQL, []),                        # metro yok
+    ("Sarıyer'de metroya 200 m'den yakın okullar", GENIS_SQL, ("metro_istasyonu", ["metrobus_duragi", "tren_istasyonu"])),
+    ("Sarıyer'de metro istasyonuna yakın okullar", GENIS_SQL, ("metro_istasyonu", ["metrobus_duragi", "tren_istasyonu"])),
+    ("Sarıyer'de metroya 200 m'den yakın okullar", METRO_SQL, None),
+    ("Beyoğlu'nda tramvay durağına yakın kafeler", TRAM_SQL, ("tramvay_duragi", ["metro_istasyonu"])),
+    ("Beyoğlu'nda tramvay durağına yakın kafeler", YALNIZ_TRAM, None),
+    ("Şişli'de metrobüse yakın okullar", GENIS_SQL, ("metrobus_duragi", ["metro_istasyonu", "tren_istasyonu"])),
+    ("Pendik'te Marmaray'a yakın parklar", GENIS_SQL, ("tren_istasyonu", ["metro_istasyonu", "metrobus_duragi"])),
+    ("vapur iskelesine yakın kafeler", GENIS_SQL, ("iskele", ["metro_istasyonu", "metrobus_duragi", "tren_istasyonu"])),
+    ("metro ya da tramvaya yakın okullar", GENIS_SQL, None),          # birden çok tür
+    ("raylı sisteme yakın okullar", GENIS_SQL, None),                 # genel ifade
+    ("toplu taşıma ve metro durakları", GENIS_SQL, None),
+    ("Kadıköy İskelesi'ne 1 km içindeki duraklar", GENIS_SQL, None),  # tür yer adında, istenen genel "duraklar"
+    ("Sarıyer'deki okullar", GENIS_SQL, None),                        # tür yok
+    ("metroya yakın parklar", METRO_SQL.replace("ST_DWithin", "'rayli_m' = m.kategori AND ST_DWithin"),
+     ("metro_istasyonu", ["rayli_m"])),
 ])
-def test_metro_scope_issue(q, sql, expected):
-    from app.llm import metro_scope_issue
-    assert metro_scope_issue(q, sql) == expected
+def test_transport_scope_issue(q, sql, expected):
+    from app.llm import transport_scope_issue
+    assert transport_scope_issue(q, sql) == expected
 
 
-def test_metro_scope_is_bounced_once_then_model_decides():
-    client = FakeClient([(GENIS_SQL, "geniş"), (METRO_SQL, "yalnız metro")])
+def test_transport_scope_is_bounced_once_then_model_decides():
+    client = FakeClient([(TRAM_SQL, "geniş"), (YALNIZ_TRAM, "yalnız tramvay")])
     out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask(
-        "Sarıyer'de metroya 300 m'den yakın parklar", _rows(lambda s: 4))
-    assert out.sql == METRO_SQL and out.attempts == 1 and len(client.calls) == 2
+        "Fatih'te tramvay durağına 200 m'den yakın parklar", _rows(lambda s: 4))
+    assert out.sql == YALNIZ_TRAM and out.attempts == 1 and len(client.calls) == 2
     fb = client.calls[1]["messages"][-1]["content"][0]["content"]
-    assert fb.startswith("The question says 'metro'") and "'metrobus_duragi', 'tren_istasyonu'" in fb
+    assert fb.startswith("The question names one kind of transport") and "kategori = 'tramvay_duragi'" in fb
+    assert "also uses 'metro_istasyonu'" in fb
     client = FakeClient([(GENIS_SQL, "a"), (GENIS_SQL, "ısrar")])
     out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask("metroya yakın parklar", _rows(lambda s: 4))
     assert out.sql == GENIS_SQL and len(client.calls) == 2
@@ -712,6 +725,8 @@ def test_short_list_question_analysis_is_bounced_once():
 
 def test_prompt_metro_and_short_query_rules():
     from app.llm import SYSTEM_TEMPLATE
-    assert "\"metro\" means metro stations only (kategori = 'metro_istasyonu')" in SYSTEM_TEMPLATE
+    assert "A transport word in the question selects only its own category" in SYSTEM_TEMPLATE
+    rule = SYSTEM_TEMPLATE.split("A transport word", 1)[1].split("\n- ", 1)[0]
+    assert "tramvay" not in rule.lower() and "metrob" not in rule.lower()   # türler yan yana sayılmaz
     assert "It is not an analysis" in SYSTEM_TEMPLATE
     assert "always\n  500 (not 600 or 1000)" in SYSTEM_TEMPLATE

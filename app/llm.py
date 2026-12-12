@@ -64,9 +64,9 @@ OUTPUT RULES
 - Use unique column aliases (no duplicate names).
 - For proximity filters prefer EXISTS (SELECT 1 FROM poi x WHERE ... AND ST_DWithin(a.geom_m, x.geom_m, N)) over JOIN to avoid duplicates.
 - For "en yakın / en çok / ilk N" questions use ORDER BY + LIMIT.
-- "metro" means metro stations only (kategori = 'metro_istasyonu'). Add Metrobüs, train, tram or funicular
-  stops only when the user names them or asks for rail / public transport in general ("raylı sistem",
-  "toplu taşıma").
+- A transport word in the question selects only its own category: "metro" is kategori = 'metro_istasyonu'
+  alone. Use several transport categories only when the user names several kinds or asks for rail / public
+  transport in general ("raylı sistem", "toplu taşıma").
 - A bare "place + category" query with no other words ("maltepe market", "Beykoz park") lists those places
   with SQL. It is not an analysis: analyses need words about where to open something, a shortage / gap, or
   clustering.
@@ -723,27 +723,49 @@ MISSING_MEASURE_MSG = (
     "oneri what the data can show instead. If the question actually asks for something the data has (e.g. "
     "'kalabalık mahalle' = population), submit the same answer again.")
 
-# "metro" (metroya, metro istasyonu; metrobüs değil) tek başına yalnızca metro_istasyonu demektir. Diğer ulaşım
-# türleri ancak adıyla ya da genel bir sözcükle (raylı sistem, toplu taşıma, ulaşım) istenirse eklenir.
-_METRO = re.compile(r"(?<![a-z0-9])metro(?!bus)", re.I)
-_GENIS_ULASIM = re.compile(r"(?<![a-z0-9])(?:metrobus|rayli|toplu\s+tasim|ulasim|tramvay|tren|marmaray|banliyo|"
-                           r"funikuler|teleferik)", re.I)
-_METRO_DISI = ("metrobus_duragi", "tren_istasyonu", "tramvay_duragi", "funikuler", "rayli_m")
+# Sorudaki ulaşım sözcüğü → poi.kategori (katla() edilmiş metinde, kelime başı). Soruda tek bir tür geçiyorsa
+# sorgu yalnızca onu kullanmalı; birden çok tür ya da genel bir ifade (raylı sistem, toplu taşıma, ulaşım) geçiyorsa
+# birden çok türe izin var. "metro" metrobüsü kapsamaz.
+ULASIM_SOZCUK = {
+    "metro_istasyonu": re.compile(r"(?<![a-z0-9])metro(?!bus)", re.I),
+    "metrobus_duragi": re.compile(r"(?<![a-z0-9])metrobus", re.I),
+    "tramvay_duragi": re.compile(r"(?<![a-z0-9])tramvay", re.I),
+    "tren_istasyonu": re.compile(r"(?<![a-z0-9])(?:tren|marmaray|banliyo)", re.I),
+    "funikuler": re.compile(r"(?<![a-z0-9])funikuler", re.I),
+    "iskele": re.compile(r"(?<![a-z0-9])(?:iskele|vapur)", re.I),
+}
+_GENEL_ULASIM = re.compile(r"(?<![a-z0-9])(?:rayli|toplu\s+tasim|ulasim)", re.I)
+# Türüyle birlikte geçmeyen "durak" / "istasyon" da genel ifadedir ("Kadıköy İskelesi'ne 1 km içindeki duraklar")
+_TURLU_DURAK = re.compile(r"(?<![a-z0-9])(?:metro|metrobus|tramvay|tren|marmaray|banliyo|funikuler)\w*\s+"
+                          r"(?:durak|istasyon)\w*", re.I)
+_DURAK = re.compile(r"(?<![a-z0-9])(?:durak|istasyon)", re.I)
+_SAHTE_KATEGORI = ("rayli_m",)  # karne kolonu; kategori değeri olarak hiçbir kayıt döndürmez
 
 
-def metro_scope_issue(question: str, sql: str) -> list[str]:
-    """Soru yalnızca "metro" diyor ama SQL başka ulaşım kategorileri de kullanıyor mu? Dönüş: o kategoriler."""
+def transport_types(question: str) -> list[str]:
+    """Soruda adı geçen ulaşım türleri (poi.kategori değerleri)."""
     m = _katla(question)
-    if not sql or not _METRO.search(m) or _GENIS_ULASIM.search(m):
-        return []
-    return [k for k in _METRO_DISI if f"'{k}'" in sql]
+    return [k for k, rx in ULASIM_SOZCUK.items() if rx.search(m)]
 
 
-METRO_MSG = (
-    "The question says 'metro', which means metro stations only (kategori = 'metro_istasyonu'), but the query "
-    "also uses {cats}. Metrobüs stops, train / Marmaray stations, tram stops and funiculars count only when the "
-    "user names them or asks for rail / public transport in general. Rewrite the query with "
-    "kategori = 'metro_istasyonu' only. If the user did ask for those, submit the same answer again.")
+def transport_scope_issue(question: str, sql: str) -> tuple[str, list[str]] | None:
+    """Soruda tek bir ulaşım türü geçiyor ama SQL başka ulaşım kategorileri de kullanıyor mu?
+    Dönüş: (sorudaki tür, sorgudaki fazla kategoriler) ya da None."""
+    if not sql:
+        return None
+    turler = transport_types(question)
+    m = _katla(question)
+    if len(turler) != 1 or _GENEL_ULASIM.search(m) or _DURAK.search(_TURLU_DURAK.sub(" ", m)):
+        return None
+    fazla = [k for k in list(ULASIM_SOZCUK) + list(_SAHTE_KATEGORI) if k != turler[0] and f"'{k}'" in sql]
+    return (turler[0], fazla) if fazla else None
+
+
+TRANSPORT_MSG = (
+    "The question names one kind of transport, so the query should use only kategori = '{tur}', but it also "
+    "uses {cats}. Other kinds of stops count only when the user names them too or asks for rail / public "
+    "transport in general. Rewrite the query with kategori = '{tur}' only. If the user did ask for the others, "
+    "submit the same answer again.")
 
 # Soruda açık bir mesafe ("300 m", "1,5 km", "500 metre") var mı (katla() edilmiş metinde)
 _MESAFE = re.compile(r"\d+(?:[.,]\d+)?\s*(?:m|mt|km|metre|metreden|kilometre)(?![a-z])", re.I)
@@ -1056,8 +1078,8 @@ class SqlGenerator:
         empty_retried, empty, candidates = False, None, []
         ref, ref_tried, ref_warned = None, False, False  # çözülen referans yer; her geri besleme bir kez
         measure_warned = False  # veride olmayan ölçü (puan, popülerlik...) geri beslemesi, bir kez
-        # kısa liste sorusuna analiz / "metro"ya başka ulaşım türleri / mesafesiz referansta 500 m dışı: bir kez
-        list_warned, metro_warned, radius_warned = False, False, False
+        # kısa liste sorusuna analiz / tek ulaşım türüne başka türler / mesafesiz referansta 500 m dışı: bir kez
+        list_warned, transport_warned, radius_warned = False, False, False
 
         attempt = 0
         while attempt < self.max_attempts:
@@ -1138,12 +1160,14 @@ class SqlGenerator:
                 attempt -= 1
                 continue
 
-            fazla = [] if metro_warned else metro_scope_issue(question, sql)
-            if fazla:
-                # "metro" dendi ama metrobüs / tren / tramvay da sorguda: bir kez geri besle (deneme hakkından düşmez)
-                metro_warned = True
-                errors.append("metro sorusunda başka ulaşım türü: " + ", ".join(fazla))
-                self.backend.add_feedback(state, handle, METRO_MSG.format(cats=", ".join(f"'{k}'" for k in fazla)))
+            kapsam = None if transport_warned else transport_scope_issue(question, sql)
+            if kapsam:
+                # Soruda tek ulaşım türü var ama sorguda başka türler de: bir kez geri besle (deneme hakkından düşmez)
+                transport_warned = True
+                tur, fazla = kapsam
+                errors.append(f"{tur} sorusunda başka ulaşım türü: " + ", ".join(fazla))
+                self.backend.add_feedback(state, handle, TRANSPORT_MSG.format(
+                    tur=tur, cats=", ".join(f"'{k}'" for k in fazla)))
                 attempt -= 1
                 continue
 
