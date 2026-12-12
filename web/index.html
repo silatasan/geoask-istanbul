@@ -751,7 +751,7 @@
     <ul>
       <li>Yapay zekâ sorunu bir veritabanı sorgusuna çevirir.</li>
       <li>Sorgu güvenlik kontrolünden geçer ve çalıştırılır.</li>
-      <li>Sonuç haritaya çizilir; her cevabın altında sorguyu görebilirsin.</li>
+      <li>Sonuç haritaya çizilir ve tabloyla birlikte gösterilir.</li>
     </ul>
     <h3>Neler yapabilir?</h3>
     <ul>
@@ -3030,6 +3030,17 @@ function shortTitle(data) {
 /* ---------------- sohbet akışı ---------------- */
 const turns = [];
 
+// ?gelistirici=1: cevapların SQL'i, son denenen SQL ve hatalar, deneme sayısı görünür (diğer herkese gizli).
+const GELISTIRICI = new URLSearchParams(location.search).get("gelistirici") === "1";
+// Adres çubuğu: paylaşılabilir ?q=...; geliştirici modu sayfa yenilenince de korunur.
+function soruAdresi(q) {
+  const p = new URLSearchParams();
+  if (q) p.set("q", q);
+  if (GELISTIRICI) p.set("gelistirici", "1");
+  const qs = p.toString();
+  return qs ? "?" + qs : location.pathname;
+}
+
 // Kapalı gelen açılır düğme; openText verilirse açıkken o yazılır ("SQL'i göster" ↔ "SQL'i gizle").
 function stepButton(text, drawer, openText = text) {
   const b = el("button", "step");
@@ -3150,7 +3161,7 @@ function activate(t) {
   if (!t.state) return;
   turns.forEach((x) => x.node.classList.toggle("inactive", x !== t));
   draw(t.state);
-  history.replaceState(null, "", "?q=" + encodeURIComponent(t.q));
+  history.replaceState(null, "", soruAdresi(t.q));
 }
 
 // Sohbetin son 4 tamamlanmış turu: backend bunu LLM'e yalnızca bağlam olarak verir ("olur", "aynısını X için yap").
@@ -3194,7 +3205,7 @@ function renderSuccess(t, data) {
     node.appendChild(el("p", "prose", "Bu soruya uyan bir sonuç bulunamadı."));
   }
   const meta = [`${sec} sn`];
-  if (!data.onbellek) meta.push(`${data.deneme} deneme`);
+  if (!data.onbellek && GELISTIRICI) meta.push(`${data.deneme} deneme`);
   meta.push(res ? `${fmt(res.row_count)}${res.truncated ? "+" : ""} satır` : "mevcut veriyle cevaplanamıyor");
   const metaEl = el("div", "ans-meta", meta.join(" · "));
   if (data.onbellek) {
@@ -3207,7 +3218,7 @@ function renderSuccess(t, data) {
     metaEl.appendChild(tag);
   }
   node.appendChild(metaEl);
-  if (data.sql) {
+  if (data.sql && GELISTIRICI) {
     const d = sqlDrawer(data.sql);
     node.appendChild(stepButton("SQL'i göster", d, "SQL'i gizle"));
     node.appendChild(d);
@@ -3343,7 +3354,7 @@ function routeLabel(f) {
 // böylece kuş uçuşu "en yakın" mesafesi ile rota mesafesi yan yana iki farklı sayı olarak görünmez.
 function routeWithNote(t, text, f = null, ozet = null) {
   turns.forEach((x) => x.node.classList.toggle("inactive", x !== t));
-  if (current !== t.state) { draw(t.state); history.replaceState(null, "", "?q=" + encodeURIComponent(t.q)); }
+  if (current !== t.state) { draw(t.state); history.replaceState(null, "", soruAdresi(t.q)); }
   const mode = modeFromText(text);
   if (mode) setMode(mode);
   const note = ozet || el("div", "route-note");
@@ -3463,7 +3474,7 @@ function renderError(t, status, data) {
   const msg = typeof d === "string" ? d : (d.mesaj || (status ? `Bir hata oluştu (${status}).` : "Sunucuya ulaşılamadı."));
   const node = t.ans;
   node.classList.add("err");
-  if (d.son_sql) {
+  if (d.son_sql && GELISTIRICI) {
     const dr = el("div", "drawer");
     dr.appendChild(el("pre", null, d.son_sql));
     if (d.hatalar && d.hatalar.length) {
@@ -3515,7 +3526,7 @@ async function ask(q) {
       routeWithNote(prev, q, displayName(dup.properties).named ? dup : null);
       return;
     }
-    history.replaceState(null, "", "?q=" + encodeURIComponent(q));
+    history.replaceState(null, "", soruAdresi(q));
     data._takip = gecmis.length > 0;  // kart başlığı takip mesajını açıklamadan türetsin
     data._konum = konum;              // harita sonucu konumla birlikte sığdırsın
     renderSuccess(t, data);
@@ -3552,7 +3563,7 @@ $("new").onclick = () => {
   clearRoute();
   if (mapReady) ["res", "res-icon", "ref"].forEach((s) => map.getSource(s).setData(EMPTY));
   $("card").classList.remove("show");
-  history.replaceState(null, "", location.pathname);
+  history.replaceState(null, "", soruAdresi(null));
   map.flyTo({ center: [29.0, 41.04], zoom: 9.4, duration: 700 });
 };
 
