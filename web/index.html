@@ -1199,6 +1199,11 @@ function setLocation(lon, lat) {
   resortCurrent();
   if (pendingRoute) routeTo(pendingRoute.f, pendingRoute.cb, pendingRoute.st);
   else if (route) routeTo(route.f, route.cb, route.st);
+  if (bekleyenSoru && inIstanbul(userLoc)) {   // konum bekleyen soru: şimdi konumla gönderilir
+    const q = bekleyenSoru;
+    bekleyenSoru = null;
+    setTimeout(() => ask(q), 0);
+  }
 }
 
 function clearLocation() {
@@ -1212,14 +1217,76 @@ function clearLocation() {
   resortCurrent();
 }
 
-function setPicking(on) {
+let pickNote = "";   // işaretleme modunun açıklaması; mod kapanınca yalnızca o silinir
+function setPicking(on, note) {
   picking = on;
   $("loc-pick").classList.toggle("on", on);
   $("loc-pick").setAttribute("aria-pressed", String(on));
   map.getCanvas().style.cursor = on ? "crosshair" : "";
   if (on && isMobile()) setSheet(false);   // haritaya tıklanabilsin
-  if (on) locNote("Başlangıç noktası için haritaya tıkla. (Esc: vazgeç)");
-  else if ($("loc-note").textContent.startsWith("Başlangıç noktası için")) locNote("");
+  if (on) {
+    pickNote = note || (isMobile() ? "Başlangıç noktası için haritaya dokun." : "Başlangıç noktası için haritaya tıkla. (Esc: vazgeç)");
+    locNote(pickNote);
+  } else {
+    if (pickNote && $("loc-note").textContent === pickNote) locNote("");
+    pickNote = "";
+    bekleyenSoru = null;   // işaretlemeden vazgeçildi: konum bekleyen soru da düşer
+  }
+}
+
+/* ---- konum izni ----
+   İzin yalnızca konum gerektiğinde istenir (GPS düğmesi, konum bekleyen yol tarifi, "yakınımdaki ..." soruları);
+   sayfa açılırken istenmez. Reddedilirse, konum alınamazsa ya da zaman aşımı olursa GPS düğmesi gizlenir ve
+   harita işaretleme açılır. Ret hatırlanır: Permissions API varsa tarayıcının kaydı, yoksa (ve ek olarak) bu
+   oturumdaki değişken; sonraki seferlerde doğrudan işaretlemeye geçilir. permissions.query izin penceresi açmaz. */
+let konumAlinamadi = false;   // bu oturumda reddedildi / alınamadı
+let konumIzni = null;         // PermissionStatus (destekleniyorsa)
+let bekleyenSoru = null;      // konum gelince gönderilecek soru
+let etkilesim = false;        // kullanıcı sayfayla etkileşti mi (paylaşılan ?q= bağlantısı açılışta izin istemesin)
+["pointerdown", "keydown"].forEach((ev) => document.addEventListener(ev, () => { etkilesim = true; }, { capture: true, once: true }));
+const konumKapali = () => !navigator.geolocation || konumAlinamadi || (!!konumIzni && konumIzni.state === "denied");
+function gpsDurumu() {
+  if (konumIzni && konumIzni.state === "granted") konumAlinamadi = false;   // izin sonradan ayarlardan açıldı
+  const kapali = konumKapali();
+  $("loc-gps").hidden = kapali;
+  $("loc-pick").querySelector(".lbl").textContent = kapali ? "Haritada konumunu işaretle" : "Haritadan seç";
+  $("loc-pick").title = kapali ? "Haritaya dokunarak konumunu işaretle" : "Haritaya tıklayarak başlangıç noktası seç";
+}
+if (navigator.permissions && navigator.permissions.query) {
+  navigator.permissions.query({ name: "geolocation" }).then((st) => {
+    konumIzni = st;
+    gpsDurumu();
+    st.onchange = gpsDurumu;
+  }).catch(() => {});
+}
+gpsDurumu();
+
+function isaretlemeyeGec(neden) {
+  gpsDurumu();
+  setPicking(true, `${neden} Haritaya dokunarak konumunu işaretleyebilirsin.`);
+}
+
+// Konumu tarayıcıdan ister; true: konum alındı. Kapalıysa hiç sormadan işaretlemeye geçer.
+function konumIste() {
+  return new Promise((resolve) => {
+    if (userLoc) { resolve(true); return; }
+    if (konumKapali()) { isaretlemeyeGec("Konum izni verilmedi."); resolve(false); return; }
+    setPicking(false);
+    locNote("Konum alınıyor…");
+    $("loc-gps").disabled = true;
+    navigator.geolocation.getCurrentPosition((pos) => {
+      $("loc-gps").disabled = false;
+      const { longitude: lon, latitude: lat } = pos.coords;
+      setLocation(lon, lat);
+      map.flyTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 14), duration: 800 });
+      resolve(true);
+    }, (err) => {
+      $("loc-gps").disabled = false;
+      konumAlinamadi = true;
+      isaretlemeyeGec(err.code === 1 ? "Konum izni verilmedi." : "Konum alınamadı.");
+      resolve(false);
+    }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
+  });
 }
 
 // Konum seçilmeden bir şey istendiğinde (ör. yol tarifi) düğmeleri kısa süre parlatır.
@@ -1230,21 +1297,7 @@ function flashLoc() {
   box.classList.add("flash");
 }
 
-$("loc-gps").onclick = () => {
-  setPicking(false);
-  if (!navigator.geolocation) { locNote("Tarayıcın konum paylaşımını desteklemiyor; haritadan seçebilirsin.", true); return; }
-  locNote("Konum alınıyor…");
-  $("loc-gps").disabled = true;
-  navigator.geolocation.getCurrentPosition((pos) => {
-    $("loc-gps").disabled = false;
-    const { longitude: lon, latitude: lat } = pos.coords;
-    setLocation(lon, lat);
-    map.flyTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 14), duration: 800 });
-  }, (err) => {
-    $("loc-gps").disabled = false;
-    locNote(err.code === 1 ? "Konum izni verilmedi; haritadan seçebilirsin." : "Konum alınamadı; haritadan seçebilirsin.", true);
-  }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
-};
+$("loc-gps").onclick = () => { konumIste(); };
 $("loc-pick").onclick = () => setPicking(!picking);
 $("loc-clear").onclick = () => clearLocation();
 // Esc: önce harita seçimi, sonra açık sabit kart kapanır.
@@ -1413,9 +1466,16 @@ async function routeTo(f, cb, st) {
     pendingRoute = { f, cb, st };
     modBari();
     const what = !st && f ? `“${displayName(f.properties).text}” için yol tarifi` : "Yol tarifi";
-    showRoute({ sub: `${what}: önce başlangıç konumunu seç (“Konumumu kullan” ya da “Haritadan seç”).` });
-    flashLoc();
     if (cb) cb({ pending: true, f: st ? null : f });
+    if (!etkilesim) {   // paylaşılan bağlantı açılışta izin istemez; kullanıcı düğmeyle verir
+      showRoute({ sub: `${what}: önce başlangıç konumunu seç.` });
+      flashLoc();
+      return;
+    }
+    showRoute({ sub: `${what}: konumun alınıyor…`, loading: true });
+    if (!(await konumIste()) && pendingRoute) {
+      showRoute({ sub: `${what}: haritaya dokunarak başlangıç konumunu işaretle.` });
+    }
     return;
   }
   if (st) f = nearestNamed(st);
@@ -3494,8 +3554,16 @@ function renderError(t, status, data) {
 /* ---------------- soru gönderme ---------------- */
 let busy = false;
 
+// Kullanıcının kendi konumuna bağlı sorular ("yakınımdaki eczaneler", "bana en yakın park"): önce konum istenir.
+const KONUM_SORUSU = /(^|[\s,.;:!?'"(])(yakınım[a-zçğıöşü]*|bana (en )?yakın|konumum[a-zçğıöşü]*|bulunduğum|etrafım[a-zçğıöşü]*|çevrem[a-zçğıöşü]*|civarım[a-zçğıöşü]*|buradan|buraya)([\s,.;:!?'")]|$)/;
+const konumSorusu = (q) => KONUM_SORUSU.test(q.toLocaleLowerCase("tr"));
+
 async function ask(q) {
   if (busy) return;
+  if (!userLoc && etkilesim && konumSorusu(q) && !(await konumIste())) {
+    bekleyenSoru = q;   // konum işaretlenince gönderilir
+    return;
+  }
   busy = true;
   $("go").disabled = true;
   $("q").disabled = true;
@@ -3530,6 +3598,10 @@ async function ask(q) {
     data._takip = gecmis.length > 0;  // kart başlığı takip mesajını açıklamadan türetsin
     data._konum = konum;              // harita sonucu konumla birlikte sığdırsın
     renderSuccess(t, data);
+    // Model konumu istedi (sonuç yok, açıklama konumdan söz ediyor): konum alınınca aynı soru yeniden sorulur.
+    if (!konum && !data.sql && !data.analiz && !data.sonuc && etkilesim && /konum/i.test(data.aciklama || "")) {
+      setTimeout(async () => { if (await konumIste()) ask(q); else bekleyenSoru = q; }, 0);
+    }
     // Model açıkça yol tarifi istendiğini söylediyse ilk sonuca rota çiz (konum yoksa önce konum istenir).
     if (data.rota && data.sonuc && data.sonuc.row_count > 0 && hasResults(t)) routeWithNote(t, q, null, t.summaryEl || null);
   } catch (e) {
