@@ -560,37 +560,56 @@ Requests are spaced (`--bekle`, default 8 s) for the free quota; progress is app
 splits a run over days). The summary and every wrong answer (gold and model output) go to
 `eval/sonuclar/<etiket>.json`.
 
-**Result, 10 December 2026** (Gemini, `gemini-flash-lite-latest` answered all 55; one run):
+A separate **control set**, `eval/kontrol.yaml` (10 questions, results in `eval/sonuclar/kontrol/`), checks
+that the 10 December fixes generalise rather than fit two eval items: ranking by rating or popularity (4
+questions, must be refused with an explanation) and places that share a name (6 questions: the server must ask
+which one is meant, or use the district in the question to pick the right one). None of them is a prompt
+example (a test checks this). `--karsilastir ETIKET...` prints runs side by side and lists the questions whose
+result changed.
 
-| category | correct |
-|---|---:|
-| simple filter | 6 / 6 |
-| distance / proximity | 6 / 6 |
-| ratio / population | 5 / 5 |
-| ranking / top N | 5 / 5 |
-| place names | 5 / 6 |
-| misspelt / unaccented | 4 / 4 |
-| scorecard | 3 / 3 |
-| site selection | 4 / 4 |
-| hot spots | 3 / 3 |
-| service gaps | 3 / 3 |
-| unanswerable | 3 / 4 |
-| non-existent place | 2 / 2 |
-| follow-up | 4 / 4 |
-| **total** | **53 / 55 (96 %)**; SQL questions 34 / 35 |
+**Results, 10-12 December 2026** (Gemini `gemini-flash-lite-latest`, with `gemini-flash-latest` as fallback).
+Two runs of the main set after the reference-place and prompt fixes, started on 10 December and finished on
+12 December with `--sadece-eksikler` after the free quota reset; every question was scored in both runs.
 
-51 answers were right on the first attempt; 2 needed a second model turn. Median time 6.9 s, worst 18.1 s
-(a two-turn follow-up).
+| category | run a | run b |
+|---|---:|---:|
+| simple filter | 6 / 6 | 6 / 6 |
+| distance / proximity | 6 / 6 | 6 / 6 |
+| ratio / population | 5 / 5 | 5 / 5 |
+| ranking / top N | 5 / 5 | 5 / 5 |
+| place names | 6 / 6 | 5 / 6 |
+| misspelt / unaccented | 4 / 4 | 3 / 4 |
+| scorecard | 3 / 3 | 3 / 3 |
+| site selection | 4 / 4 | 4 / 4 |
+| hot spots | 3 / 3 | 3 / 3 |
+| service gaps | 3 / 3 | 3 / 3 |
+| unanswerable | 4 / 4 | 4 / 4 |
+| non-existent place | 2 / 2 | 2 / 2 |
+| follow-up | 4 / 4 | 4 / 4 |
+| **total** | **55 / 55 (100 %)** | **53 / 55 (96 %)** |
+| SQL questions | 35 / 35 | 33 / 35 |
+| right on the first attempt | 53 | 51 |
+| median / worst time | 2.3 s / 38.6 s | 2.3 s / 36.9 s |
 
-The two failures:
-- *Kadıköy Turyol iskelesindeki kafeler*: the model located the pier with `ad_norm LIKE '%turyol%'`, which
-  matches every Turyol pier in the city (233 cafés instead of 54), although the prompt asks for an exact name
-  first. Known since 9 December 2026 and kept as an eval item.
-- *Beşiktaş'ın en yüksek puanlı restoranları*: there are no ratings in the data, but the model answered with
-  the neighbourhood access score (mahalle_karnesi) instead of saying it cannot answer.
+**Average of the two runs: 108 / 110 (98 %).** In both runs two ranking questions needed a second model turn
+(`sira-1`, `sira-3`). `gemini-flash-lite-latest` answered every question except one in run b, which went to
+the fallback model after a timeout.
 
-55 questions are a small sample and the model is not deterministic: a single run measures the order of
-magnitude, not a precise rate.
+**Control set: 10 / 10** (4 / 4 rating and popularity questions refused, 6 / 6 same-name places resolved or
+asked about), all on the first attempt.
+
+The two failures in run b (both right in run a):
+- *Moda'daki restoranlar*: the model searched 600 m around Moda where the gold query uses 500 m, so 46
+  restaurants instead of 37 (all 37 are included).
+- *besiktas metro*: the model ran the service gap analysis for metro stations in Beşiktaş instead of listing
+  the stations.
+
+For reference, the first run on the morning of 10 December, before the fixes (`eval/sonuclar/2026-12-10.json`),
+scored 53 / 55: it matched every Turyol pier with `LIKE '%turyol%'` and answered a rating question with the
+access score. Both questions were right in runs a and b.
+
+55 questions are a small sample and the model is not deterministic: two runs differ by two answers, so the
+numbers show the order of magnitude, not a precise rate.
 
 ## Quick start
 
