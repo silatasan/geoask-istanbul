@@ -659,6 +659,12 @@ database's size and content hash plus the prompt hash (not its modification time
 copied into the image); the seed script refuses to run if an example has no valid record yet. `.dockerignore`
 is an allow-list: `.env`, raw data, the local cache and the query log never reach the build context.
 
+**CI image.** [`.github/workflows/build.yml`](.github/workflows/build.yml) builds the same Dockerfile on GitHub
+Actions and pushes `ghcr.io/silatasan/geoask-istanbul:<short sha>` and `:latest`. The database and the seed are
+not in git: they come from the [`data-2026-12`](https://github.com/silatasan/geoask-istanbul/releases/tag/data-2026-12)
+release and are checked against the SHA256 values in the workflow. The job fails if the image contains a `.env`,
+a query log or raw data, and checks that the spatial extension loads without network access.
+
 ### Optional: population (TÜİK ADNKS 2025)
 Neighbourhood population comes from TÜİK's Address-Based Population Registration System (ADNKS) 2025 results,
 exported from the [MEDAS](https://biruni.tuik.gov.tr/medas/) database (İstanbul, mahalle level). The raw file is

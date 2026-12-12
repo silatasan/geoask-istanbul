@@ -1,0 +1,83 @@
+# Builds the container image with the Dockerfile and pushes it to GHCR.
+# The database and the cache seed are not in git: they come from a GitHub Release (data package) and are
+# checked against the SHA256 values below. A new data package means a new release plus new values here,
+# then a manual run (Actions → build → Run workflow), since this file is not in the push paths.
+# No deploy to Azure yet.
+name: build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "web/**"
+      - "Dockerfile"
+      - "requirements.txt"
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: build-image
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/silatasan/geoask-istanbul
+  DATA_TAG: data-2026-12
+  DB_SHA256: 3bdce1b5dc95064e339084de6dd4f58b3d84d677374c70dfe4f448c3ce45f32e
+  SEED_SHA256: f64e38387bfd63c37e4981dfd5797c60551569ad1e09bbbdb9e67d99993aa515
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the data package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$DATA_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern istanbul.duckdb --pattern cache_seed.tar.gz --dir data
+          printf '%s  %s\n' "$DB_SHA256" data/istanbul.duckdb "$SEED_SHA256" data/cache_seed.tar.gz | sha256sum --check
+          tar -xzf data/cache_seed.tar.gz -C data
+          rm data/cache_seed.tar.gz
+          ls -l data data/cache_seed
+
+      - name: Build (linux/amd64)
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          echo "SHORT_SHA=$SHORT_SHA" >> "$GITHUB_ENV"
+          docker build --platform linux/amd64 \
+            --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
+            --label org.opencontainers.image.revision="$GITHUB_SHA" \
+            --label org.opencontainers.image.description="GeoAsk İstanbul (data: $DATA_TAG)" \
+            -t "$IMAGE:$SHORT_SHA" -t "$IMAGE:latest" .
+
+      - name: Check the image contents
+        run: |
+          # No secrets or local-only files may be in the image.
+          found=$(docker run --rm --entrypoint sh "$IMAGE:$SHORT_SHA" -c \
+            'find / -xdev \( -name ".env" -o -name ".env.*" -o -name "query_log.jsonl" -o -path "/app/data/raw" \) -print 2>/dev/null')
+          if [ -n "$found" ]; then echo "Found in image:"; echo "$found"; exit 1; fi
+          echo "No .env, query log or raw data in the image."
+          # Database, seed and the spatial extension (installed at build time) are there and load offline.
+          docker run --rm --network none --entrypoint python "$IMAGE:$SHORT_SHA" -c "
+          import duckdb, pathlib
+          seed = sorted(p.name for p in pathlib.Path('/app/data/cache_seed').glob('*.json'))
+          assert len(seed) == 8, seed
+          c = duckdb.connect('/app/data/istanbul.duckdb', read_only=True)
+          c.execute(\"SET extension_directory='/app/data/.duckdb_extensions'\")
+          c.execute('LOAD spatial')
+          print('duckdb', duckdb.__version__, '| poi rows:', c.execute('SELECT count(*) FROM poi').fetchone()[0], '| seed:', len(seed))
+          "
+
+      - name: Push to GHCR
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE:$SHORT_SHA"
+          docker push "$IMAGE:latest"
+          docker image inspect "$IMAGE:$SHORT_SHA" --format 'size: {{.Size}} bytes'
