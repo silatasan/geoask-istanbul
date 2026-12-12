@@ -727,7 +727,7 @@ them. Disable with `ANSWER_CACHE=0`.
 
 ```mermaid
 flowchart LR
-    R[GitHub Release<br/>data-2026-12<br/>database + cache seed] -->|download, SHA256 check| A[GitHub Actions<br/>docker build]
+    R[GitHub Release<br/>data-2026-12b<br/>database + cache seed] -->|download, SHA256 check| A[GitHub Actions<br/>docker build]
     M[push to main<br/>app/ web/ Dockerfile] --> A
     A -->|:short-sha, :latest| G[GHCR<br/>public image]
     G -->|pull| C[Azure Container Apps<br/>0.5 vCPU / 1 GiB<br/>0–1 replicas]
@@ -738,7 +738,7 @@ flowchart LR
 - **Build.** [`.github/workflows/build.yml`](.github/workflows/build.yml) builds the Dockerfile on GitHub Actions
   (linux/amd64, spatial extension installed at build time). The database and the example-card cache seed are
   not in git: they come from the
-  [`data-2026-12`](https://github.com/silatasan/geoask-istanbul/releases/tag/data-2026-12) release and are
+  [`data-2026-12b`](https://github.com/silatasan/geoask-istanbul/releases/tag/data-2026-12b) release and are
   checked against the SHA256 values in the workflow. The job fails if the image contains a `.env`, a query log
   or raw data, then pushes `ghcr.io/silatasan/geoask-istanbul:<short sha>` and `:latest`.
 - **Run.** Azure Container Apps (Germany West Central) pulls the public image: 0.5 vCPU / 1 GiB, scales to zero

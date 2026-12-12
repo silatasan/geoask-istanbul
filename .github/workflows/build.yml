@@ -25,9 +25,9 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/silatasan/geoask-istanbul
-  DATA_TAG: data-2026-12
+  DATA_TAG: data-2026-12b
   DB_SHA256: 3bdce1b5dc95064e339084de6dd4f58b3d84d677374c70dfe4f448c3ce45f32e
-  SEED_SHA256: f64e38387bfd63c37e4981dfd5797c60551569ad1e09bbbdb9e67d99993aa515
+  SEED_SHA256: 122990ba57d4780dc4716b9ec321a0202f022ebf74aea72f18bc5f4a60fcb142
 
 jobs:
   image:
