@@ -1078,4 +1078,4 @@ class SqlGenerator:
         if empty is not None:  # alternatif arama hep hata verdiyse ilk (boş) sonuç geçerli cevaptır
             empty.attempts = self.max_attempts
             return empty
-        raise AskFailed("Sorgu birkaç denemede de çalıştırılamadı.", sql, errors)
+        raise AskFailed("Bu soruya birkaç denemede de cevap üretilemedi; soruyu farklı kelimelerle sormayı deneyebilirsin.", sql, errors)

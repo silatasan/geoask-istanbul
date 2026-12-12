@@ -3086,7 +3086,7 @@ function newTurn(q) {
 /* ---- yükleme anı ----
    Backend tek istekte cevap verdiği için adımlar zamanlayıcıyla ilerler; son adım ("Haritaya çiziliyor")
    yalnızca cevap gelince işaretlenir. Cevap ne zaman gelirse gelsin tüm adımlar hemen tamamlanır. */
-const LOAD_STEPS = ["Soru anlaşılıyor", "SQL yazılıyor", "Sorgu çalışıyor", "Haritaya çiziliyor"];
+const LOAD_STEPS = ["Soru anlaşılıyor", "Cevap hazırlanıyor", "Veriler taranıyor", "Haritaya çiziliyor"];
 const LOAD_AT_MS = [0, 1500, 9000];   // ilk üç adımın başlama anları; dördüncü zamanlayıcıyla gelmez
 const CHECK_SVG = '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5.2l2 2L8 3"/></svg>';
 
@@ -3191,7 +3191,7 @@ function renderSuccess(t, data) {
   }
   if (data.aciklama) node.appendChild(el("p", "prose" + (st.sicak ? " muted" : ""), data.aciklama));
   if (res && res.row_count === 0) {
-    node.appendChild(el("p", "prose", "Sorgu çalıştı ama hiçbir sonuç dönmedi."));
+    node.appendChild(el("p", "prose", "Bu soruya uyan bir sonuç bulunamadı."));
   }
   const meta = [`${sec} sn`];
   if (!data.onbellek) meta.push(`${data.deneme} deneme`);
