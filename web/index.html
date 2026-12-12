@@ -3582,7 +3582,8 @@ function renderSuccess(t, data) {
       + `beri değişmedi.${data.ilk_sure_ms ? ` İlk hesaplama ${fmt(data.ilk_sure_ms / 1000)} sn sürmüştü.` : ""}`;
     metaEl.appendChild(tag);
   }
-  node.appendChild(metaEl);
+  // Süre, satır sayısı ve "önbellekten" yalnızca geliştirici modunda (normal kullanıcıya teknik ayrıntı)
+  if (GELISTIRICI) node.appendChild(metaEl);
   if (data.sql && GELISTIRICI) {
     const d = sqlDrawer(data.sql);
     node.appendChild(stepButton("SQL'i göster", d, "SQL'i gizle"));

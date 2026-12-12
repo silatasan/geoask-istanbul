@@ -717,8 +717,8 @@ at this sample size, so the default stays `low`. Hence the default order is `gem
 
 **Example answer cache.** Answers to the example questions (the eight cards on the empty screen, one per
 capability, served by `/api/ornekler` from one list in `app/main.py`) are stored in `data/cache/` after the first successful run, keyed by the
-normalised question text, and served instantly afterwards; the answer shows an *önbellekten* tag with the time
-it was computed. Analysis answers (site selection, hot spots, service gaps) are cached the same way.
+normalised question text, and served instantly afterwards; in developer mode (`?gelistirici=1`) the answer
+shows an *önbellekten* tag with the time it was computed. Analysis answers (site selection, hot spots, service gaps) are cached the same way.
 Requests with a location or conversation history never use the cache. Entries carry a fingerprint of the
 database file (size and modification time) and of the system prompt, so rebuilding the database invalidates
 them. Disable with `ANSWER_CACHE=0`.
