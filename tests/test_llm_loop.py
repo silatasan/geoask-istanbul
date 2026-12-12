@@ -99,7 +99,7 @@ def test_rota_flag_is_parsed(raw, expected):
 
 
 def test_rota_is_false_without_sql():
-    client = FakeClient([("", "Konum kapalı; Konumumu kullan ile aç.", None, True)])
+    client = FakeClient([("", "Bunun için konumuna ihtiyacım var.", None, True)])
     out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask("bana en yakın eczaneye yol tarifi",
                                                                        lambda s: (s, {}))
     assert out.sql is None and out.rota is False

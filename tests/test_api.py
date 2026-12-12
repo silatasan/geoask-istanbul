@@ -131,11 +131,11 @@ def test_log_does_not_store_coordinates():
 def test_invented_location_without_konum_is_sent_back_to_llm():
     uydurma = YAKIN_SQL.replace("29.02399, 40.99151", "28.9785, 41.0082")
     c = make_client([(uydurma, "Konumunuza en yakın eczane."),
-                     ("", "Konumun kapalı; Konumumu kullan ile açıp tekrar sor.", "Kadıköy'deki eczaneler")])
+                     ("", "Bunun için konumuna ihtiyacım var.", "Kadıköy'deki eczaneler")])
     r = c.post("/api/ask", json={"soru": "bana en yakın eczane"})
     assert r.status_code == 200, r.text
     d = r.json()
-    assert d["sql"] is None and d["deneme"] == 2 and "Konumun kapalı" in d["aciklama"]
+    assert d["sql"] is None and d["deneme"] == 2 and "konumuna ihtiyacım var" in d["aciklama"]
     feedback = c.fake_llm.calls[1]["messages"][-1]["content"][0]["content"]
     assert "no <konum> block" in feedback
 
@@ -196,3 +196,4 @@ def test_rate_limit():
     finally:
         main.limiter.per_hour = 30
     assert codes[-1] == 429
+

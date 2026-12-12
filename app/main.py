@@ -192,8 +192,8 @@ def _konum_kontrol(sql: str, konum: dict | None, soru: str):
             raise LocationError("The SQL uses a point that is not the user's location. "
                                 "Use exactly the coordinates in the <konum> block.")
         raise LocationError("There is no <konum> block, so the user's location is unknown. Do not invent or reuse "
-                            "coordinates: return sql = \"\" and tell the user in Turkish to turn location on with "
-                            "\"Konumumu kullan\" or \"Haritadan seç\" and ask again.")
+                            "coordinates: return sql = \"\" and only say briefly in Turkish that you need the user's "
+                            "location (\"Bunun için konumuna ihtiyacım var.\"); the app asks for it itself.")
 
 
 def _konumu_gizle(sql: str | None, konum: dict | None) -> str | None:
