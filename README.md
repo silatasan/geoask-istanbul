@@ -1,5 +1,10 @@
 # GeoAsk İstanbul
 
+[![build](https://github.com/silatasan/geoask-istanbul/actions/workflows/build.yml/badge.svg)](https://github.com/silatasan/geoask-istanbul/actions/workflows/build.yml)
+
+**Canlı demo: https://geoask.icysand-bd3342d0.germanywestcentral.azurecontainerapps.io**
+The app scales to zero when idle, so the first visit after a quiet period can take a few seconds.
+
 **Ask Istanbul a question in plain Turkish — get the answer on a map.**
 *İstanbul'a Türkçe soru sor, harita cevaplasın.*
 
@@ -44,13 +49,6 @@ flowchart LR
    birini mi demek istediniz: …?"*. A query that still looks a reference place up with `LIKE`, or ignores the
    resolved id, is sent back to the model once. This step costs one extra model turn per place question.
 7. **Rendering**: if the result has a numeric `deger` column, the map becomes a choropleth automatically.
-
-**Limits.** Questions are limited per client (`RATE_LIMIT_PER_HOUR`, default 30). The client is the rightmost
-`X-Forwarded-For` value, which the single ingress proxy in front (Azure Container Apps) appends, or the connection
-address when there is no header, so sending a made-up header does not get around the limit. The analysis and OGC
-limits use the same address. On top of that, `LLM_DAILY_CAP` (default 500, `0` = off) caps LLM calls across all
-users per Istanbul day, failed attempts included; once it is reached new questions get a polite message, and
-cached example answers keep working. The counter lives in the process and starts again with it.
 
 ## Data model
 
@@ -659,12 +657,6 @@ database's size and content hash plus the prompt hash (not its modification time
 copied into the image); the seed script refuses to run if an example has no valid record yet. `.dockerignore`
 is an allow-list: `.env`, raw data, the local cache and the query log never reach the build context.
 
-**CI image.** [`.github/workflows/build.yml`](.github/workflows/build.yml) builds the same Dockerfile on GitHub
-Actions and pushes `ghcr.io/silatasan/geoask-istanbul:<short sha>` and `:latest`. The database and the seed are
-not in git: they come from the [`data-2026-12`](https://github.com/silatasan/geoask-istanbul/releases/tag/data-2026-12)
-release and are checked against the SHA256 values in the workflow. The job fails if the image contains a `.env`,
-a query log or raw data, and checks that the spatial extension loads without network access.
-
 ### Optional: population (TÜİK ADNKS 2025)
 Neighbourhood population comes from TÜİK's Address-Based Population Registration System (ADNKS) 2025 results,
 exported from the [MEDAS](https://biruni.tuik.gov.tr/medas/) database (İstanbul, mahalle level). The raw file is
@@ -726,6 +718,39 @@ it was computed. Analysis answers (site selection, hot spots, service gaps) are 
 Requests with a location or conversation history never use the cache. Entries carry a fingerprint of the
 database file (size and modification time) and of the system prompt, so rebuilding the database invalidates
 them. Disable with `ANSWER_CACHE=0`.
+
+## Deployment (dağıtım)
+
+```mermaid
+flowchart LR
+    R[GitHub Release<br/>data-2026-12<br/>database + cache seed] -->|download, SHA256 check| A[GitHub Actions<br/>docker build]
+    M[push to main<br/>app/ web/ Dockerfile] --> A
+    A -->|:short-sha, :latest| G[GHCR<br/>public image]
+    G -->|pull| C[Azure Container Apps<br/>0.5 vCPU / 1 GiB<br/>0–1 replicas]
+    U[Browser] -->|HTTPS| C
+    C --> L[Gemini API]
+```
+
+- **Build.** [`.github/workflows/build.yml`](.github/workflows/build.yml) builds the Dockerfile on GitHub Actions
+  (linux/amd64, spatial extension installed at build time). The database and the example-card cache seed are
+  not in git: they come from the
+  [`data-2026-12`](https://github.com/silatasan/geoask-istanbul/releases/tag/data-2026-12) release and are
+  checked against the SHA256 values in the workflow. The job fails if the image contains a `.env`, a query log
+  or raw data, then pushes `ghcr.io/silatasan/geoask-istanbul:<short sha>` and `:latest`.
+- **Run.** Azure Container Apps (Germany West Central) pulls the public image: 0.5 vCPU / 1 GiB, scales to zero
+  when idle and to at most one replica, HTTPS only. The Gemini key is a Container Apps secret. Deploying a new
+  image is manual for now:
+  `az containerapp update -g rg-geoask -n geoask --image ghcr.io/silatasan/geoask-istanbul:<short sha>`.
+- **DuckDB resources.** The container sees the host's cores and memory, so the Dockerfile sets
+  `DUCKDB_THREADS=1`, `DUCKDB_MEMORY_LIMIT=256MB` and `DUCKDB_TEMP_DIR=/tmp/duckdb`. Unset (local runs), DuckDB
+  keeps its defaults. Peak memory in the live tests was 363 MiB (`scripts/measure_memory.py` for local
+  measurements).
+- **Rate limit.** Questions are limited per client (`RATE_LIMIT_PER_HOUR`, default 30). The client is the
+  rightmost `X-Forwarded-For` value, which the Container Apps ingress appends, so a made-up header does not get
+  around the limit; the analysis and OGC limits use the same address.
+- **Daily LLM cap.** `LLM_DAILY_CAP` (default 500, `0` = off) caps LLM calls across all users per Istanbul day,
+  failed attempts included. Once it is reached new questions get a polite message; cached example answers keep
+  working. The counter lives in the process, so it starts again with a new replica.
 
 ## Limitations
 - Distances in query results are straight-line (`mesafe_m` included); only the directions feature uses the road
