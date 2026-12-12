@@ -3548,6 +3548,7 @@ function renderError(t, status, data) {
     node.appendChild(dr);
   }
   node.appendChild(el("p", "prose err", msg));
+  if (GELISTIRICI && d.ayrinti) node.appendChild(el("p", "prose muted", `Ayrıntı: ${d.ayrinti}`));
   t.node.scrollIntoView({ block: "end" });
 }
 
@@ -3577,6 +3578,7 @@ async function ask(q) {
   try {
     const body = { soru: q, gecmis };
     if (konum) body.konum = konum;
+    if (GELISTIRICI) body.gelistirici = true;   // sağlayıcı hatasının ayrıntısı da gelsin
     const r = await fetch("api/ask", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });

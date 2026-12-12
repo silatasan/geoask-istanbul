@@ -197,3 +197,27 @@ def test_rate_limit():
         main.limiter.per_hour = 30
     assert codes[-1] == 429
 
+
+class _SaglayiciHatasi:
+    def ask(self, *a, **k):
+        from app.llm import LLMProviderError
+        raise LLMProviderError("API anahtarı geçersiz. .env dosyasındaki GEMINI_API_KEY değerini kontrol et.")
+
+
+def test_provider_error_shows_a_plain_message_and_logs_the_detail():
+    c = make_client([])
+    main.state["gen"] = _SaglayiciHatasi()
+    r = c.post("/api/ask", json={"soru": "Üsküdar'daki eczaneler"})
+    assert r.status_code == 503
+    assert r.json()["detail"] == {"mesaj": main.SAGLAYICI_MESAJI}
+    assert "Gemini" not in r.text and ".env" not in r.text and "anahtar" not in r.text
+    rec = json.loads(Path(main.settings.log_path).read_text(encoding="utf-8").splitlines()[-1])
+    assert rec["llm_hatasi"] is True and "GEMINI_API_KEY" in rec["hata"]
+
+
+def test_provider_error_detail_only_in_developer_mode():
+    c = make_client([])
+    main.state["gen"] = _SaglayiciHatasi()
+    r = c.post("/api/ask", json={"soru": "Üsküdar'daki eczaneler", "gelistirici": True})
+    d = r.json()["detail"]
+    assert r.status_code == 503 and d["mesaj"] == main.SAGLAYICI_MESAJI and "GEMINI_API_KEY" in d["ayrinti"]

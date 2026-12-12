@@ -50,6 +50,9 @@ EXAMPLE_QUESTIONS = [e["soru"] for e in EXAMPLES]
 
 state: dict = {}
 
+# LLM sağlayıcısına ulaşılamayınca (yoğunluk, kota, anahtar, model adı) kullanıcının gördüğü mesaj.
+SAGLAYICI_MESAJI = "Şu an cevap veremiyorum, birazdan tekrar dene."
+
 
 def _ad_degistir(soru: str, ad: str, yeni: str) -> str | None:
     """Sorudaki yer adını benzer gerçek adla değiştirir ("Atlantis Meydanı'na ..." → "Taksim Meydanı'na ...")."""
@@ -167,6 +170,8 @@ class AskIn(BaseModel):
     soru: str = Field(min_length=3, max_length=300)
     gecmis: list[GecmisTur] = Field(default_factory=list)
     konum: Konum | None = None
+    # ?gelistirici=1 ile açılan arayüz gönderir: sağlayıcı hatasının ayrıntısı cevaba eklenir (gizli bilgi içermez).
+    gelistirici: bool = False
 
     @field_validator("gecmis", mode="before")
     @classmethod
@@ -353,9 +358,14 @@ def ask(body: AskIn, request: Request):
     try:
         out = gen.ask(body.soru, execute, history, konum, llm_calls=llm_calls, analyze=analyze)
     except LLMProviderError as e:
-        _log({"soru": body.soru, "ok": False, "llm_hatasi": True, "ms": round((time.perf_counter() - t0) * 1000),
-              "konum": konum is not None, "llm": llm_calls})
-        raise HTTPException(503, str(e)) from e
+        # Ayrıntı (sağlayıcı, kota, anahtar, .env) sunucu logunda; kullanıcıya sade mesaj.
+        print(f"  ! LLM sağlayıcı hatası: {e}")
+        _log({"soru": body.soru, "ok": False, "llm_hatasi": True, "hata": str(e),
+              "ms": round((time.perf_counter() - t0) * 1000), "konum": konum is not None, "llm": llm_calls})
+        detay = {"mesaj": SAGLAYICI_MESAJI}
+        if body.gelistirici:
+            detay["ayrinti"] = str(e)
+        raise HTTPException(503, detay) from e
     except AskFailed as e:
         ms = round((time.perf_counter() - t0) * 1000)
         _log({"soru": body.soru, "ok": False, "sql": _konumu_gizle(e.last_sql, konum), "errors": e.errors, "ms": ms,
