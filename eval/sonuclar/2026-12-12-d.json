@@ -1,0 +1,170 @@
+{
+  "etiket": "2026-12-12-d",
+  "set": "eval/sorular.yaml",
+  "tarih": "2026-12-12",
+  "ozet": {
+    "soru": 55,
+    "dogru": 54,
+    "dogruluk": 0.982,
+    "sql_dogruluk": 0.974,
+    "ilk_denemede_dogru": 53,
+    "ilk_denemede_dogru_oran": 0.964,
+    "self_correction_kurtarilan": [
+      "sira-3"
+    ],
+    "kategori": {
+      "basit_filtre": {
+        "dogru": 6,
+        "soru": 6
+      },
+      "mesafe": {
+        "dogru": 5,
+        "soru": 6
+      },
+      "oran": {
+        "dogru": 5,
+        "soru": 5
+      },
+      "siralama": {
+        "dogru": 5,
+        "soru": 5
+      },
+      "yer_adi": {
+        "dogru": 6,
+        "soru": 6
+      },
+      "yazim": {
+        "dogru": 4,
+        "soru": 4
+      },
+      "karne": {
+        "dogru": 3,
+        "soru": 3
+      },
+      "yer_secimi": {
+        "dogru": 4,
+        "soru": 4
+      },
+      "sicak_nokta": {
+        "dogru": 3,
+        "soru": 3
+      },
+      "hizmet_acigi": {
+        "dogru": 3,
+        "soru": 3
+      },
+      "cevaplanamaz": {
+        "dogru": 4,
+        "soru": 4
+      },
+      "olmayan_yer": {
+        "dogru": 2,
+        "soru": 2
+      },
+      "takip": {
+        "dogru": 4,
+        "soru": 4
+      }
+    },
+    "ortanca_sn": 2.1,
+    "en_kotu_sn": 5.4,
+    "en_kotu_soru": "acik-2",
+    "modeller": {
+      "gemini-flash-lite-latest": 55
+    },
+    "atlanan": [],
+    "eksik": []
+  },
+  "yanlislar": [
+    {
+      "id": "mesafe-5",
+      "kategori": "mesafe",
+      "soru": "Beyoğlu'nda tramvay durağına 200 metreden yakın restoranlar",
+      "onceki": null,
+      "durum": 200,
+      "ms": 2626,
+      "model": "gemini-flash-lite-latest",
+      "llm": [
+        {
+          "model": "gemini-flash-lite-latest",
+          "ms": 2589,
+          "sonuc": "ok"
+        }
+      ],
+      "deneme": 1,
+      "model_sql": "SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p WHERE p.kategori = 'restoran' AND p.ilce_norm = norm('Beyoğlu') AND EXISTS (SELECT 1 FROM poi t WHERE (t.kategori = 'tramvay_duragi' OR t.kategori = 'metro_istasyonu') AND t.ilce_norm = norm('Beyoğlu') AND ST_DWithin(p.geom_m, t.geom_m, 200))",
+      "aciklama": "Beyoğlu'nda tramvay duraklarına kuş uçuşu 200 metreden yakın olan restoranları listeledim.",
+      "analiz": null,
+      "hatalar": null,
+      "altin": "SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p\nWHERE p.kategori = 'restoran' AND p.ilce_norm = norm('Beyoğlu')\n  AND EXISTS (SELECT 1 FROM poi t WHERE t.kategori = 'tramvay_duragi' AND ST_DWithin(p.geom_m, t.geom_m, 200))",
+      "dogru": false,
+      "neden": "altın 255, model 275 satır; eksik 0, fazla 20",
+      "model_ornek": [
+        {
+          "ad": null,
+          "kategori": "restoran",
+          "mahalle": "Hüseyinağa Mahallesi",
+          "__xy": "(28.97801, 41.0339)"
+        },
+        {
+          "ad": "Payidar galata",
+          "kategori": "restoran",
+          "mahalle": "Bereketzade Mahallesi",
+          "__xy": "(28.97272, 41.02683)"
+        },
+        {
+          "ad": "Sofyalı 9 Restoran",
+          "kategori": "restoran",
+          "mahalle": "Asmalı Mescit Mahallesi",
+          "__xy": "(28.97432, 41.02912)"
+        },
+        {
+          "ad": "Inegöl Köfte Salonu",
+          "kategori": "restoran",
+          "mahalle": "Şahkulu Mahallesi",
+          "__xy": "(28.97233, 41.02726)"
+        },
+        {
+          "ad": "De Camondo",
+          "kategori": "restoran",
+          "mahalle": "Bereketzade Mahallesi",
+          "__xy": "(28.97409, 41.02385)"
+        }
+      ],
+      "altin_ornek": [
+        {
+          "ad": null,
+          "kategori": "restoran",
+          "mahalle": "Hüseyinağa Mahallesi",
+          "__xy": "(28.97801, 41.0339)"
+        },
+        {
+          "ad": "Sofyalı 9 Restoran",
+          "kategori": "restoran",
+          "mahalle": "Asmalı Mescit Mahallesi",
+          "__xy": "(28.97432, 41.02912)"
+        },
+        {
+          "ad": "De Camondo",
+          "kategori": "restoran",
+          "mahalle": "Bereketzade Mahallesi",
+          "__xy": "(28.97409, 41.02385)"
+        },
+        {
+          "ad": "Suat Usta Tantuni",
+          "kategori": "restoran",
+          "mahalle": "Katip Mustafa Çelebi Mahallesi",
+          "__xy": "(28.98285, 41.03467)"
+        },
+        {
+          "ad": "Lulu Bosphorus",
+          "kategori": "restoran",
+          "mahalle": "Pürtelaş Hasan Efendi Mahallesi",
+          "__xy": "(28.98891, 41.03142)"
+        }
+      ],
+      "altin_satir": 255,
+      "tarih": "2026-12-12T18:33:19"
+    }
+  ]
+}
