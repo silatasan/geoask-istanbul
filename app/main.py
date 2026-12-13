@@ -33,6 +33,7 @@ from .site_selection import (KATEGORILER, VARSAYILAN_AGIRLIK, VARSAYILAN_YARICAP
                              yaricap_metni)
 from .sade import temizle
 from .site_selection import score as site_score
+from .sohbet import ORNEK, konum_gerekli, sohbet_yaniti, yol_sorusu
 
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 
@@ -168,7 +169,7 @@ class Konum(BaseModel):
 
 
 class AskIn(BaseModel):
-    soru: str = Field(min_length=3, max_length=300)
+    soru: str = Field(min_length=2, max_length=300)   # "hi": soru değil, sohbet_yaniti karşılar
     gecmis: list[GecmisTur] = Field(default_factory=list)
     konum: Konum | None = None
     # ?gelistirici=1 ile açılan arayüz gönderir: sağlayıcı hatasının ayrıntısı cevaba eklenir (gizli bilgi içermez).
@@ -249,6 +250,16 @@ def ask(body: AskIn, request: Request):
                   "rows": ans["sonuc"]["row_count"] if ans.get("sonuc") else 0, "gecmis": 0, "konum": False})
             return {**ans, "soru": body.soru, "sure_ms": ms, "onbellek": True,
                     "onbellek_tarihi": hit["tarih"], "ilk_sure_ms": ans.get("sure_ms")}
+
+    # Selamlaşma, teşekkür, "sen kimsin": hazır karşılık; LLM'e gidilmez, konum istenmez.
+    yanit = sohbet_yaniti(body.soru)
+    if yanit:
+        ms = round((time.perf_counter() - t0) * 1000)
+        _log({"soru": body.soru, "ok": True, "sohbet": True, "ms": ms, "rows": 0, "gecmis": len(history),
+              "konum": konum is not None})
+        return {"soru": body.soru, "referans": [], "sql": None, "aciklama": yanit, "oneri": None if history else ORNEK,
+                "rota": False, "konum_gerekli": False, "sohbet": True, "baslik": None, "deger_etiketi": None,
+                "deneme": 0, "sure_ms": ms, "sonuc": None, "onbellek": False}
 
     limiter.check(istemci_adresi(request))
 
@@ -378,10 +389,14 @@ def ask(body: AskIn, request: Request):
         gunluk_llm.add(max(len(llm_calls), 1))
 
     ms = round((time.perf_counter() - t0) * 1000)
+    # Arayüz konumu yalnızca bu iki alana göre ister. Rota, yol tarifi istenmeden (ya da yol tarifi önerisi kabul
+    # edilmeden) çizilmez: model yanlışlıkla rota = true derse kullanıcıdan durduk yere konum istenmesin.
+    rota = out.rota and (yol_sorusu(body.soru) or bool(history and yol_sorusu(history[-1].get("oneri") or "")))
+    gerekli = konum_gerekli(body.soru, konum, bool(out.sql or out.analiz))
     # Kullanıcının koordinatları loga yazılmaz: SQL'de maskelenir, yalnızca konumun açık olduğu kaydedilir.
     _log({"soru": body.soru, "ok": True, "sql": _konumu_gizle(out.sql, konum), "attempts": out.attempts, "ms": ms,
           "rows": out.result["row_count"] if out.result else 0, "gecmis": len(history), "konum": konum is not None,
-          "llm": llm_calls, **({"analiz": out.analiz} if out.analiz else {})})
+          "konum_gerekli": gerekli, "rota": rota, "llm": llm_calls, **({"analiz": out.analiz} if out.analiz else {})})
 
     referans = []
     if out.sql and out.result and out.result["row_count"] > 0:
@@ -396,7 +411,8 @@ def ask(body: AskIn, request: Request):
         "sql": out.sql,
         "aciklama": temizle(out.explanation),
         "oneri": temizle(out.oneri) or None,
-        "rota": out.rota,
+        "rota": rota,
+        "konum_gerekli": gerekli,
         "baslik": temizle(out.baslik) or None,
         "deger_etiketi": temizle(out.deger_etiketi) or None,
         "deneme": out.attempts,

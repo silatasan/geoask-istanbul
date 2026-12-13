@@ -1268,13 +1268,15 @@ function setPicking(on, note) {
 }
 
 /* ---- konum izni ----
-   İzin yalnızca konum gerektiğinde istenir (GPS düğmesi, konum bekleyen yol tarifi, "yakınımdaki ..." soruları);
+   İzin yalnızca konum gerektiğinde istenir (GPS düğmesi, konum bekleyen yol tarifi, "yakınımdaki ..." soruları,
+   sunucunun konum_gerekli alanı); cevabın metnine bakılarak istenmez;
    sayfa açılırken istenmez. Reddedilirse, konum alınamazsa ya da zaman aşımı olursa GPS düğmesi gizlenir ve
    harita işaretleme açılır. Ret hatırlanır: Permissions API varsa tarayıcının kaydı, yoksa (ve ek olarak) bu
    oturumdaki değişken; sonraki seferlerde doğrudan işaretlemeye geçilir. permissions.query izin penceresi açmaz. */
 let konumAlinamadi = false;   // bu oturumda reddedildi / alınamadı
 let konumIzni = null;         // PermissionStatus (destekleniyorsa)
 let bekleyenSoru = null;      // konum gelince gönderilecek soru
+let konumNesil = 0;           // her yeni soruda artar: önceki soru için istenen konumun geç gelen sonucu yok sayılır
 let etkilesim = false;        // kullanıcı sayfayla etkileşti mi (paylaşılan ?q= bağlantısı açılışta izin istemesin)
 ["pointerdown", "keydown"].forEach((ev) => document.addEventListener(ev, () => { etkilesim = true; }, { capture: true, once: true }));
 const konumKapali = () => !navigator.geolocation || konumAlinamadi || (!!konumIzni && konumIzni.state === "denied");
@@ -1299,7 +1301,8 @@ function isaretlemeyeGec(neden) {
   setPicking(true, `${neden} Haritaya dokunarak konumunu işaretleyebilirsin.`);
 }
 
-// Konumu tarayıcıdan ister; true: konum alındı. Kapalıysa hiç sormadan işaretlemeye geçer.
+// Konumu tarayıcıdan ister; true: konum alındı, false: alınamadı (işaretleme açıldı), null: bu arada yeni soru soruldu.
+// Kapalıysa hiç sormadan işaretlemeye geçer.
 function konumIste() {
   return new Promise((resolve) => {
     if (userLoc) { resolve(true); return; }
@@ -1307,15 +1310,18 @@ function konumIste() {
     setPicking(false);
     locNote("Konum alınıyor…");
     $("loc-gps").disabled = true;
+    const nesil = konumNesil;
     navigator.geolocation.getCurrentPosition((pos) => {
       $("loc-gps").disabled = false;
       const { longitude: lon, latitude: lat } = pos.coords;
       setLocation(lon, lat);
+      if (nesil !== konumNesil) { resolve(null); return; }
       map.flyTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 14), duration: 800 });
       resolve(true);
     }, (err) => {
       $("loc-gps").disabled = false;
       konumAlinamadi = true;
+      if (nesil !== konumNesil) { gpsDurumu(); locNote(""); resolve(null); return; }
       isaretlemeyeGec(err.code === 1 ? "Konum izni verilmedi." : "Konum alınamadı.");
       resolve(false);
     }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
@@ -3604,7 +3610,7 @@ function activate(t) {
 
 // Sohbetin son 4 tamamlanmış turu: backend bunu LLM'e yalnızca bağlam olarak verir ("olur", "aynısını X için yap").
 function historyPayload() {
-  return turns.filter((t) => t.data).slice(-4).map((t) => ({
+  return turns.filter((t) => t.data && !t.data.sohbet).slice(-4).map((t) => ({
     soru: t.q.slice(0, 300),
     aciklama: (t.data.aciklama || "").slice(0, 500),
     sql: (t.data.sql || "").slice(0, 1500),
@@ -3623,6 +3629,13 @@ function shownOneri(data) {
 function renderSuccess(t, data) {
   t.data = data;
   t.loader.finish();
+  if (data.sohbet) {   // selamlaşma: yalnızca kısa karşılık; haritadaki sonuç yerinde kalır
+    t.ans.appendChild(el("p", "prose", data.aciklama));
+    t.ans.appendChild(t.oneriSlot = el("div", "oneri-slot"));
+    if (data.oneri) placeOneri(t, oneriChip(t, data.oneri));
+    t.node.scrollIntoView({ block: "end" });
+    return;
+  }
   const node = t.ans, res = data.sonuc;
   const sec = fmt(data.sure_ms / 1000);
   const st = prepare(data);
@@ -3959,9 +3972,12 @@ const konumSorusu = (q) => KONUM_SORUSU.test(q.toLocaleLowerCase("tr"));
 async function ask(q) {
   if (busy) return;
   akisBitir();   // önceki cevabın akışı hemen tamamlanır
-  if (!userLoc && etkilesim && konumSorusu(q) && !(await konumIste())) {
-    bekleyenSoru = q;   // konum işaretlenince gönderilir
-    return;
+  if (bekleyenSoru || pendingRoute) setPicking(false);   // önceki soru konum bekliyordu: yeni soru onu iptal eder
+  konumNesil++;
+  if (!userLoc && etkilesim && konumSorusu(q)) {
+    const alindi = await konumIste();
+    if (alindi === false) bekleyenSoru = q;   // konum işaretlenince gönderilir
+    if (!alindi || busy) return;
   }
   busy = true;
   $("go").disabled = true;
@@ -3999,9 +4015,12 @@ async function ask(q) {
     data._takip = gecmis.length > 0;  // kart başlığı takip mesajını açıklamadan türetsin
     data._konum = konum;              // harita sonucu konumla birlikte sığdırsın
     renderSuccess(t, data);
-    // Model konumu istedi (sonuç yok, açıklama konumdan söz ediyor): konum alınınca aynı soru yeniden sorulur.
-    if (!konum && !data.sql && !data.analiz && !data.sonuc && etkilesim && /konum/i.test(data.aciklama || "")) {
-      setTimeout(async () => { if (await konumIste()) ask(q); else bekleyenSoru = q; }, 0);
+    // Sunucu "bu soru konumsuz cevaplanamaz" dedi (cevap metnine bakılmaz): konum alınınca aynı soru yeniden sorulur.
+    if (!konum && data.konum_gerekli === true && etkilesim) {
+      setTimeout(async () => {
+        const alindi = await konumIste();
+        if (alindi) ask(q); else if (alindi === false) bekleyenSoru = q;
+      }, 0);
     }
     // Model açıkça yol tarifi istendiğini söylediyse ilk sonuca rota çiz (konum yoksa önce konum istenir).
     if (data.rota && data.sonuc && data.sonuc.row_count > 0 && hasResults(t)) routeWithNote(t, q, null, t.summaryEl || null);
@@ -4018,7 +4037,7 @@ async function ask(q) {
 $("form").addEventListener("submit", (e) => {
   e.preventDefault();
   const q = $("q").value.trim();
-  if (q.length < 3) { $("q").placeholder = "En az 3 karakterlik bir soru yaz…"; return; }
+  if (q.length < 2) { $("q").placeholder = "Bir soru yaz…"; return; }
   $("q").value = "";
   // "yol tarifi al", "oraya araçla" gibi yalnızca rota isteyen mesajlar: haritadaki sonuçla yerelde çözülür.
   const shown = turns.find((x) => x.state && x.state === current);

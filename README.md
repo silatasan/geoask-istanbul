@@ -86,6 +86,11 @@ robust (`İ/ı/ş/ğ/ç/ö/ü`).
   and answers *"bana en yakın 3 eczane"*, *"yakınımda kafe"* with a `mesafe_m` column ordered by distance
   (straight-line, `ST_Distance` on `geom_m`). Without a start point it asks you to turn location on.
   Coordinates are masked (`<lon>`, `<lat>`) in the query log.
+- **When the app asks for your location**: only when the question itself mentions your position (*"yakınımda"*,
+  *"bana en yakın"*, *"buradan"*) or asks for directions and no start point is set. The server decides this from the
+  question and returns it as `konum_gerekli` (and `rota`); the page never searches the answer text. Greetings and
+  small talk (*"merhaba"*, *"teşekkürler"*, *"sen kimsin"*) get a fixed short reply without an LLM call
+  ([`app/sohbet.py`](app/sohbet.py)).
 - **Directions**: every result row and the pinned map popup (click a feature) have a *Yol tarifi* button.
   The route is fetched from the public [FOSSGIS OSRM server](https://routing.openstreetmap.de/)
   (`routed-foot` / `routed-car`), drawn on the map, and its distance (km) and duration (min) are shown on the card.
