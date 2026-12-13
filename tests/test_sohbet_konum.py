@@ -275,3 +275,29 @@ def test_page_does_not_loop_when_location_is_outside_istanbul(sayfa):
     pg.wait_for_timeout(400)
     assert pg.evaluate("[turns.length, busy, konumIstek.length]") == [0, False, 0] and sayfa.model.sorular == []
     pg.close()
+
+
+@pytest.mark.parametrize("w,h", [(390, 844), (360, 780)])
+@pytest.mark.parametrize("sayfa_acik", [True, False])
+def test_mobile_info_box_is_not_covered(sayfa, w, h, sayfa_acik):
+    """Sonuç noktasının bilgi kutusu, nokta kartın hemen altında ya da sohbet sayfasının hemen üstündeyken de görünür."""
+    pg = sayfa.ac()
+    pg.set_viewport_size({"width": w, "height": h})
+    _yaz(pg, "Kadıköy iskelesine nasıl giderim?")
+    pg.wait_for_function("mapReady && current && current.fc.features.length === 1 && !akis", timeout=60000)
+    pg.evaluate(f"setPicking(false); setSheet({str(sayfa_acik).lower()})")
+    for kenar in ("top", "bottom"):
+        for x in (20, w - 20):
+            pg.evaluate("""([kenar, x]) => {
+              pinPopup.remove();
+              const a = gorunenAlan(), f = current.fc.features[0], c = f.geometry.coordinates;
+              const p = map.project(c), h = map.getContainer().getBoundingClientRect();
+              map.panBy([p.x + h.left - x, p.y + h.top - (kenar === "top" ? a.top + 5 : a.bottom - 5)], { duration: 0 });
+              pin(f, c); }""", [kenar, x])
+            pg.wait_for_timeout(500)
+            assert pg.evaluate("""() => {
+              const r = document.querySelector(".maplibregl-popup-content").getBoundingClientRect();
+              return [[r.left + 5, r.top + 5], [r.right - 5, r.top + 5], [r.left + 5, r.bottom - 5], [r.right - 5, r.bottom - 5]]
+                .every(([x, y]) => { const e = document.elementFromPoint(x, y); return !!e && !!e.closest(".maplibregl-popup"); });
+            }"""), (kenar, x)
+    pg.close()
