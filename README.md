@@ -86,10 +86,11 @@ robust (`İ/ı/ş/ğ/ç/ö/ü`).
   and answers *"bana en yakın 3 eczane"*, *"yakınımda kafe"* with a `mesafe_m` column ordered by distance
   (straight-line, `ST_Distance` on `geom_m`). Without a start point it asks you to turn location on.
   Coordinates are masked (`<lon>`, `<lat>`) in the query log.
-- **When the app asks for your location**: when the question is about proximity (*"en yakın eczane"*,
-  *"yakınımda"*, *"yakındaki parklar"*, *"buraya"*, *"bulunduğum yer"*) and names no place, or asks for directions and
-  no start point is set. A named place (*"Kadıköy'de en yakın eczane"*, *"Taksim'e yakın duraklar"*) or a written
-  reference (*"metroya en yakın okullar"*) needs no location. The server decides this from the question with its own
+- **When the app asks for your location**: when the question refers to your own position (*"bana en yakın"*,
+  *"yakınımda"*, *"bulunduğum yer"*, *"konumuma"*), even if it names a place (*"Kadıköy'de bana en yakın eczane"*);
+  when it asks for something nearby without saying near what (*"en yakın eczane"*, *"yakındaki parklar"*); or when it
+  asks for directions and no start point is set. *"Kadıköy'de en yakın eczane"*, *"Taksim'e yakın duraklar"* and
+  *"metroya en yakın okullar"* need no location. The server decides this from the question with its own
   place lookup ([`app/places.py`](app/places.py)), before any LLM call, and returns it as `konum_gerekli` (directions
   use `rota`); the page then asks for the location and resends the question. It never searches the answer text.
   Greetings and small talk (*"merhaba"*, *"teşekkürler"*, *"sen kimsin"*) get a fixed short reply without an LLM call

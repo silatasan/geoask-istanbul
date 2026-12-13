@@ -47,8 +47,9 @@ def sohbet_yaniti(metin: str) -> str | None:
     return None                                             # yalnızca dolgu sözcüğü
 
 
-# Kullanıcının kendi konumu
-_KENDI = re.compile(r"(?<![a-z0-9])(?:yakinim|bana\s+(?:en\s+)?yakin|konumum|bulundugum|etrafim|cevrem|civarim|"
+# Kullanıcının kendi konumu: yer adı geçse bile konum gerekir ("Kadıköy'de bana en yakın eczane"). Tek başına
+# "bana" sayılmaz ("bana Kadıköy'deki kafeleri göster").
+_KENDI = re.compile(r"(?<![a-z0-9])(?:yakinim|bana\s+(?:[a-z0-9']+[dt][ae]\s+)?(?:en\s+)?yakin|konumum|bulundugum|etrafim|cevrem|civarim|"
                     r"buradan|buraya)")
 # Neye yakın olduğu söylenmemiş yakınlık: "en yakın eczane", "yakındaki parklar" ("en yakın zamanda" değil)
 _YAKIN = re.compile(r"(?<![a-z0-9])(?:en\s+yakin(?!\w*\s+(?:zaman|tarih))|yakinda(?:ki\w*)?(?![a-z])(?!\s+acil)|"
@@ -59,7 +60,6 @@ _DAYANAK = re.compile(r"(?<![a-z0-9])(?!(?:buraya|suraya|nereye|neye|niye|yine|i
                       r"denize|merkeze|markete|restorana|karakola|otele|stada|ona)\s+en\s+yakin")
 # Mahalle / ilçe karşılaştırması: "en yakın hastaneye 2 km'den uzak mahalleler"
 _ALAN = re.compile(r"(?<![a-z0-9])(?:(?:mahalle|ilce|semt)ler|hangi\s+(?:mahalle|ilce|semt))")
-_BURADAN = re.compile(r"(?<![a-z0-9])(?:buradan|konumumdan|bulundugum\s+yerden)")
 _YOL = re.compile(r"(?<![a-z0-9])(?:yol|rota|gid|gotur|tarif|ulas(?!im)|var(?:ir|abil))", re.I)
 
 
@@ -70,14 +70,15 @@ def yol_sorusu(soru: str) -> bool:
 
 def konum_gerekli(soru: str, konum: dict | None, yer_var: Callable[[str], bool]) -> bool:
     """Soru kullanıcının konumu olmadan cevaplanamaz mı? Yalnızca soruya bakılır, modelin metnine değil: yakınlık
-    sorulmuş ("en yakın", "yakınımda", "yakındaki", "buraya", "bulunduğum yer") ve yer adı yok. yer_var: sunucunun
-    yer çözümlemesi (places.soruda_yer_var), yalnızca gerekince çağrılır. Hedefi belli yol tarifinin başlangıç
-    noktasını arayüz rota alanına göre ister."""
+    kullanıcının kendisine göre sorulmuş ("bana en yakın", "yakınımda", "bulunduğum yer") ya da neye göre olduğu
+    söylenmemiş ("en yakın", "yakındaki") ve yer adı yok. yer_var: sunucunun yer çözümlemesi
+    (places.soruda_yer_var), yalnızca gerekince çağrılır. Hedefi belli yol tarifinin başlangıç noktasını arayüz
+    rota alanına göre ister."""
     if konum:
         return False
     m = katla(soru).replace("’", "'")
-    if _BURADAN.search(m) and yol_sorusu(soru):
-        return True                                         # "buradan Taksim'e nasıl giderim": yer adı hedeftir
-    if not _KENDI.search(m) and (not _YAKIN.search(m) or _DAYANAK.search(m) or _ALAN.search(m)):
+    if _KENDI.search(m):
+        return True
+    if not _YAKIN.search(m) or _DAYANAK.search(m) or _ALAN.search(m):
         return False
     return not yer_var(soru)

@@ -24,7 +24,11 @@ KONUMLU_SORULAR = [
     "bana yakın kafeler", "yakındaki parklar", "yakınlarda kafe var mı", "buraya en yakın metro", "evime en yakın market",
     "bulunduğum yerde okul var mı", "Etrafımda market var mı", "en yakın hastane nerede", "en yakın kültür merkezi",
     "acaba en yakın itfaiye nerede", "yine en yakın eczane", "en yakın Migros'un yeri", "en yakın eczaneye yol tarifi",
-    "en yakın metroya nasıl giderim", "buradan Taksim'e nasıl giderim"]
+    "en yakın metroya nasıl giderim", "buradan Taksim'e nasıl giderim",
+    # kişisel ifade: yer adı geçse de
+    "Kadıköy'de bana en yakın eczane", "bana Kadıköy'de en yakın eczaneyi göster",
+    "kadıköyde bana yakın kafeler", "Moda'da yakınımda kafe var mı",
+    "Kadıköy'de yakınımdaki eczaneler", "Taksim'de bulunduğum yere en yakın metro", "Kadıköy'de konumuma en yakın park"]
 # Yer adı var, dayanak yazılmış ya da soru yakınlık sormuyor: istenmez
 KONUMSUZ_SORULAR = TAKIP + [
     "hi", "merhaba", "Kadıköy'de en yakın eczane", "kadıköyde en yakın eczane", "Kadıköy iskelesine en yakın eczane",
@@ -32,6 +36,7 @@ KONUMSUZ_SORULAR = TAKIP + [
     "Moda'da yakındaki kafeler", "caferağada en yakın park", "cumhuriyet mahallesinde en yakın eczane",
     "Atlantis'e en yakın eczane", "Cevahir’de en yakın kafe", "galata kulesine en yakın metro", "metroya en yakın okullar",
     "birbirine en yakın iki okul", "en yakın hastaneye 2 km'den uzak mahalleler", "en yakın zamanda açılacak metro",
+    "bana Kadıköy'deki kafeleri göster", "bana Taksim'e en yakın eczaneyi göster",
     "Kadıköy'deki eczaneler", "yatırım için en iyi konum neresi", "Kadıköy'de yeni eczane nereye açılmalı?",
     "Kadıköy iskelesine nasıl giderim?"]
 
@@ -99,7 +104,8 @@ def test_places_are_looked_up_only_for_proximity_questions():
     assert konum_gerekli("Kadıköy'deki eczaneler", None, sorma) is False
 
 
-@pytest.mark.parametrize("soru", ["en yakın eczane", "yakınımdaki eczaneler", "en yakın eczaneye yol tarifi"])
+@pytest.mark.parametrize("soru", ["en yakın eczane", "yakınımdaki eczaneler", "en yakın eczaneye yol tarifi",
+                                  "Kadıköy'de bana en yakın eczane"])
 def test_api_asks_for_location_without_llm_call(istemci, soru):
     c = istemci([])
     d = c.post("/api/ask", json={"soru": soru}).json()
