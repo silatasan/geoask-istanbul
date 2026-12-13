@@ -8,13 +8,14 @@ The app scales to zero when idle, so the first visit after a quiet period can ta
 **Ask Istanbul a question in plain Turkish — get the answer on a map.**
 *İstanbul'a Türkçe soru sor, harita cevaplasın.*
 
-> "Beşiktaş'ta metro istasyonuna 500 metreden yakın okullar"
+> "Kadıköy'de yeni eczane nereye açılmalı?"
+> "Beşiktaş'ta metroya 500 metreden yakın okullar"
 > "İlçelere göre km² başına park sayısı"
 > "Üsküdar'da en yakın hastaneye 2 km'den uzak mahalleler"
 
 GeoAsk turns natural-language questions into **DuckDB Spatial SQL** with an LLM, validates the query,
 runs it against an OpenStreetMap-based Istanbul database and renders the result on an interactive map.
-Every answer shows the generated SQL, so the result is transparent and verifiable, not a black box.
+Answers are short and in everyday Turkish; add `?gelistirici=1` to the address to see how each one was made.
 
 <!-- Add demo GIF here: docs/demo.gif -->
 
@@ -49,6 +50,18 @@ flowchart LR
    birini mi demek istediniz: …?"*. A query that still looks a reference place up with `LIKE`, or ignores the
    resolved id, is sent back to the model once. This step costs one extra model turn per place question.
 7. **Rendering**: if the result has a numeric `deger` column, the map becomes a choropleth automatically.
+
+## Plain mode and developer mode
+
+The page is written for people who do not know GIS or statistics: one to three short sentences, plain labels
+(*Çok yoğun / Yoğun / Ortalama / Az yoğun / Seyrek*, *Park eksik*), a neighbourhood name and one simple result per
+row. Terms such as Moran's I, z-score, p-value, confidence level or H3 cell never appear there
+(`tests/test_sade_dil.py` checks the answer, card, legend and popup on the real page).
+
+**Developer mode** (`?gelistirici=1`) shows the technical version of the same answer: the generated SQL, analysis
+steps, z and p values, confidence classes, cell counts, the reason line of each candidate, method notes, timing
+and the cache tag. The server always sends both versions, and the page picks one. Where the sections below
+describe confidence classes, z-scores, reason lines or method notes, they mean developer mode.
 
 ## Data model
 
@@ -572,7 +585,7 @@ which one is meant, or use the district in the question to pick the right one). 
 example (a test checks this). `--karsilastir ETIKET...` prints runs side by side and lists the questions whose
 result changed.
 
-**Results, 10-12 December 2026** (Gemini `gemini-flash-lite-latest`, with `gemini-flash-latest` as fallback,
+**Results, 10-13 December 2026** (Gemini `gemini-flash-lite-latest`, with `gemini-flash-latest` as fallback,
 temperature 0).
 - Runs a and b came after the reference-place and prompt fixes. They started on 10 December and finished on
   12 December with `--sadece-eksikler` after the free quota reset.
@@ -581,29 +594,30 @@ temperature 0).
 - Runs d, e and f were on 12 December, after the fix batch for the three questions that failed in b and c
   (below); each run is on the code after the previous fix. A question the provider could not answer (one Gemini
   503 in run d) was asked again with `--sadece-eksikler`. Every question was scored in every run.
+- Run g was on 13 December, after the plain-language rewrite of the prompt and the server texts.
 
-| category | run a | run b | run c | run d | run e | run f |
-|---|---:|---:|---:|---:|---:|---:|
-| simple filter | 6 / 6 | 6 / 6 | 6 / 6 | 6 / 6 | 6 / 6 | 6 / 6 |
-| distance / proximity | 6 / 6 | 6 / 6 | 5 / 6 | 5 / 6 | 6 / 6 | 6 / 6 |
-| ratio / population | 5 / 5 | 5 / 5 | 5 / 5 | 5 / 5 | 5 / 5 | 5 / 5 |
-| ranking / top N | 5 / 5 | 5 / 5 | 5 / 5 | 5 / 5 | 5 / 5 | 5 / 5 |
-| place names | 6 / 6 | 5 / 6 | 5 / 6 | 6 / 6 | 6 / 6 | 6 / 6 |
-| misspelt / unaccented | 4 / 4 | 3 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 |
-| scorecard | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 |
-| site selection | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 |
-| hot spots | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 |
-| service gaps | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 |
-| unanswerable | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 |
-| non-existent place | 2 / 2 | 2 / 2 | 2 / 2 | 2 / 2 | 1 / 2 | 1 / 2 |
-| follow-up | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 |
-| **total** | **55 / 55** | **53 / 55** | **53 / 55** | **54 / 55** | **54 / 55** | **54 / 55** |
-| SQL questions | 35 / 35 | 33 / 35 | 33 / 35 | 34 / 35 | 35 / 35 | 35 / 35 |
-| right on the first attempt | 53 | 51 | 52 | 53 | 53 | 53 |
-| median / worst time | 2.3 s / 38.6 s | 2.3 s / 36.9 s | 1.8 s / 41.4 s | 2.1 s / 5.4 s | 1.8 s / 5.2 s | 1.7 s / 5.6 s |
+| category | run a | run b | run c | run d | run e | run f | run g |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| simple filter | 6 / 6 | 6 / 6 | 6 / 6 | 6 / 6 | 6 / 6 | 6 / 6 | 6 / 6 |
+| distance / proximity | 6 / 6 | 6 / 6 | 5 / 6 | 5 / 6 | 6 / 6 | 6 / 6 | 6 / 6 |
+| ratio / population | 5 / 5 | 5 / 5 | 5 / 5 | 5 / 5 | 5 / 5 | 5 / 5 | 5 / 5 |
+| ranking / top N | 5 / 5 | 5 / 5 | 5 / 5 | 5 / 5 | 5 / 5 | 5 / 5 | 5 / 5 |
+| place names | 6 / 6 | 5 / 6 | 5 / 6 | 6 / 6 | 6 / 6 | 6 / 6 | 6 / 6 |
+| misspelt / unaccented | 4 / 4 | 3 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 |
+| scorecard | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 |
+| site selection | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 |
+| hot spots | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 |
+| service gaps | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 |
+| unanswerable | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 |
+| non-existent place | 2 / 2 | 2 / 2 | 2 / 2 | 2 / 2 | 1 / 2 | 1 / 2 | 2 / 2 |
+| follow-up | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 |
+| **total** | **55 / 55** | **53 / 55** | **53 / 55** | **54 / 55** | **54 / 55** | **54 / 55** | **55 / 55** |
+| SQL questions | 35 / 35 | 33 / 35 | 33 / 35 | 34 / 35 | 35 / 35 | 35 / 35 | 35 / 35 |
+| right on the first attempt | 53 | 51 | 52 | 53 | 53 | 53 | 54 |
+| median / worst time | 2.3 s / 38.6 s | 2.3 s / 36.9 s | 1.8 s / 41.4 s | 2.1 s / 5.4 s | 1.8 s / 5.2 s | 1.7 s / 5.6 s | 1.6 s / 6.0 s |
 
-**Current code (run f): 54 / 55 (98 %), every SQL question right. Average of the six runs: 323 / 330 (98 %).**
-`sira-1` and `sira-3` (ranking) sometimes need a second model turn; in runs d–f only `sira-3` did.
+**Current code (run g): 55 / 55. Average of the seven runs: 378 / 385 (98 %).**
+`sira-1` and `sira-3` (ranking) sometimes need a second model turn; in runs d–g only `sira-3` did.
 
 **Control set: 10 / 10** (4 / 4 rating and popularity questions refused, 6 / 6 same-name places resolved or
 asked about), all on the first attempt.
@@ -617,8 +631,8 @@ The failures in runs b and c (all right in run a), and the fix batch after them:
   an apostrophe not counted, no analysis words) answered with an analysis is sent back once as a list request.
 - *Üsküdar'da metroya 300 m'den yakın parklar* (run c, and once in three separate retries): "metro" was read
   broadly enough to include Metrobüs stops. Fix: a transport word selects only its own category; when the
-  question names a single kind of transport, a query that also uses other kinds is sent back once. Several
-  kinds, a general phrase (*raylı sistem*, *toplu taşıma*) or a bare *durak* / *istasyon* allow several.
+  question names one or more kinds of transport, a query that also uses kinds it does not name is sent back once.
+  A general phrase (*raylı sistem*, *toplu taşıma*) or a bare *durak* / *istasyon* allows all of them.
 
 Each check sends the answer back at most once and does not use up an attempt; if the model gives the same answer
 again, it stands. The first version of the metro rule named the kinds side by side in the prompt, and in run d
@@ -696,7 +710,7 @@ are not neighbourhoods (muhtarlık buildings, a police station, three OSB indust
 dropped, so `mahalleler` has exactly 961 rows; POIs inside them are reassigned to the enclosing neighbourhood,
 and those in an OSB keep their district but no neighbourhood. `ilceler.nufus` is the sum of its neighbourhoods.
 
-This enables questions like *"İlçelere göre 10 bin kişiye düşen eczane sayısı"* or
+This enables questions like *"İlçelerde nüfusa göre ne kadar eczane var?"* or
 *"Nüfus yoğunluğu en yüksek 10 mahalle"*.
 
 ### Tests
@@ -742,7 +756,7 @@ them. Disable with `ANSWER_CACHE=0`.
 
 ```mermaid
 flowchart LR
-    R[GitHub Release<br/>data-2026-12c<br/>database + cache seed] -->|download, SHA256 check| A[GitHub Actions<br/>docker build]
+    R[GitHub Release<br/>data-2026-12d<br/>database + cache seed] -->|download, SHA256 check| A[GitHub Actions<br/>docker build]
     M[push to main<br/>app/ web/ Dockerfile] --> A
     A -->|:short-sha, :latest| G[GHCR<br/>public image]
     G -->|pull| C[Azure Container Apps<br/>0.5 vCPU / 1 GiB<br/>0–1 replicas]
@@ -753,7 +767,7 @@ flowchart LR
 - **Build.** [`.github/workflows/build.yml`](.github/workflows/build.yml) builds the Dockerfile on GitHub Actions
   (linux/amd64, spatial extension installed at build time). The database and the example-card cache seed are
   not in git: they come from the
-  [`data-2026-12c`](https://github.com/silatasan/geoask-istanbul/releases/tag/data-2026-12c) release and are
+  [`data-2026-12d`](https://github.com/silatasan/geoask-istanbul/releases/tag/data-2026-12d) release and are
   checked against the SHA256 values in the workflow. The job fails if the image contains a `.env`, a query log
   or raw data, then pushes `ghcr.io/silatasan/geoask-istanbul:<short sha>` and `:latest`.
 - **Run.** Azure Container Apps (Germany West Central) pulls the public image: 0.5 vCPU / 1 GiB, scales to zero
@@ -779,7 +793,7 @@ flowchart LR
   browser. A production deployment needs its own OSRM or Valhalla server, or an openrouteservice API key.
 - OSM completeness varies by category and district.
 - District/neighbourhood assignment follows OSM administrative boundaries; stations on a boundary (e.g. Kozyatağı, Göztepe on the E-5) may fall into the neighbouring district.
-- LLM output can still be semantically wrong even when the SQL is valid; that is why the SQL is always shown.
+- LLM output can still be semantically wrong even when the SQL is valid; the SQL of every answer can be checked in developer mode (`?gelistirici=1`).
 
 ## Roadmap
 - Network-based accessibility (walking time) with OSMnx / r5py
