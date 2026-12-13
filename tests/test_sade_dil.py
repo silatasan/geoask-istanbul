@@ -97,6 +97,11 @@ DURAK = ("SELECT p.ad, p.kategori, p.mahalle, ROUND(ST_Distance(p.geom_m, r.geom
          "poi r WHERE r.id = (SELECT MIN(id) FROM poi WHERE kategori = 'iskele') AND p.kategori = 'eczane' "
          "ORDER BY mesafe_m LIMIT 4")
 TEK = DURAK.replace("LIMIT 4", "LIMIT 1")
+# Ham kolon adları: karnenin bütün kolonları ve modelin uydurabileceği takma adlar
+KARNE_TUM = ("SELECT k.*, k.eczane_m AS en_yakin_eczane_m, k.park_sayisi AS cocuk_parki_sayisi, 'suburb' AS tur, "
+             "'metro_istasyonu' AS ulasim_turu FROM mahalle_karnesi k WHERE k.ilce_norm = norm('Kadıköy')")
+YERLER = "SELECT y.ad, y.tur, y.geom FROM yerler y WHERE y.ilce_norm = norm('Kadıköy')"
+KATLAR = "SELECT p.ad, p.kategori, p.geom FROM poi p WHERE p.kategori IN ('metro_istasyonu', 'iskele', 'tramvay_duragi')"
 # Sahte model bilerek teknik konuşur: sunucu ve arayüz ayıklamalı
 TEKNIK = "Kuş uçuşu 500 m aldım. Gi* z skoru ve p-değeri H3 hücresi başına hesaplandı."
 CEVAPLAR = {
@@ -110,6 +115,11 @@ CEVAPLAR = {
     "İlçelerde nüfusa göre ne kadar eczane var?": {"sql": ILCE, "deger_etiketi": "10 bin kişiye eczane (kuş uçuşu)"},
     "İskele yakınındaki eczaneler listesi": {"sql": DURAK},
     "İskeleye en yakın tek eczane hangisi": {"sql": TEK},
+    "Kadıköy mahallelerinin bütün bilgileri": {"sql": KARNE_TUM, "deger_etiketi": "erisim_skoru"},
+    "Kadıköy mahallelerinin erişim sıralaması": {"sql": KARNE_TUM.replace("SELECT ", "SELECT k.erisim_skoru AS deger, "),
+                                                  "deger_etiketi": "erisim_skoru"},
+    "Kadıköy'deki semt ve meydanlar": {"sql": YERLER},
+    "İstanbul'daki iskele ve raylı duraklar": {"sql": KATLAR},
 }
 
 
@@ -185,6 +195,16 @@ TOPLA = """() => {
 }"""
 
 
+# Ham ad: alt çizgili kod, Türkçe harfsiz kolon sözcüğü, küçük harfle başlayan "istanbul" ya da OSM'nin İngilizce türü
+HAM_AD = re.compile(r"[a-z0-9]+_[a-z0-9_]+|\b(?:istanbul|sira|sirasi|sayi|sayisi|nufus|ilce|yogunluk|erisim|saglik|yakin|"
+                    r"uzaklik|rayli|ulasim|turu|duragi|deger|universite|suburb|quarter|locality|square|neighbourhood)\b")
+
+
+def test_raw_name_pattern():
+    assert all(HAM_AD.search(m) for m in ("istanbul sira", "eczane_m", "Eczane sayisi", "suburb"))
+    assert not any(HAM_AD.search(m) for m in ("İstanbul sırası", "Eczane sayısı", "En yakın eczane", "Nüfus", "253 m"))
+
+
 @pytest.mark.parametrize("soru", CEVAPLAR)
 def test_normal_mode_has_no_technical_terms(sayfa, soru):
     pg = _ac(sayfa, soru, False)
@@ -194,6 +214,14 @@ def test_normal_mode_has_no_technical_terms(sayfa, soru):
     assert not metinler[0].startswith("CEVAP YOK"), metinler
     kotu = {m: yasakli_ifadeler(m) for m in metinler if yasakli_ifadeler(m)}
     assert not kotu, kotu
+    ham = [m for m in metinler if HAM_AD.search(m)]
+    assert not ham, ham
+    # bilgi kutusu ve lejant etiketleri büyük harfle başlar ("kategori" değil "Kategori")
+    kucuk = pg.evaluate("""() => { const st = turns[0].state, d = document.createElement("div");
+      st.fc.features.slice(0, 50).forEach((f) => d.appendChild(tipFor(f, true)));
+      return [...d.querySelectorAll(".tip-r span:first-child, .tip-m span"), ...document.querySelectorAll("#legend .lg-label, #legend .lg-row span")]
+        .map((e) => e.textContent).filter((t) => /^[a-zçğıöşü]/.test(t)); }""")
+    assert kucuk == []
     assert pg.locator(".ans-steps, .lg-yontem, .ys-why, .ans-meta").count() == 0
     if "analiz" in CEVAPLAR[soru]:
         assert pg.locator("#res-list .sub").count() == 0
@@ -234,6 +262,26 @@ def test_scorecard_panel_closes_with_new_question(sayfa):
     pg.wait_for_function("turns.length === 3 && turns[2].state && !busy", timeout=60000)
     assert pg.evaluate("karneId") is None
     pg.close()
+
+
+def test_scorecard_info_box_is_a_sentence(sayfa):
+    pg = _ac(sayfa, list(CEVAPLAR)[4], False)
+    assert pg.evaluate("[...tipFor(current.fc.features[0], true).querySelectorAll('.tip-r')].map((e) => e.textContent)") == [
+        "İstanbul'daki 961 mahalle içinde 37. sırada", "Kadıköy ilçesindeki mahalleler içinde 7. sırada"]
+    # karne tablosunun bütün kolonları okunur etikete çevrilir
+    etiket = pg.evaluate("(cs) => cs.filter((c) => !gizliKolon(c)).map((c) => colLabel(c))", _karne_kolonlari())
+    assert [e for e in etiket if HAM_AD.search(e) or e[0].islower()] == []
+    assert {"En yakın eczane", "En yakın raylı ulaşım", "10 bin kişiye sağlık kurumu", "Okul sayısı"} <= set(etiket)
+    pg.close()
+
+
+def _karne_kolonlari():
+    import duckdb
+    con = duckdb.connect(str(settings.db_path), read_only=True)
+    ad = [r[0] for r in con.execute("SELECT column_name FROM information_schema.columns WHERE table_name IN "
+                                    "('mahalle_karnesi', 'mahalleler', 'ilceler', 'poi', 'yerler')").fetchall()]
+    con.close()
+    return [a for a in dict.fromkeys(ad) if not a.startswith("geom")]
 
 
 def test_neighbourhood_count_matches_page():

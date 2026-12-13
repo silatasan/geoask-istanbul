@@ -423,6 +423,7 @@
   .tip-r { display: flex; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3);
     border-top: 1px solid var(--border-soft); }
   .tip-r span:first-child { color: var(--text-3); }
+  .tip .tip-r.cumle span { color: var(--text); text-align: left; }
   .tip-r span:last-child { font-weight: var(--fw-medium); text-align: right; overflow-wrap: anywhere;
     font-variant-numeric: tabular-nums; }
 
@@ -1650,24 +1651,80 @@ function placeLine(p, name) {
 
 const ICON_GO = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13V9a2.5 2.5 0 012.5-2.5H12"/><path d="M9.5 4l2.5 2.5L9.5 9"/></svg>';
 
-// Kolon adları okunur başlığa: önce tam eşleme, yoksa kelime kelime düzeltme ("eczane_sayisi" → "Eczane sayısı").
+// Kolon adları okunur etikete: tam eşleme → kalıp ("eczane_m" → "En yakın eczane", "kafe_10b" → "10 bin kişiye kafe")
+// → kelime kelime düzeltme ("eczane_sayisi" → "Eczane sayısı"). Ekranda ham kolon adı kalmaz (tests/test_sade_dil.py).
 const COL_LABEL = { ad: "Ad", mesafe_m: GELISTIRICI ? "Kuş uçuşu" : "Uzaklık", alan_km2: "Alan (km²)", nufus: "Nüfus", ilce: "İlçe",
-  mahalle: "Mahalle", kategori: "Kategori", referans_sayisi: "Referans sayısı", tur: "Tür" };
+  mahalle: "Mahalle", kategori: "Kategori", referans_sayisi: "Referans sayısı", tur: "Tür", yogunluk: "Yoğunluk",
+  erisim_skoru: "Erişim skoru (0–100)", istanbul_sira: "İstanbul sırası", istanbul_toplam: "İstanbul'daki mahalle sayısı",
+  ilce_sira: "İlçe sırası", ilce_toplam: "İlçedeki mahalle sayısı", sayi: "Sayı", adet: "Sayı", sira: "Sıra", skor: "Skor",
+  ort: "Ortalama", oran: "Oran" };
+// Kullanıcıya bir şey söylemeyen iç kolonlar: normal modda tabloda ve bilgi kutusunda yok
+const IC_KOLON = /^(id|osm_id|.*_id|.*_norm|p_.*|.*_ham_.*|.*_maks|nokta_sayisi|lon|lat|x|y)$/;
+const gizliKolon = (c) => !GELISTIRICI && IC_KOLON.test(c);
+const YER_TURU = { suburb: "semt", quarter: "semt", neighbourhood: "mahalle", square: "meydan", locality: "mevki" };
 const WORD_FIX = { sayisi: "sayısı", sayi: "sayı", nufus: "nüfus", nufusu: "nüfusu", ilce: "ilçe", ilceler: "ilçeler",
-  ilcedeki: "ilçedeki", yogunluk: "yoğunluk", yogunlugu: "yoğunluğu", kisi: "kişi", kisiye: "kişiye",
-  basina: "başına", ogrenci: "öğrenci", ogretmen: "öğretmen", uzaklik: "uzaklık", uzakligi: "uzaklığı",
-  sure: "süre", suresi: "süresi", orani: "oranı", alani: "alanı", duragi: "durağı", yakin: "yakın",
-  kutuphane: "kütüphane", metrobus: "metrobüs", ust: "üst", alt: "alt", km2: "(km²)", m: "(m)", dk: "(dk)" };
+  ilcedeki: "ilçedeki", ilcesi: "ilçesi", yogunluk: "yoğunluk", yogunlugu: "yoğunluğu", kisi: "kişi", kisiye: "kişiye",
+  basina: "başına", cocuk: "çocuk", parki: "parkı", ogrenci: "öğrenci", ogretmen: "öğretmen", uzaklik: "uzaklık", uzakligi: "uzaklığı",
+  sure: "süre", suresi: "süresi", orani: "oranı", alani: "alanı", duragi: "durağı", duraklari: "durakları", yakin: "yakın",
+  kutuphane: "kütüphane", metrobus: "metrobüs", otobus: "otobüs", ust: "üst", km2: "(km²)", m2: "(m²)", dk: "(dk)", km: "(km)",
+  istanbul: "İstanbul", sira: "sıra", sirasi: "sırası", siralama: "sıralama", erisim: "erişim", saglik: "sağlık",
+  universite: "üniversite", funikuler: "füniküler", istasyonu: "istasyonu", rayli: "raylı", ulasim: "ulaşım",
+  yuzde: "yüzde", yuzdesi: "yüzdesi", degisim: "değişim", farki: "farkı", en: "en", cok: "çok", dusuk: "düşük", yuksek: "yüksek",
+  yasayan: "yaşayan", dusen: "düşen", buyuk: "büyük", kucuk: "küçük", acik: "açık", acigi: "açığı", agirlik: "ağırlık",
+  deger: "değer", degeri: "değeri", ortalamasi: "ortalaması", toplami: "toplamı", toplanma: "toplanma", cevre: "çevre",
+  bin: "bin", onbin: "10 bin", "10bin": "10 bin", "10b": "10 bin kişiye", "1000": "bin", ort: "ortalama", anaokulu: "anaokulu",
+  akaryakit: "akaryakıt", ozel: "özel", yesil: "yeşil", adi: "adı", turu: "türü", icinde: "içinde", icindeki: "içindeki",
+  yurume: "yürüme", mesafesi: "mesafesi", ibadethane: "ibadethane" };
+const ilkBuyuk = (s) => s.charAt(0).toLocaleUpperCase("tr") + s.slice(1);
+// Kolon adında geçen yer türü: kategori adı ya da karne kısaltması (rayli_m, saglik_10b)
+const kolonTuru = (k) => KAT_AD[k] || { rayli: "raylı ulaşım", saglik: "sağlık kurumu", metro: "metro istasyonu", durak: "durak",
+  metrobus: "metrobüs durağı", tramvay: "tramvay durağı", otobus: "otobüs durağı", tren: "tren istasyonu" }[k] || null;
+// Metre cinsinden uzaklık kolonu: değer "253 m" / "1,2 km" diye yazılır
+const mesafeKolonu = (c) => /(^|_)(mesafe|uzaklik|uzakligi|mesafesi)$|_m$/.test(c) && !/_km$/.test(c);
 function pretty(c) {
-  const s = String(c).split("_").filter(Boolean).map((w) => WORD_FIX[w.toLowerCase()] || w).join(" ");
-  return s.charAt(0).toLocaleUpperCase("tr") + s.slice(1);
+  const s = String(c).toLowerCase().split("_").filter(Boolean);
+  if (s.length > 1 && s[s.length - 1] === "m") s.pop();   // birim değerin yanında yazılır
+  return ilkBuyuk(s.map((w) => WORD_FIX[w] || w).join(" ")).replace(/^\((.+?)\)/, "$1");   // "(km²) başına" → "km² başına"
 }
-// deger kolonunun etiketi modelden gelir (deger_etiketi); yoksa "Değer".
+function kolonAdi(c) {
+  if (COL_LABEL[c]) return COL_LABEL[c];
+  let m = /^(?:en_yakin_)?(.+?)(?:_(?:mesafe|mesafesi|uzaklik|uzakligi))?_m$/.exec(c) || /^en_yakin_(.+)$/.exec(c);
+  if (m && kolonTuru(m[1])) return `En yakın ${kolonTuru(m[1])}`;
+  m = /^(.+?)(?:_sayisi)?_(?:10b|10_bin|10bin|10_bin_kisiye)$/.exec(c) || /^(?:10_bin_kisiye|on_bin_kisiye)_(.+)$/.exec(c);
+  if (m) return `10 bin kişiye ${kolonTuru(m[1]) || pretty(m[1]).toLocaleLowerCase("tr")}`;
+  m = /^(.+)_(?:sayisi|adedi)$/.exec(c);
+  if (m && kolonTuru(m[1])) return ilkBuyuk(`${kolonTuru(m[1])} sayısı`);
+  return pretty(c);
+}
+// deger kolonunun etiketi modelden gelir (deger_etiketi); yoksa "Değer". Model kolon adını yazdıysa o da çevrilir.
 function colLabel(c, st) {
-  if (c === "deger") return (st && st.data && st.data.deger_etiketi) || "Değer";
-  return COL_LABEL[c] || pretty(c);
+  if (c !== "deger") return kolonAdi(c);
+  const e = (st && st.data && st.data.deger_etiketi) || "Değer";
+  return COL_LABEL[e] || /^[a-z0-9]+(_[a-z0-9]+)+$/.test(e) ? kolonAdi(e) : ilkBuyuk(e);
 }
-const lowerFirst = (s) => s.charAt(0).toLocaleLowerCase("tr") + s.slice(1);
+// Hücre değeri: sayı, uzaklık, kategori / yer türü kodu, evet-hayır
+function kolonDegeri(c, v) {
+  if (typeof v === "boolean") return v ? "Evet" : "Hayır";
+  if (mesafeKolonu(c) && Number.isFinite(Number(v))) return fmtDist(Number(v));
+  if (typeof v === "number") return fmt(v);
+  const s = String(v);
+  if (KAT_AD[s]) return ilkBuyuk(KAT_AD[s]);
+  if (c === "tur" && YER_TURU[s]) return ilkBuyuk(YER_TURU[s]);
+  return /^[a-z0-9]+(_[a-z0-9]+)+$/.test(s) ? pretty(s) : s;
+}
+// Karnedeki sıra ve toplam tek cümle: "İstanbul'daki 961 mahalle içinde 37. sırada"
+function siraCumleleri(p) {
+  const say = (v) => filled(v) && Number.isFinite(Number(v));
+  const out = [];
+  if (say(p.istanbul_sira)) {
+    out.push(`İstanbul'daki ${fmt0(say(p.istanbul_toplam) ? +p.istanbul_toplam : MAHALLE_SAYISI)} mahalle içinde ${fmt0(+p.istanbul_sira)}. sırada`);
+  }
+  if (say(p.ilce_sira)) {
+    out.push(`${filled(p.ilce) ? p.ilce + " ilçesindeki" : "İlçesindeki"} ${say(p.ilce_toplam) ? fmt0(+p.ilce_toplam) + " mahalle" : "mahalleler"} içinde ${fmt0(+p.ilce_sira)}. sırada`);
+  }
+  return out;
+}
+const SIRA_KOLON = ["istanbul_sira", "istanbul_toplam", "ilce_sira", "ilce_toplam"];
 
 // Yol tarifi yalnızca gidilebilecek yerlere: nokta geometriler ve alan POI'leri (park, okul bahçesi);
 // ilçe/mahalle poligonları ve tampon alanlar (ör. "1 km çevre") hariç.
@@ -1707,21 +1764,25 @@ function tipFor(f, pinned) {
   if (where) h.appendChild(el("div", null, where));
   if (current && current.metric && Number.isFinite(Number(p.deger))) {
     const m = el("div", "tip-m");
-    m.appendChild(el("span", null, lowerFirst(colLabel("deger", current))));
+    m.appendChild(el("span", null, colLabel("deger", current)));
     m.appendChild(el("strong", null, fmt(Number(p.deger))));
     h.appendChild(m);
   }
   box.appendChild(h);
-  const skip = new Set(["ad", "deger", "mahalle", "ilce", ...(GELISTIRICI ? [] : ["referans_sayisi"])]);
+  const skip = new Set(["ad", "deger", "mahalle", "ilce", ...(GELISTIRICI ? [] : ["referans_sayisi", ...SIRA_KOLON])]);
   let satir = 0;
+  if (!GELISTIRICI) siraCumleleri(p).forEach((c) => {
+    satir++;
+    const r = el("div", "tip-r cumle");
+    r.appendChild(el("span", null, c));
+    box.appendChild(r);
+  });
   for (const [k, v] of Object.entries(p)) {
-    if (skip.has(k) || k.startsWith("__") || !filled(v) || typeof v === "object") continue;
+    if (skip.has(k) || gizliKolon(k) || k.startsWith("__") || !filled(v) || typeof v === "object") continue;
     if (!GELISTIRICI && ++satir > 2) break;   // normal modda en çok iki ek bilgi
     const r = el("div", "tip-r");
-    const dist = k === "mesafe_m" && Number.isFinite(Number(v));
-    r.appendChild(el("span", null, lowerFirst(colLabel(k))));
-    r.appendChild(el("span", null, dist ? fmtDist(Number(v)) : typeof v === "number" ? fmt(v)
-      : k === "kategori" ? katAd(v) : String(v)));
+    r.appendChild(el("span", null, colLabel(k)));
+    r.appendChild(el("span", null, kolonDegeri(k, v)));
     box.appendChild(r);
   }
   // Karne sonucundaki mahalle: sabit kartta "Karneyi aç"
@@ -2603,15 +2664,15 @@ function ysTip(p, pinned) {
   h.appendChild(el("b", null, filled(p.sira) ? `${p.sira}. ${GELISTIRICI ? "aday" : "öneri"}${filled(p.mahalle) ? " · " + p.mahalle : ""}`
     : GELISTIRICI ? "Aday hücre" : "Bu nokta"));
   const m = el("div", "tip-m");
-  m.appendChild(el("span", null, "uygunluk skoru"));
+  m.appendChild(el("span", null, "Uygunluk skoru"));
   m.appendChild(el("strong", null, fmt0(p.skor)));
   h.appendChild(m);
   box.appendChild(h);
   const nufus = val("nufus_500m", "talep_500"), rakip = val("en_yakin_rakip_m", "rakip_m"), say = val("rakip_500m", "rakip_500");
-  const rows = !GELISTIRICI ? [["yakınında yaşayan", nufus === null ? "—" : `${fmt0(nufus)} kişi`],
-                               [`en yakın ${kad}`, rakip === null ? "yok" : fmtDist(rakip)]]
+  const rows = !GELISTIRICI ? [["Yakınında yaşayan", nufus === null ? "—" : `${fmt0(nufus)} kişi`],
+                               [`En yakın ${kad}`, rakip === null ? "yok" : fmtDist(rakip)]]
              : [["500 m içindeki nüfus", nufus === null ? "—" : fmt0(nufus)],
-                [`en yakın ${kad}`, rakip === null ? "yok" : fmtDist(rakip)],
+                [`En yakın ${kad}`, rakip === null ? "yok" : fmtDist(rakip)],
                 [`500 m içinde ${kad}`, say === null ? "—" : fmt(say)]];
   if (GELISTIRICI && filled(p.rayli_m)) rows.push(["raylı sisteme", fmtDist(Number(p.rayli_m))]);
   if (GELISTIRICI && filled(p.otobus_m)) rows.push(["otobüs durağına", fmtDist(Number(p.otobus_m))]);
@@ -2640,7 +2701,7 @@ function ysHover(e) {
   if (poi) {   // mevcut yer: adı ve türü
     const box = el("div", "mtip");
     box.appendChild(el("b", null, filled(poi.properties.ad) ? yerAdi(poi.properties.ad, poi.properties.kategori) : "Adsız " + katAd(poi.properties.kategori)));
-    box.appendChild(el("span", null, "mevcut " + katAd(poi.properties.kategori)));
+    box.appendChild(el("span", null, "Mevcut " + katAd(poi.properties.kategori)));
     tipPopup.setLngLat(e.lngLat).setDOMContent(box).addTo(map);
   } else if (cell) {
     tipPopup.setLngLat(e.lngLat).setDOMContent(ysTip(cell.properties, false)).addTo(map);
@@ -2878,7 +2939,7 @@ function sadeTip(p, bilgi) {
 
 function snTip(p) {
   const a = current && current.sicak;
-  if (!GELISTIRICI) return sadeTip(p, a && p.sayi > 0 ? ["bu noktada", `${fmt(p.sayi)} ${a.kategori_ad}`] : null);
+  if (!GELISTIRICI) return sadeTip(p, a && p.sayi > 0 ? ["Bu noktada", `${fmt(p.sayi)} ${a.kategori_ad}`] : null);
   const box = el("div", "tip");
   const h = el("div", "tip-h");
   h.appendChild(el("b", null, filled(p.mahalle) ? p.mahalle : "Hücre"));
@@ -2938,7 +2999,7 @@ function sadeLejant(st, box, sira, baslik) {
 function snLegend(st, box) {
   const a = st.sicak;
   if (!GELISTIRICI) {
-    return sadeLejant(st, box, SN_SIRA, `${a.olcu === "nufus" ? "Nüfusa göre " : ""}${a.kategori_ad} yoğunluğu`);
+    return sadeLejant(st, box, SN_SIRA, ilkBuyuk(`${a.olcu === "nufus" ? "nüfusa göre " : ""}${a.kategori_ad} yoğunluğu`));
   }
   box.appendChild(el("div", "lg-label", `Gi* sıcak nokta analizi · ${snOlcu(a)}`));
   const g = el("div", "sn-lg");
@@ -3042,7 +3103,7 @@ function acArz(a) {
 function acTip(p) {
   const a = current && current.sicak;
   const kad = a ? a.kategori_ad : "yer";
-  if (!GELISTIRICI) return sadeTip(p, ["yakın çevrede 10 bin kişiye", `${fmt(p.arz_10b)} ${kad}`]);
+  if (!GELISTIRICI) return sadeTip(p, ["Yakın çevrede 10 bin kişiye", `${fmt(p.arz_10b)} ${kad}`]);
   const box = el("div", "tip");
   const h = el("div", "tip-h");
   h.appendChild(el("b", null, filled(p.mahalle) ? p.mahalle : "Hücre"));
@@ -3071,7 +3132,7 @@ function acSummary(a) {
 function acLegend(st, box) {
   const a = st.sicak;
   if (!GELISTIRICI) {
-    return sadeLejant(st, box, AC_SIRA, `${a.kategori_ad.charAt(0).toLocaleUpperCase("tr")}${a.kategori_ad.slice(1)} durumu`);
+    return sadeLejant(st, box, AC_SIRA, ilkBuyuk(`${a.kategori_ad} durumu`));
   }
   box.appendChild(el("div", "lg-label", `Hizmet açığı · talep: halkadaki nüfus, arz: ${acArz(a)}`));
   const g = el("div", "sn-lg");
@@ -3416,7 +3477,7 @@ function renderList(st) {
     const g = p.__sicak && st.groups ? st.groups.get(f.id) : null;   // analiz: mahalle grubu
     const sub = sadeAnaliz ? "" : p.__aday ? p.gerekce
       : g ? grupAlt(st, g)
-      : placeLine(p, name.text) || (filled(p.kategori) && name.named ? katAd(p.kategori) : "");
+      : placeLine(p, name.text) || (filled(p.kategori) && name.named ? ilkBuyuk(katAd(p.kategori)) : "");
     if (sub) txt.appendChild(el("div", "sub" + (p.__aday ? " wrap" : ""), sub));
     row.appendChild(txt);
     if (p.__aday) row.appendChild(el("span", "val", fmt0(p.skor)));
@@ -3495,7 +3556,7 @@ function renderLegend(st) {
         sw.style.background = st.catColor.get(k);
         r.appendChild(sw);
       }
-      r.appendChild(el("span", null, katAd(k)));
+      r.appendChild(el("span", null, ilkBuyuk(katAd(k))));
       r.appendChild(el("span", null, fmt(count)));
       cats.appendChild(r);
     });
@@ -3910,7 +3971,7 @@ function resultTable(st, res) {
   const thead = t.createTHead().insertRow();
   const hr = el("th", "rk", "#"); thead.appendChild(hr);
   cols.forEach((c) => {
-    const num = c === "deger" || c === "mesafe_m" || isNumCol(res, c);
+    const num = c === "deger" || isNumCol(res, c);
     thead.appendChild(el("th", num ? "n" : "", colLabel(c, st)));
   });
   const tb = t.createTBody();
@@ -3941,7 +4002,7 @@ function resultTable(st, res) {
           tr.appendChild(td);
           return;
         }
-        const txt = v === null || v === undefined ? "—" : c === "mesafe_m" && num ? fmtDist(v) : num ? fmt(v) : String(v);
+        const txt = v === null || v === undefined ? "—" : kolonDegeri(c, v);
         tr.appendChild(el("td", num ? "n" : "", txt));
       });
       if (r.f) {
@@ -3974,7 +4035,9 @@ function resultTable(st, res) {
 }
 
 function isNumCol(res, c) { return res.rows.some((r) => typeof r[c] === "number"); }
-function pickColumns(cols) {
+function pickColumns(tum) {
+  const acik = tum.filter((c) => !gizliKolon(c));
+  const cols = acik.length ? acik : tum;
   const pri = ["ad", "mahalle", "ilce", "kategori"];
   // deger ve mesafe_m her zaman görünür (son sütunlar); toplam en fazla 3 sütun
   const tail = ["mesafe_m", "deger"].filter((c) => cols.includes(c));
