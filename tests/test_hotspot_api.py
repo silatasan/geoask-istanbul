@@ -236,7 +236,7 @@ def test_analysis_example_is_cached(monkeypatch, tmp_path):
     db = tmp_path / "istanbul.duckdb"
     db.write_bytes(b"v1")
     cache = AnswerCache(tmp_path / "cache", db, "prompt", main.EXAMPLE_QUESTIONS)
-    soru = "Esenyurt'ta park açığı olan yerler"
+    soru = "Esenyurt'ta nerelerde park eksik?"
     assert soru in main.EXAMPLE_QUESTIONS
     analiz = {"tur": "hizmet_acigi", "kategori": "park", "ilce": "Esenyurt"}
     first, calls = _acik_sohbet(monkeypatch, soru, analiz, cache)

@@ -38,14 +38,14 @@ WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 
 # Boş ekrandaki örnek kartlar: tek kaynak. Arayüz /api/ornekler'den çeker; önbellek anahtarları da bu sorulardır.
 EXAMPLES = [
-    {"etiket": "Mesafe filtresi", "soru": "Beşiktaş'ta metro istasyonuna 500 metreden yakın okullar"},
-    {"etiket": "Nüfusa oranla", "soru": "İlçelere göre 10 bin kişiye düşen eczane sayısı"},
-    {"etiket": "Çevre taraması", "soru": "Taksim'e 1 km içindeki metro ve tramvay durakları"},
-    {"etiket": "Yol tarifi", "soru": "Kadıköy iskelesine yürüyerek yol tarifi"},
-    {"etiket": "Mahalle karnesi", "soru": "Caferağa mahallesinin karnesi"},
-    {"etiket": "Yer seçimi", "soru": "Kadıköy'de yeni eczane nereye açılmalı?"},
-    {"etiket": "Kümelenme", "soru": "Kadıköy'de kafeler nerede kümeleniyor?"},
-    {"etiket": "Hizmet açığı", "soru": "Esenyurt'ta park açığı olan yerler"},
+    {"etiket": "Yeni yer açma", "soru": "Kadıköy'de yeni eczane nereye açılmalı?"},
+    {"etiket": "Yoğun yerler", "soru": "Kadıköy'de kafeler en çok nerede toplanmış?"},
+    {"etiket": "Mahalle durumu", "soru": "Caferağa diğer mahallelere göre ne durumda?"},
+    {"etiket": "Eksik hizmetler", "soru": "Esenyurt'ta nerelerde park eksik?"},
+    {"etiket": "Yakındaki yerler", "soru": "Beşiktaş'ta metroya 500 metreden yakın okullar"},
+    {"etiket": "İlçe karşılaştırma", "soru": "İlçelerde nüfusa göre ne kadar eczane var?"},
+    {"etiket": "Duraklar", "soru": "Taksim'e yakın metro ve tramvay durakları"},
+    {"etiket": "Yol tarifi", "soru": "Kadıköy iskelesine yürüyerek nasıl giderim?"},
 ]
 EXAMPLE_QUESTIONS = [e["soru"] for e in EXAMPLES]
 
