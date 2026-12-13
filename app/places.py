@@ -211,3 +211,56 @@ def referans_bul(query: Callable, ad: str, tur: str | None = None, ilce: str | N
         if len(aday) == 1:
             return yer_bul(query, ara, norm(aday[0]), belirsiz_m=REFERANS_BELIRSIZ_M)
         raise YerBelirsiz(ad, e.secenekler) from None
+
+
+# ---------------- soruda yer adı var mı (konum sorulsun mu: app/sohbet.py) ----------------
+# Veride yer / mahalle / durak adı da olan gündelik sözcükler: tek başlarına yer adı sayılmaz ("en yakın hastane",
+# "en yakın kültür merkezi"). "Barış Mahallesi" gibi mahalle sözcüğüyle yazılınca sayılır.
+_GUNDELIK = _GENEL | {
+    "cami", "hastane", "hastanesi", "postane", "kilise", "universite", "okul", "lise", "site", "siteler", "sanayi",
+    "sahil", "merkez", "yeni", "orta", "yukari", "dogu", "bati", "kultur", "egitim", "tersane", "otogar", "teleferik",
+    "kargo", "kalem", "maden", "yaka", "yazlik", "sifa", "guven", "baris", "emek", "ferah", "huzur", "huzurevi",
+    "birlik", "ornek", "pasa", "adil", "ova", "yayla", "sehir", "devlet", "adliye", "toplu", "konutlar", "deniz",
+    "terminal", "terminali", "liman", "limani", "hatlari", "hali", "cakil", "kemer", "cennet", "telsiz", "kurna",
+}
+_HAL_EKI = [h + k for h in ("de", "da", "te", "ta", "nde", "nda") for k in ("", "ki", "kiler", "kilerden", "kilerin")] \
+    + ["den", "dan", "ten", "tan", "nden", "ndan", "e", "a", "ye", "ya", "ne", "na", "in", "un", "nin", "nun",
+       "i", "u", "yi", "yu", "ni", "nu"]
+# Kesme işaretinden sonra hâl eki: özel ad ("Cevahir'de", "Atlantis'in"); veride bulunmasa da yer adıdır. Yalnızca
+# "yakın"dan önce aranır: "en yakın Migros'un yeri" aranan şeydir, dayanak değil.
+_OZEL_AD = re.compile(r"(?<![a-z0-9])[a-z]{3,}'(?:n?[dt][ae](?:n|ki\w*)?|n?[iu]n)(?![a-z0-9])")
+
+
+def _ek_at(kelime: str) -> list[str]:
+    """Sözcüğün kendisi ve hâl eki atılmış biçimleri: "modadaki" → modadaki, moda."""
+    return [kelime] + [kelime[:-len(e)] for e in _HAL_EKI if kelime.endswith(e) and len(kelime) - len(e) >= 4]
+
+
+def soruda_yer_var(query: Callable, soru: str) -> bool:
+    """Soruda bir yer adı geçiyor mu: ilçe, yerler / mahalleler kaydı ya da adlı ulaşım durağı (yer_bul ile aynı
+    tablolar, yalnızca tam ad) veya kesme işaretli bir özel ad."""
+    m = katla(soru).replace("’", "'").replace("‘", "'")
+    if re.search(r"(?<![a-z0-9])istanbul", m) or _OZEL_AD.search(m.split("yakin")[0]) \
+            or sorudaki_ilceler(query, soru):
+        return True
+    # Kesmeden sonraki ek atılır: "Taksim'e" → "taksim"
+    kelimeler = re.findall(r"[a-z0-9.]*[a-z0-9]", re.sub(r"'[a-z]+", " ", m))
+    adaylar = set()
+    for i in range(len(kelimeler)):
+        for n in range(1, 5):
+            obek = kelimeler[i:i + n]
+            if len(obek) < n:
+                break
+            if n > 1 and obek[-1].startswith("mahalle"):
+                adaylar.update([" ".join(obek[:-1])])
+            if all(_GUNDELIK.intersection(_ek_at(k)) for k in obek):
+                continue
+            adaylar.update(" ".join(obek[:-1] + [son]) for son in _ek_at(obek[-1]))
+    adaylar = [a for a in adaylar if len(a) >= 4]
+    if not adaylar:
+        return False
+    yer, durak = ", ".join("?" for _ in adaylar), ", ".join("?" for _ in TUM_ULASIM)
+    return bool(query(f"""SELECT 1 FROM yerler WHERE ad_norm IN ({yer})
+                          UNION ALL SELECT 1 FROM mahalleler WHERE ad_norm IN ({yer})
+                          UNION ALL SELECT 1 FROM poi WHERE kategori IN ({durak}) AND ad_norm IN ({yer}) LIMIT 1""",
+                      [*adaylar, *adaylar, *TUM_ULASIM, *adaylar])[1])

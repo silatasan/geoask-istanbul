@@ -1268,8 +1268,8 @@ function setPicking(on, note) {
 }
 
 /* ---- konum izni ----
-   İzin yalnızca konum gerektiğinde istenir (GPS düğmesi, konum bekleyen yol tarifi, "yakınımdaki ..." soruları,
-   sunucunun konum_gerekli alanı); cevabın metnine bakılarak istenmez;
+   İzin yalnızca konum gerektiğinde istenir (GPS düğmesi, konum bekleyen yol tarifi, sunucunun konum_gerekli alanı:
+   "en yakın eczane", "yakınımdaki parklar"); cevabın metnine bakılarak istenmez;
    sayfa açılırken istenmez. Reddedilirse, konum alınamazsa ya da zaman aşımı olursa GPS düğmesi gizlenir ve
    harita işaretleme açılır. Ret hatırlanır: Permissions API varsa tarayıcının kaydı, yoksa (ve ek olarak) bu
    oturumdaki değişken; sonraki seferlerde doğrudan işaretlemeye geçilir. permissions.query izin penceresi açmaz. */
@@ -3965,20 +3965,32 @@ function renderError(t, status, data) {
 /* ---------------- soru gönderme ---------------- */
 let busy = false;
 
-// Kullanıcının kendi konumuna bağlı sorular ("yakınımdaki eczaneler", "bana en yakın park"): önce konum istenir.
-const KONUM_SORUSU = /(^|[\s,.;:!?'"(])(yakınım[a-zçğıöşü]*|bana (en )?yakın|konumum[a-zçğıöşü]*|bulunduğum|etrafım[a-zçğıöşü]*|çevrem[a-zçğıöşü]*|civarım[a-zçğıöşü]*|buradan|buraya)([\s,.;:!?'")]|$)/;
-const konumSorusu = (q) => KONUM_SORUSU.test(q.toLocaleLowerCase("tr"));
+// Cevabı gösterilmeyecek tur akıştan çıkar; önceki tur yine son tur olur, önerisi soru kutusuna döner.
+function turuGeriAl(t, prev) {
+  t.loader.finish();
+  t.node.remove();
+  turns.splice(turns.indexOf(t), 1);
+  if (prev && prev.oneriEl) placeOneri(prev, prev.oneriEl);
+  if (!turns.length) $("intro").style.display = "";
+}
+
+async function konumlaSor(q) {
+  if (userLoc && !inIstanbul(userLoc)) {   // seçili nokta kullanılamıyor: yeniden istemek yerine başka nokta seçtirilir
+    isaretlemeyeGec("Seçili konum İstanbul dışında.");
+    bekleyenSoru = q;
+    return;
+  }
+  const alindi = await konumIste();
+  if (alindi === null) return;                       // bu arada yeni soru soruldu
+  if (alindi && inIstanbul(userLoc)) ask(q);
+  else bekleyenSoru = q;                             // konum işaretlenince gönderilir
+}
 
 async function ask(q) {
   if (busy) return;
   akisBitir();   // önceki cevabın akışı hemen tamamlanır
   if (bekleyenSoru || pendingRoute) setPicking(false);   // önceki soru konum bekliyordu: yeni soru onu iptal eder
   konumNesil++;
-  if (!userLoc && etkilesim && konumSorusu(q)) {
-    const alindi = await konumIste();
-    if (alindi === false) bekleyenSoru = q;   // konum işaretlenince gönderilir
-    if (!alindi || busy) return;
-  }
   busy = true;
   $("go").disabled = true;
   $("q").disabled = true;
@@ -4000,14 +4012,18 @@ async function ask(q) {
     let data = null;
     try { data = await r.json(); } catch (_) { /* boş gövde */ }
     if (!r.ok) { renderError(t, r.status, data); return; }
+    // Soru kullanıcının konumu olmadan cevaplanamıyor (kararı sunucu soruya bakarak verir, cevap metnine bakılmaz):
+    // konum istenir, gelince aynı soru konumla yeniden gönderilir. Bağlantıyla açılan sayfa izin istemez, metni gösterir.
+    if (!konum && data.konum_gerekli === true && etkilesim) {
+      turuGeriAl(t, prev);
+      setTimeout(() => konumlaSor(q), 0);
+      return;
+    }
     // Rota istendi ve hedef önceki sonuçta zaten listeli: tabloyu tekrarlama, yalnızca rota satırı ekle.
     const first = data.rota && data.sonuc && data.sonuc.geojson && data.sonuc.geojson.features[0];
     const dup = first && hasResults(prev) ? sameFeature(prev.state, first) : null;
     if (dup) {
-      t.loader.finish();
-      t.node.remove();
-      turns.splice(turns.indexOf(t), 1);
-      if (prev.oneriEl) placeOneri(prev, prev.oneriEl);   // önceki tur yine son tur: önerisi soru kutusuna döner
+      turuGeriAl(t, prev);
       routeWithNote(prev, q, displayName(dup.properties).named ? dup : null);
       return;
     }
@@ -4015,13 +4031,6 @@ async function ask(q) {
     data._takip = gecmis.length > 0;  // kart başlığı takip mesajını açıklamadan türetsin
     data._konum = konum;              // harita sonucu konumla birlikte sığdırsın
     renderSuccess(t, data);
-    // Sunucu "bu soru konumsuz cevaplanamaz" dedi (cevap metnine bakılmaz): konum alınınca aynı soru yeniden sorulur.
-    if (!konum && data.konum_gerekli === true && etkilesim) {
-      setTimeout(async () => {
-        const alindi = await konumIste();
-        if (alindi) ask(q); else if (alindi === false) bekleyenSoru = q;
-      }, 0);
-    }
     // Model açıkça yol tarifi istendiğini söylediyse ilk sonuca rota çiz (konum yoksa önce konum istenir).
     if (data.rota && data.sonuc && data.sonuc.row_count > 0 && hasResults(t)) routeWithNote(t, q, null, t.summaryEl || null);
   } catch (e) {

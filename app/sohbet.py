@@ -3,6 +3,7 @@
 sohbet_yaniti: selamlaşma / teşekkür / "sen kimsin" mesajına hazır, kısa karşılık (LLM çağrısı yok).
 konum_gerekli: arayüz konumu yalnızca bu alana (ve rota'ya) bakarak ister; cevap metninde sözcük aramaz."""
 import re
+from typing import Callable
 
 from .site_selection import katla
 
@@ -11,6 +12,7 @@ _ORNEKLI = f"İstanbul hakkında bir soru sorabilirsin, örneğin: {ORNEK}"
 SELAM = f"Merhaba! {_ORNEKLI}"
 TESEKKUR = "Rica ederim! İstanbul hakkında başka bir soru sorabilirsin."
 VEDA = "Görüşürüz! İstanbul hakkında sorun olursa buradayım."
+KONUM_ISTE = "Bunun için konumuna ihtiyacım var. Haritanın üstündeki düğmeyle konumunu seçip tekrar sorabilirsin."
 KIMLIK = f"Ben GeoAsk, İstanbul hakkındaki soruları haritada cevaplıyorum. {_ORNEKLI}"
 
 # katla() edilmiş, noktalaması atılmış metinde aranır; mesajın tamamı bu kalıplardan oluşmalı
@@ -45,15 +47,20 @@ def sohbet_yaniti(metin: str) -> str | None:
     return None                                             # yalnızca dolgu sözcüğü
 
 
-# Kullanıcının kendi konumu (web/index.html KONUM_SORUSU ile aynı sözcükler; test ikisini karşılaştırır)
-_KONUM = re.compile(r"(?<![a-z0-9])(?:yakinim|bana\s+(?:en\s+)?yakin|konumum|bulundugum|etrafim|cevrem|civarim|"
-                    r"buradan|buraya)", re.I)
+# Kullanıcının kendi konumu
+_KENDI = re.compile(r"(?<![a-z0-9])(?:yakinim|bana\s+(?:en\s+)?yakin|konumum|bulundugum|etrafim|cevrem|civarim|"
+                    r"buradan|buraya)")
+# Neye yakın olduğu söylenmemiş yakınlık: "en yakın eczane", "yakındaki parklar" ("en yakın zamanda" değil)
+_YAKIN = re.compile(r"(?<![a-z0-9])(?:en\s+yakin(?!\w*\s+(?:zaman|tarih))|yakinda(?:ki\w*)?(?![a-z])(?!\s+acil)|"
+                    r"yakinlarda(?:ki\w*)?(?![a-z]))")
+# Yakınlığın dayanağı yazılmış: "metroya en yakın okullar", "Galata Kulesine en yakın kafe", "birbirine en yakın"
+_DAYANAK = re.compile(r"(?<![a-z0-9])(?!(?:buraya|suraya|nereye|neye|niye|yine|itfaiye|belediye|evine)\s)"
+                      r"(?:[a-z0-9]+'[yn]?[ae]|[a-z0-9]*[aeiou]y[ae]|[a-z0-9]+[iu]n[ae]|okula|parka|duraga|sahile|"
+                      r"denize|merkeze|markete|restorana|karakola|otele|stada|ona)\s+en\s+yakin")
+# Mahalle / ilçe karşılaştırması: "en yakın hastaneye 2 km'den uzak mahalleler"
+_ALAN = re.compile(r"(?<![a-z0-9])(?:(?:mahalle|ilce|semt)ler|hangi\s+(?:mahalle|ilce|semt))")
+_BURADAN = re.compile(r"(?<![a-z0-9])(?:buradan|konumumdan|bulundugum\s+yerden)")
 _YOL = re.compile(r"(?<![a-z0-9])(?:yol|rota|gid|gotur|tarif|ulas(?!im)|var(?:ir|abil))", re.I)
-
-
-def konum_sorusu(soru: str) -> bool:
-    """Soruda açıkça kullanıcının konumu geçiyor mu ("yakınımda", "bana en yakın", "bulunduğum yer", "buradan")?"""
-    return bool(_KONUM.search(katla(soru)))
 
 
 def yol_sorusu(soru: str) -> bool:
@@ -61,9 +68,16 @@ def yol_sorusu(soru: str) -> bool:
     return bool(_YOL.search(katla(soru)))
 
 
-def konum_gerekli(soru: str, konum: dict | None, sonuc_var: bool) -> bool:
-    """Cevap kullanıcının konumu olmadığı için mi verilemedi? Yalnızca soruya bakılır, modelin metnine değil.
-    Hedefi belli bir yol tarifinin sonucu vardır; başlangıç noktasını arayüz rota alanına göre ister."""
-    if konum or sonuc_var:
+def konum_gerekli(soru: str, konum: dict | None, yer_var: Callable[[str], bool]) -> bool:
+    """Soru kullanıcının konumu olmadan cevaplanamaz mı? Yalnızca soruya bakılır, modelin metnine değil: yakınlık
+    sorulmuş ("en yakın", "yakınımda", "yakındaki", "buraya", "bulunduğum yer") ve yer adı yok. yer_var: sunucunun
+    yer çözümlemesi (places.soruda_yer_var), yalnızca gerekince çağrılır. Hedefi belli yol tarifinin başlangıç
+    noktasını arayüz rota alanına göre ister."""
+    if konum:
         return False
-    return konum_sorusu(soru) or (yol_sorusu(soru) and "en yakin" in katla(soru))
+    m = katla(soru).replace("’", "'")
+    if _BURADAN.search(m) and yol_sorusu(soru):
+        return True                                         # "buradan Taksim'e nasıl giderim": yer adı hedeftir
+    if not _KENDI.search(m) and (not _YAKIN.search(m) or _DAYANAK.search(m) or _ALAN.search(m)):
+        return False
+    return not yer_var(soru)

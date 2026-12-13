@@ -132,7 +132,7 @@ def test_invented_location_without_konum_is_sent_back_to_llm():
     uydurma = YAKIN_SQL.replace("29.02399, 40.99151", "28.9785, 41.0082")
     c = make_client([(uydurma, "Konumunuza en yakın eczane."),
                      ("", "Bunun için konumuna ihtiyacım var.", "Kadıköy'deki eczaneler")])
-    r = c.post("/api/ask", json={"soru": "bana en yakın eczane"})
+    r = c.post("/api/ask", json={"soru": "yürüme mesafesindeki eczaneler"})   # "bana en yakın" modele hiç gitmez
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["sql"] is None and d["deneme"] == 2 and "konumuna ihtiyacım var" in d["aciklama"]

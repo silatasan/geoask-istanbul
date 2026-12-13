@@ -8,18 +8,38 @@ import pytest
 from app import main
 from app.config import settings
 from app.llm import AnthropicBackend, SqlGenerator
-from app.sohbet import KIMLIK, SELAM, TESEKKUR, konum_gerekli, konum_sorusu, sohbet_yaniti, yol_sorusu
+from app.places import soruda_yer_var
+from app.sohbet import KIMLIK, KONUM_ISTE, SELAM, TESEKKUR, konum_gerekli, sohbet_yaniti, yol_sorusu
 
-from .test_api import KADIKOY, make_client
+from .test_api import KADIKOY, FakeDB, make_client
 from .test_export_js import BROWSER
+from .test_places import q  # noqa: F401 - küçük yer tabloları (Taksim, Moda, Kadıköy iskelesi, Caferağa...)
 
 # Modelin cevabında "konum" geçiyor ama soru konum istemiyor: canlıdaki hata (2026-12-13)
 KONUMLU_METIN = "Hayır, yatırım tavsiyesi değildir; mahallelerin hizmetlere göre konumunu karşılaştırır."
 TAKIP = ["bu bir yatırım tavsiyesi midir", "bu bir yatırım tavsiyesi mi", "neden", "nasıl hesapladın"]
-KONUMLU_SORULAR = ["Yakınımdaki eczaneler", "bana en yakın park", "bana yakın kafeler", "bulunduğum yerde okul var mı",
-                   "buradan Taksim'e nasıl giderim", "Etrafımda market var mı"]
-KONUMSUZ_SORULAR = TAKIP + ["hi", "Kadıköy'deki eczaneler", "Taksim'e yakın metro ve tramvay durakları",
-                            "yatırım için en iyi konum neresi", "Kadıköy'de yeni eczane nereye açılmalı?"]
+# Yakınlık sorulmuş, yer adı yok: konum istenir
+KONUMLU_SORULAR = [
+    "en yakın eczane", "en yakın eczane nerede", "En yakın 3 kafeyi göster", "Yakınımdaki eczaneler", "bana en yakın park",
+    "bana yakın kafeler", "yakındaki parklar", "yakınlarda kafe var mı", "buraya en yakın metro", "evime en yakın market",
+    "bulunduğum yerde okul var mı", "Etrafımda market var mı", "en yakın hastane nerede", "en yakın kültür merkezi",
+    "acaba en yakın itfaiye nerede", "yine en yakın eczane", "en yakın Migros'un yeri", "en yakın eczaneye yol tarifi",
+    "en yakın metroya nasıl giderim", "buradan Taksim'e nasıl giderim"]
+# Yer adı var, dayanak yazılmış ya da soru yakınlık sormuyor: istenmez
+KONUMSUZ_SORULAR = TAKIP + [
+    "hi", "merhaba", "Kadıköy'de en yakın eczane", "kadıköyde en yakın eczane", "Kadıköy iskelesine en yakın eczane",
+    "Taksim'e yakın metro ve tramvay durakları", "taksime en yakın eczane", "modaya en yakın kafe",
+    "Moda'da yakındaki kafeler", "caferağada en yakın park", "cumhuriyet mahallesinde en yakın eczane",
+    "Atlantis'e en yakın eczane", "Cevahir’de en yakın kafe", "galata kulesine en yakın metro", "metroya en yakın okullar",
+    "birbirine en yakın iki okul", "en yakın hastaneye 2 km'den uzak mahalleler", "en yakın zamanda açılacak metro",
+    "Kadıköy'deki eczaneler", "yatırım için en iyi konum neresi", "Kadıköy'de yeni eczane nereye açılmalı?",
+    "Kadıköy iskelesine nasıl giderim?"]
+
+
+@pytest.fixture
+def istemci(q, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(FakeDB, "query", staticmethod(q), raising=False)
+    return make_client
 
 
 @pytest.mark.parametrize("metin,beklenen", [
@@ -62,19 +82,44 @@ def test_follow_up_does_not_need_location(soru):
     assert "konum" in d["aciklama"] and d["konum_gerekli"] is False and d["rota"] is False
 
 
-def test_question_about_own_position_needs_location():
-    c = make_client([("", "Bunun için konumuna ihtiyacım var.")])
-    assert c.post("/api/ask", json={"soru": "yakınımdaki eczaneler"}).json()["konum_gerekli"] is True
-    c = make_client([("", "Bulunamadı.")])
-    assert c.post("/api/ask", json={"soru": "yakınımdaki eczaneler", "konum": KADIKOY}).json()["konum_gerekli"] is False
+@pytest.mark.parametrize("soru", KONUMLU_SORULAR)
+def test_nearest_without_a_place_needs_location(q, soru):  # noqa: F811
+    assert konum_gerekli(soru, None, lambda s: soruda_yer_var(q, s)) is True
+    assert konum_gerekli(soru, KADIKOY, lambda s: soruda_yer_var(q, s)) is False
+
+
+@pytest.mark.parametrize("soru", KONUMSUZ_SORULAR)
+def test_named_place_or_no_proximity_needs_no_location(q, soru):  # noqa: F811
+    assert konum_gerekli(soru, None, lambda s: soruda_yer_var(q, s)) is False
+
+
+def test_places_are_looked_up_only_for_proximity_questions():
+    def sorma(_):
+        raise AssertionError("yer çözümlemesi çağrılmamalıydı")
+    assert konum_gerekli("Kadıköy'deki eczaneler", None, sorma) is False
+
+
+@pytest.mark.parametrize("soru", ["en yakın eczane", "yakınımdaki eczaneler", "en yakın eczaneye yol tarifi"])
+def test_api_asks_for_location_without_llm_call(istemci, soru):
+    c = istemci([])
+    d = c.post("/api/ask", json={"soru": soru}).json()
+    assert c.fake_llm.calls == [] and d["konum_gerekli"] is True and d["sonuc"] is None and d["aciklama"] == KONUM_ISTE
+    c = istemci([("SELECT ad, geom FROM poi", "Eczaneler.")])           # konum gelince soru modele gider
+    d = c.post("/api/ask", json={"soru": soru, "konum": KADIKOY}).json()
+    assert len(c.fake_llm.calls) == 1 and d["konum_gerekli"] is False and d["sonuc"]["row_count"] == 1
+
+
+def test_api_named_place_goes_to_the_model(istemci):
+    c = istemci([("SELECT ad, geom FROM poi", "Eczaneler.")])
+    d = c.post("/api/ask", json={"soru": "Kadıköy'de en yakın eczane"}).json()
+    assert len(c.fake_llm.calls) == 1 and d["konum_gerekli"] is False
 
 
 def test_directions_without_start():
-    c = make_client([("", "Bunun için konumuna ihtiyacım var.")])     # hedef de konuma bağlı
-    assert c.post("/api/ask", json={"soru": "en yakın eczaneye yol tarifi"}).json()["konum_gerekli"] is True
     c = make_client([("SELECT ad, geom FROM poi", "Rotayı hazırladım.", None, True)])   # hedef belli: rota alanı
     d = c.post("/api/ask", json={"soru": "Kadıköy iskelesine nasıl giderim?"}).json()
     assert d["rota"] is True and d["konum_gerekli"] is False
+    assert yol_sorusu("Kadıköy iskelesine yürüyerek nasıl giderim?") and not yol_sorusu("en yakın ulaşım durağı hangisi")
 
 
 def test_route_flag_needs_a_route_question():
@@ -84,12 +129,6 @@ def test_route_flag_needs_a_route_question():
     c = make_client([sonuc])                                           # yol tarifi önerisi kabul edildi
     gecmis = [{"soru": "eczaneler", "aciklama": "a", "oneri": "En yakın eczaneye yol tarifi al"}]
     assert c.post("/api/ask", json={"soru": "olur", "gecmis": gecmis}).json()["rota"] is True
-
-
-def test_location_words():
-    assert all(konum_sorusu(q) for q in KONUMLU_SORULAR)
-    assert not any(konum_sorusu(q) or konum_gerekli(q, None, False) for q in KONUMSUZ_SORULAR)
-    assert yol_sorusu("Kadıköy iskelesine yürüyerek nasıl giderim?") and not yol_sorusu("en yakın ulaşım durağı hangisi")
 
 
 # ---------------- gerçek sayfa ----------------
@@ -213,8 +252,26 @@ def test_page_directions_without_start_ask_for_location(sayfa):
     pg.close()
 
 
-def test_page_and_server_agree_on_location_words(sayfa):
+def test_page_resends_question_with_location(sayfa):
     pg = sayfa.ac()
-    sorular = KONUMLU_SORULAR + KONUMSUZ_SORULAR
-    assert pg.evaluate("(qs) => qs.map(konumSorusu)", sorular) == [konum_sorusu(q) for q in sorular]
+    govde = []
+    pg.on("request", lambda r: govde.append(r.post_data_json) if r.url.endswith("/api/ask") else None)
+    _yaz(pg, "en yakın eczane")
+    pg.wait_for_function("konumIstek.length === 1")
+    assert pg.evaluate("[turns.length, $('intro').style.display]") == [0, ""]      # cevapsız tur akışta kalmaz
+    pg.evaluate("konumBitir()")
+    pg.wait_for_function("picking && bekleyenSoru === 'en yakın eczane'")
+    pg.evaluate("setLocation(29.024, 40.9915)")
+    _cevap_bekle(pg, 1)
+    assert [bool(g.get("konum")) for g in govde] == [False, True] and len(sayfa.model.sorular) == 1
+    pg.close()
+
+
+def test_page_does_not_loop_when_location_is_outside_istanbul(sayfa):
+    pg = sayfa.ac()
+    pg.evaluate("setLocation(32.85, 39.93)")
+    _yaz(pg, "en yakın eczane")
+    pg.wait_for_function("picking && bekleyenSoru === 'en yakın eczane'")
+    pg.wait_for_timeout(400)
+    assert pg.evaluate("[turns.length, busy, konumIstek.length]") == [0, False, 0] and sayfa.model.sorular == []
     pg.close()

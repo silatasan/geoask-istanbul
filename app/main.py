@@ -27,13 +27,13 @@ from .llm import (HISTORY_LIMITS, HISTORY_MAX_TURNS, SIMILAR_MIN, AskFailed, LLM
                   build_system_prompt, create_backend)
 from .schema import build_schema_text
 from .scorecard import karne
-from .places import YerBelirsiz, YerBulunamadi, referans_bul, soruda_geciyor, yer_bul
+from .places import YerBelirsiz, YerBulunamadi, referans_bul, soruda_geciyor, soruda_yer_var, yer_bul
 from .site_selection import (KATEGORILER, VARSAYILAN_AGIRLIK, VARSAYILAN_YARICAP_M, YARICAP_SINIR, AnalizHatasi,
                              BosAlan, HucreVerisi, agirliklar, bulunma_eki, disa_aktarim, katla, soru_uyumu,
                              yaricap_metni)
 from .sade import temizle
 from .site_selection import score as site_score
-from .sohbet import ORNEK, konum_gerekli, sohbet_yaniti, yol_sorusu
+from .sohbet import KONUM_ISTE, ORNEK, konum_gerekli, sohbet_yaniti, yol_sorusu
 
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 
@@ -251,19 +251,22 @@ def ask(body: AskIn, request: Request):
             return {**ans, "soru": body.soru, "sure_ms": ms, "onbellek": True,
                     "onbellek_tarihi": hit["tarih"], "ilk_sure_ms": ans.get("sure_ms")}
 
-    # Selamlaşma, teşekkür, "sen kimsin": hazır karşılık; LLM'e gidilmez, konum istenmez.
+    # LLM'e gidilmeyen iki durum: selamlaşma / teşekkür / "sen kimsin" hazır karşılık alır; kullanıcının konumu
+    # olmadan cevaplanamayan soruda arayüz konumu ister ve aynı soruyu konumla yeniden gönderir.
+    db: Database = state["db"]
     yanit = sohbet_yaniti(body.soru)
-    if yanit:
+    gerekli = not yanit and konum_gerekli(body.soru, konum, lambda s: soruda_yer_var(db.query, s))
+    if yanit or gerekli:
         ms = round((time.perf_counter() - t0) * 1000)
-        _log({"soru": body.soru, "ok": True, "sohbet": True, "ms": ms, "rows": 0, "gecmis": len(history),
-              "konum": konum is not None})
-        return {"soru": body.soru, "referans": [], "sql": None, "aciklama": yanit, "oneri": None if history else ORNEK,
-                "rota": False, "konum_gerekli": False, "sohbet": True, "baslik": None, "deger_etiketi": None,
+        _log({"soru": body.soru, "ok": True, "sohbet": bool(yanit), "konum_gerekli": gerekli, "ms": ms, "rows": 0,
+              "gecmis": len(history), "konum": konum is not None})
+        return {"soru": body.soru, "referans": [], "sql": None, "aciklama": yanit or KONUM_ISTE,
+                "oneri": ORNEK if yanit and not history else None,
+                "rota": False, "konum_gerekli": gerekli, "sohbet": True, "baslik": None, "deger_etiketi": None,
                 "deneme": 0, "sure_ms": ms, "sonuc": None, "onbellek": False}
 
     limiter.check(istemci_adresi(request))
 
-    db: Database = state["db"]
     gen: SqlGenerator = state["gen"]
 
     def execute(sql: str):
@@ -389,14 +392,13 @@ def ask(body: AskIn, request: Request):
         gunluk_llm.add(max(len(llm_calls), 1))
 
     ms = round((time.perf_counter() - t0) * 1000)
-    # Arayüz konumu yalnızca bu iki alana göre ister. Rota, yol tarifi istenmeden (ya da yol tarifi önerisi kabul
-    # edilmeden) çizilmez: model yanlışlıkla rota = true derse kullanıcıdan durduk yere konum istenmesin.
+    # Arayüz konumu yalnızca konum_gerekli (yukarıda) ve rota'ya göre ister. Rota, yol tarifi istenmeden (ya da
+    # yol tarifi önerisi kabul edilmeden) çizilmez: model yanlışlıkla rota = true derse kullanıcıdan durduk yere konum istenmesin.
     rota = out.rota and (yol_sorusu(body.soru) or bool(history and yol_sorusu(history[-1].get("oneri") or "")))
-    gerekli = konum_gerekli(body.soru, konum, bool(out.sql or out.analiz))
     # Kullanıcının koordinatları loga yazılmaz: SQL'de maskelenir, yalnızca konumun açık olduğu kaydedilir.
     _log({"soru": body.soru, "ok": True, "sql": _konumu_gizle(out.sql, konum), "attempts": out.attempts, "ms": ms,
           "rows": out.result["row_count"] if out.result else 0, "gecmis": len(history), "konum": konum is not None,
-          "konum_gerekli": gerekli, "rota": rota, "llm": llm_calls, **({"analiz": out.analiz} if out.analiz else {})})
+          "rota": rota, "llm": llm_calls, **({"analiz": out.analiz} if out.analiz else {})})
 
     referans = []
     if out.sql and out.result and out.result["row_count"] > 0:
@@ -412,7 +414,7 @@ def ask(body: AskIn, request: Request):
         "aciklama": temizle(out.explanation),
         "oneri": temizle(out.oneri) or None,
         "rota": rota,
-        "konum_gerekli": gerekli,
+        "konum_gerekli": False,
         "baslik": temizle(out.baslik) or None,
         "deger_etiketi": temizle(out.deger_etiketi) or None,
         "deneme": out.attempts,
