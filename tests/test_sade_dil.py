@@ -219,6 +219,23 @@ def test_developer_mode_keeps_technical_details(sayfa, soru, beklenen):
     pg.close()
 
 
+def test_scorecard_panel_closes_with_new_question(sayfa):
+    sorular = list(CEVAPLAR)
+    pg = _ac(sayfa, sorular[4], False)
+    pg.wait_for_selector("#kr-body .kr-note")
+    assert "arasında" in pg.locator(".ans > .summary").text_content()
+    pg.evaluate("(q) => { ask(q); }", sorular[5])
+    assert pg.evaluate("[karneId, mahSelId, $('karne').classList.contains('show')]") == [None, None, False]
+    pg.wait_for_function("turns.length === 2 && turns[1].state && !busy", timeout=60000)
+    pg.wait_for_timeout(500)
+    assert pg.evaluate("[karneId, $('karne').classList.contains('show')]") == [None, False]
+    # yanıt beklenirken haritadan açılan karne de yeni cevapla kapanır
+    pg.evaluate("(q) => { ask(q); openKarne(1); }", sorular[7])
+    pg.wait_for_function("turns.length === 3 && turns[2].state && !busy", timeout=60000)
+    assert pg.evaluate("karneId") is None
+    pg.close()
+
+
 def test_neighbourhood_count_matches_page():
     import duckdb
     from pathlib import Path

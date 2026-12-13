@@ -3687,6 +3687,7 @@ function renderSuccess(t, data) {
   t.qn.classList.add("clickable");
   t.qn.onclick = () => activate(t);
   keyActivate(t.qn);
+  closeKarne();   // önceki cevabın karnesi yeni cevapla açık kalmasın
   const ak = AZ_HAREKET.matches ? null : yeniAkis();   // hareket azaltma açıksa akış yok
   draw(st, { anim: ak });
   // Tek mahallenin karnesi soruldu (mahalle_karnesi'nden tek satır): karne paneli de açılır.
@@ -3969,6 +3970,7 @@ async function ask(q) {
   // Konum yalnızca kullanıcı açtıysa ve İstanbul çevresindeyse gönderilir.
   const konum = inIstanbul(userLoc) ? { lon: userLoc.lon, lat: userLoc.lat } : null;
   const prev = turns.find((x) => x.state && x.state === current);  // haritada gösterilen tur
+  closeKarne();  // açık karne önceki soruya aitti
   clearRoute();  // yeni soru: önceki rota kalkar (rota yalnızca açıkça istenince çizilir)
   setSheet(true);  // mobilde ilerleme ve cevap görünsün
   const t = newTurn(q);
@@ -4020,7 +4022,7 @@ $("form").addEventListener("submit", (e) => {
   $("q").value = "";
   // "yol tarifi al", "oraya araçla" gibi yalnızca rota isteyen mesajlar: haritadaki sonuçla yerelde çözülür.
   const shown = turns.find((x) => x.state && x.state === current);
-  if (!busy && isPureRouteFollowUp(q) && hasResults(shown)) { routeWithNote(shown, q); return; }
+  if (!busy && isPureRouteFollowUp(q) && hasResults(shown)) { closeKarne(); routeWithNote(shown, q); return; }
   ask(q);
 });
 
