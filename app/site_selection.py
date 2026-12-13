@@ -15,6 +15,7 @@ Analiz birimi H3 çözünürlük 9 altıgenleridir (~0,105 km², kenar ~174 m). 
 Mesafeler EPSG:32635 (UTM 35N) metre, kuş uçuşu. Bir göstergedir, yatırım tavsiyesi değildir.
 """
 import math
+import re
 import time
 
 from .scorecard import METRIKLER
@@ -437,7 +438,7 @@ def doygunluk(kategori: str, alan_sayi: int | None, alan_nufus: float | None, is
         nedenler.append("oran")
     if en_iyi_rakip_m is not None and en_iyi_rakip_m < DOYGUNLUK["en_yakin_m"]:
         nedenler.append("mesafe")
-    out = {"uyari": bool(nedenler), "metin": None, "oneri": None, "nedenler": nedenler,
+    out = {"uyari": bool(nedenler), "metin": None, "sade": None, "oneri": None, "nedenler": nedenler,
            "oran_10b": None if oran is None else round(oran, 2), "istanbul_10b": None if ist is None else round(ist, 2),
            "alan_nufus": None if alan_nufus is None else round(alan_nufus), "alan_sayi": alan_sayi,
            "en_iyi_rakip_m": en_iyi_rakip_m}
@@ -465,7 +466,33 @@ def doygunluk(kategori: str, alan_sayi: int | None, alan_nufus: float | None, is
         elif r2 > merkez["yaricap_m"]:
             out["oneri"] = f"{merkez['ad']} çevresinde {yaricap_metni(r2)} içinde yeni {kad} nereye açılmalı?"
     out["metin"] = metin
+    # Arayüzün normal modundaki kısa hali (metin: geliştirici modunda)
+    nerede = f"{merkez['ad']} çevresinde" if merkez else bulunma_eki(ilce) if ilce else "Bu alanda"
+    yakin = f"En uygun yerin bile {en_iyi_rakip_m} m yakınında {kad} var." if "mesafe" in nedenler else None
+    if "oran" in nedenler:
+        cok = (f"{nerede} {kad} zaten çok: 10 bin kişiye {_ondalik(oran)} {kad}, "
+               f"İstanbul ortalaması {_ondalik(ist)}.")
+        out["sade"] = f"{cok} {yakin}" if yakin else cok
+    else:
+        out["sade"] = f"{nerede} {kad} olmayan boş bir nokta pek yok. {yakin}"
     return out
+
+
+SADE_UYARI = "Bu bir öneri, kesin karar değil."
+YONTEM = ("Alanı küçük altıgen hücrelere ayırıp her birini nüfus (talep), aynı türden mevcut yerler (rekabet) ve "
+          "toplu taşımaya yakınlık (erişim) ile 0–100 arası puanladım; en iyi yerleri aralarında en az 500 m olacak "
+          "şekilde seçtim. Bir göstergedir, yatırım tavsiyesi değildir.")
+
+
+def sade_cevap(adaylar: list, ilce: str | None) -> dict:
+    """Normal moddaki cevap: {cevap: kalın ilk cümle, ek: devamı}. ilce None ise adların yanına ilçe yazılır."""
+    from .sade import sirala
+    if not adaylar:
+        return {"cevap": "Uygun bir yer bulunamadı.", "ek": None}
+    adlar = list(dict.fromkeys(a["mahalle"] + ("" if ilce else f" ({a['ilce']})") for a in adaylar))
+    kisa = [re.sub(r"\s+mahallesi\b", "", x, flags=re.I) for x in adlar[1:3]]
+    ek = f"Ardından {sirala(kisa)} geliyor. " if kisa else ""
+    return {"cevap": f"En uygun yer: {adlar[0]}.", "ek": ek + SADE_UYARI}
 
 
 TAKIP_YARICAP_M = 2000  # merkez çevresindeki analizden sonra önerilen daha geniş daire
@@ -531,7 +558,7 @@ def score(veri: HucreVerisi, kategori: str, ilce: str | None = None, n: int = 10
     else:
         sec = np.flatnonzero(veri.ilce_norm == ilce_norm) if ilce_norm else np.arange(len(veri.h3))
         if not len(sec):
-            raise AnalizHatasi(f"Bu ilçede aday hücre yok: {ilce}", 404)
+            raise AnalizHatasi(f"Bu ilçede uygun bir yer yok: {ilce}", 404)
     merkez_n = veri.merkez[sec]
 
     agac, pg, p_ad, p_ilce, p_lon, p_lat = veri.poi(kategori)
@@ -631,7 +658,8 @@ def score(veri: HucreVerisi, kategori: str, ilce: str | None = None, n: int = 10
                        merkez=alan, ilce=ilce_ad if merkez is None else (merkez.get("ilce") or None))
     out = {
         "tur": "yer_secimi", "kategori": kategori, "kategori_ad": kad, "ilce": ilce_ad, "merkez": alan,
-        "baslik": baslik, "istek": istek, "doygunluk": doygun,
+        "baslik": baslik, "istek": istek, "doygunluk": doygun, "yontem": YONTEM,
+        "sade": {"baslik": baslik, **sade_cevap(adaylar, ilce_ad)},
         "oneri": takip_onerisi(kategori, doygun, adaylar, alan,
                                ilce_ad if merkez is None else (merkez.get("ilce") or None)),
         "agirlik": w, "n": n, "hucre_sayisi": len(sec), "mevcut_sayisi": len(mevcut["features"]),

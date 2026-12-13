@@ -263,4 +263,4 @@ def test_ask_sicak_nokta_uydurma_kategori(monkeypatch):
     d, calls, client = _sohbet(monkeypatch, "İstanbul'da sinemaların sıcak noktaları",
                                {"tur": "sicak_nokta", "kategori": "kafe", "ilce": ""})
     assert calls == [] and len(client.calls) == 1 and "analiz" not in d
-    assert "şu yer türleri" in d["aciklama"] and d["oneri"] == "İstanbul'da eczanelerin sıcak noktaları"
+    assert "şu yer türleri" in d["aciklama"] and d["oneri"] == "İstanbul'da eczaneler en çok nerede toplanmış?"

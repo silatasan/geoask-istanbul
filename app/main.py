@@ -31,6 +31,7 @@ from .places import YerBelirsiz, YerBulunamadi, referans_bul, soruda_geciyor, ye
 from .site_selection import (KATEGORILER, VARSAYILAN_AGIRLIK, VARSAYILAN_YARICAP_M, YARICAP_SINIR, AnalizHatasi,
                              BosAlan, HucreVerisi, agirliklar, bulunma_eki, disa_aktarim, katla, soru_uyumu,
                              yaricap_metni)
+from .sade import temizle
 from .site_selection import score as site_score
 
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
@@ -310,7 +311,7 @@ def ask(body: AskIn, request: Request):
             r2 = min(r * 2, YARICAP_SINIR[1])
             oneri = (f"{e.yer['ad']} çevresinde {yaricap_metni(r2)} içinde yeni {kad} nereye açılmalı?"
                      if r2 > r else None)
-            raise AnalysisNeedsInput(str(e), str(e), oneri, "Çevrede aday alan yok") from e
+            raise AnalysisNeedsInput(str(e), str(e), oneri, "Çevrede uygun alan yok") from e
         except AnalizHatasi as e:
             if e.durum == 503:
                 raise HTTPException(503, str(e)) from e
@@ -329,10 +330,10 @@ def ask(body: AskIn, request: Request):
         if kategori not in hotspot.KATEGORILER or not any(k in kmetin for k in hotspot.KATEGORILER[kategori][2]):
             # model kategori uydurmasın: kullanıcının yazdığı türlerden biri olmalı
             secenek = ", ".join(v[1] for v in hotspot.KATEGORILER.values())
-            ad, ornek = (("Hizmet açığı", "İstanbul'da eczane açığı en büyük bölgeler") if acik
-                         else ("Sıcak nokta", "İstanbul'da eczanelerin sıcak noktaları"))
+            ad, ornek = (("Nerede eksik olduğuna", "İstanbul'da eczane en çok nerelerde eksik?") if acik
+                         else ("Nerede toplandığına", "İstanbul'da eczaneler en çok nerede toplanmış?"))
             raise AnalysisNeedsInput(f"{'hizmet_acigi' if acik else 'sicak_nokta'}: kategori {kategori!r} not in "
-                                     "the question", f"{ad} analizini şu yer türleri için yapabiliyorum: {secenek}.",
+                                     "the question", f"{ad} şu yer türleri için bakabiliyorum: {secenek}.",
                                      ornek, "Desteklenmeyen yer türü")
         if ilce and katla(ilce) not in kmetin:
             ilce = ""  # ilçe soruda yoksa İstanbul geneli
@@ -393,11 +394,11 @@ def ask(body: AskIn, request: Request):
         "soru": body.soru,
         "referans": referans,
         "sql": out.sql,
-        "aciklama": out.explanation,
-        "oneri": out.oneri,
+        "aciklama": temizle(out.explanation),
+        "oneri": temizle(out.oneri) or None,
         "rota": out.rota,
-        "baslik": out.baslik,
-        "deger_etiketi": out.deger_etiketi,
+        "baslik": temizle(out.baslik) or None,
+        "deger_etiketi": temizle(out.deger_etiketi) or None,
         "deneme": out.attempts,
         "sure_ms": ms,
         "sonuc": out.result,
@@ -406,7 +407,11 @@ def ask(body: AskIn, request: Request):
     if out.analiz:  # yer seçimi: tablo/harita için sonuc (adaylar) + hücre skorları, mevcut POI'ler, ağırlıklar
         answer["analiz"] = {k: v for k, v in analiz_sonucu.items() if k != "sonuc"}
         # Başlık analiz alanını söyler (modelinki değil): "Kadıköy İskelesi çevresinde (1 km) yeni eczane ..."
-        answer["baslik"] = analiz_sonucu.get("baslik") or out.baslik
+        # Sade hali (sade) normal modda, teknik hali (analiz.baslik / bulgu / yontem) geliştirici modunda gösterilir.
+        sade = analiz_sonucu.get("sade") or {}
+        answer["baslik"] = sade.get("baslik") or analiz_sonucu.get("baslik") or out.baslik
+        if sade.get("cevap"):  # cevabı sunucu yazar; modelinki sonucu görmeden yazılmıştır
+            answer["aciklama"] = " ".join(x for x in (sade["cevap"], sade.get("ek")) if x)
         # Öneri modele bırakılmaz: sunucu analiz alanına ve kategoriye göre üretir (site_selection.takip_onerisi,
         # hotspot.takip_onerisi)
         answer["oneri"] = analiz_sonucu.get("oneri")

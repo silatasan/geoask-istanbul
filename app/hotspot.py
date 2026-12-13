@@ -391,7 +391,7 @@ def _hesapla(veri, kategori, olcu, ilce_norm, k_sabit, permutasyon, yerlesik=Tru
     secim = alan[dahil]
     sayi, nufus = sayi[dahil], nufus[dahil]
     if len(secim) < 4:
-        raise ValueError("Çalışma alanında analiz için yeterli hücre yok.")
+        raise ValueError("Bu alanda analiz için yeterli veri yok.")
     egri = veri.artimsal_moran(res, secim, x)
     k, k_gerekce = (k_sabit, "sabit") if k_sabit else k_sec(egri, k_kurali)
     i, j = veri.komsular(res, secim, kendisi=True, k=k)
@@ -571,7 +571,8 @@ def sicak_nokta(veri: SicakVeri, kategori: str, olcu: str = "yogunluk", ilce: st
         "sicak_sayisi": int((r["sinif"] > 0).sum()), "soguk_sayisi": int((r["sinif"] < 0).sum()),
         "en_sicak": sicak, "en_soguk": soguk,
         "moran": {**{k: (None if v is None else round(v, 6)) for k, v in m.items()}, "yorum": moran_yorumu(m)},
-        "ozet": ozet, "bulgu": bulgu, "baslik": baslik,
+        "ozet": ozet, "bulgu": bulgu, "baslik": baslik, "yontem": YONTEM_SICAK,
+        "sade": sade_sicak(kategori, olcu, sicak, soguk, ilce if ilce_norm else None),
         "istek": {"tur": "sicak_nokta", "kategori": kategori, "ilce": ilce if ilce_norm else None, "olcu": olcu},
         "oneri": takip_onerisi(kategori, olcu, sicak, soguk, ilce if ilce_norm else None),
         "sure_ms": round((time.time() - t0) * 1000),
@@ -580,6 +581,42 @@ def sicak_nokta(veri: SicakVeri, kategori: str, olcu: str = "yogunluk", ilce: st
                     "row_count": len(features), "truncated": False,
                     "geojson": {"type": "FeatureCollection", "features": features}}
     return out
+
+
+YONTEM_SICAK = ("Sıcak nokta, benzer yüksek değerlerin istatistiksel olarak anlamlı biçimde bir araya geldiği yerdir; "
+                "yalnızca yoğun bir yer değildir. Soğuk nokta düşük değerlerin kümesidir.")
+YONTEM_ACIK = ("Hizmet açığı, çevresinde çok kişi yaşayan ama nüfusa göre bu hizmetin istatistiksel olarak anlamlı "
+               "biçimde az olduğu yerdir.")
+
+
+def _sade_adlar(liste: list, ilce: str | None) -> str:
+    from .sade import sirala
+    return sirala([_kisa(x["mahalle"]) + ("" if ilce else f" ({x['ilce']})") for x in liste[:3]])
+
+
+def sade_sicak(kategori: str, olcu: str, sicak: list, soguk: list, ilce: str | None) -> dict:
+    """Normal moddaki cevap (yöntem ve sayı yok): {baslik, cevap: kalın ilk cümle, ek: devamı}."""
+    tekil, cogul, _ = KATEGORILER[kategori]
+    yer = bulunma_eki(ilce) if ilce else "İstanbul'da"
+    gore = "nüfusa göre " if olcu == "nufus" else ""
+    if sicak:
+        cevap = f"{yer} {gore}{cogul} en çok {_sade_adlar(sicak, ilce)} çevresinde toplanmış."
+    else:
+        cevap = f"{yer} {gore}{cogul} belirgin biçimde bir yerde toplanmamış."
+    return {"baslik": f"{yer} {gore}{tekil} yoğunluğu", "cevap": cevap,
+            "ek": f"En seyrek olduğu yerler: {_sade_adlar(soguk, ilce)}." if soguk else None}
+
+
+def sade_acik(kategori: str, bolgeler: list, acik_nufus: int, ilce: str | None) -> dict:
+    """Hizmet açığının normal moddaki cevabı; biçimi sade_sicak ile aynı."""
+    tekil = KATEGORILER[kategori][0]
+    yer = bulunma_eki(ilce) if ilce else "İstanbul'da"
+    baslik = f"{yer} {tekil} eksik olan yerler"
+    if not bolgeler:
+        return {"baslik": baslik, "cevap": f"{yer} {tekil} eksiği belirgin olan bir yer yok.", "ek": None}
+    nufus = f"{round(acik_nufus, -3) if acik_nufus >= 1000 else acik_nufus:,}".replace(",", ".")
+    return {"baslik": baslik, "cevap": f"{yer} {tekil} en çok {_sade_adlar(bolgeler, ilce)} çevresinde eksik.",
+            "ek": f"{tekil[0].replace('i', 'İ').upper()}{tekil[1:]} eksik olan yerlerde yaklaşık {nufus} kişi yaşıyor."}
 
 
 def takip_onerisi(kategori: str, olcu: str, sicak: list, soguk: list, ilce: str | None) -> str | None:
@@ -766,6 +803,7 @@ def hizmet_acigi(veri: SicakVeri, kategori: str, ilce: str | None = None, ilce_n
         "hucre_sayisi": len(features), "haric_hucre": r["haric_hucre"], "yerlesik_disi_yer": r["yerlesik_disi_yer"],
         "sinif_sayilari": sayim, "acik_sayisi": sayim["acik"], "acik_nufus": acik_nufus, "acik_bolgeleri": bolgeler,
         "ozet": ozet, "bulgu": bulgu, "baslik": f"Hizmet açığı: {tekil} ({ilce if ilce_norm else 'İstanbul'})",
+        "yontem": YONTEM_ACIK, "sade": sade_acik(kategori, bolgeler, acik_nufus, ilce if ilce_norm else None),
         "istek": {"tur": "hizmet_acigi", "kategori": kategori, "ilce": ilce if ilce_norm else None, "arz": arz},
         "oneri": oneri, "sure_ms": round((time.time() - t0) * 1000),
         "sonuc": {"columns": kolonlar, "rows": onemli[:200], "row_count": len(features), "truncated": False,

@@ -49,7 +49,7 @@ DATABASE
 GEOMETRY RULES
 - geom   = EPSG:4326 (lon/lat). Use it ONLY for the output geometry.
 - geom_m = EPSG:32635 (UTM 35N, meters). ALWAYS use geom_m for ST_DWithin, ST_Distance, ST_Buffer, ST_Area, ST_Intersects with buffers.
-- Distances are straight-line in meters (kuş uçuşu). 1 km = 1000.
+- Distances are straight-line in meters. 1 km = 1000.
 - If you create a NEW geometry in meters (buffer, centroid, union...), return it as
   ST_Transform(<expr>, 'EPSG:32635', 'EPSG:4326', always_xy := true) AS geom
 - Never output geom_m. Output at most one geometry column and name it geom.
@@ -100,8 +100,7 @@ SPARSE REFERENCE DATA
 POPULATION (nufus)
 - mahalleler.nufus is TÜİK ADNKS 2025 population; ilceler.nufus is the sum of its mahalleler. Industrial zones
   (OSB) are not neighbourhoods: POIs there have mahalle_id NULL but keep their ilçe.
-- Per-person metrics: exclude rows with NULL or 0 population (WHERE m.nufus > 0) and say in the explanation that
-  areas without population data are left out.
+- Per-person metrics: exclude rows with NULL or 0 population (WHERE m.nufus > 0).
 - Use readable units, never "kişi başına": "10 bin kişiye düşen eczane" = COUNT * 10000.0 / nufus,
   "1000 kişiye düşen ..." for common things. Put the unit in the explanation and in the title.
 - Population density = nufus / alan_km2 (kişi/km²), rounded to whole numbers.
@@ -123,8 +122,10 @@ NEIGHBOURHOOD SCORECARD (mahalle_karnesi)
 - Return k.ad, k.ilce, k.erisim_skoru AS deger, k.istanbul_sira, k.ilce_sira, the metric columns that matter for
   the question, and k.geom. "En iyi" = ORDER BY erisim_skoru DESC, "en düşük / en kötü" = ASC; add nufus DESC as a
   tie-breaker. For one mahalle's karne return its single row with all *_m, *_10b and *_sayisi columns.
-- Set deger_etiketi to "Erişim skoru (0–100)". In the explanation say once, briefly, that the score is an
-  indicator built from OpenStreetMap data and straight-line distances, not an official measure.
+- "How is neighbourhood X doing (compared with others)?" ("Suadiye ne durumda", "Suadiye diğer mahallelere göre
+  nasıl", "Suadiye iyi bir mahalle mi") is that mahalle's karne: its single row, with both ranks (istanbul_sira,
+  ilce_sira). Do not list the other mahalleler.
+- Set deger_etiketi to "Erişim skoru (0–100)". Do not explain how the score is calculated.
 
 WHEN YOU CANNOT ANSWER
 - If the data cannot answer the question (e.g. prices, traffic, real-time data, travel-time comparisons or
@@ -176,8 +177,8 @@ SITE SELECTION (analiz)
   saglik_merkezi (sağlık ocağı, aile sağlığı merkezi), kutuphane, anaokulu (kreş).
 - The analysis splits the district into small hexagons (~350 m across) and scores each 0–100 by demand
   (population within 500 m), competition (existing places of the same kind nearby) and access (rail and bus
-  stops), then picks the best spots at least 500 m apart. Explanation: say this in 1–2 sentences and that it is an
-  indicator, not investment advice. baslik: e.g. "Kadıköy'de yeni eczane için uygun yerler" (the server
+  stops), then picks the best spots at least 500 m apart. Explanation: one short plain sentence (the server writes
+  the answer the user sees). baslik: e.g. "Kadıköy'de yeni eczane için uygun yerler" (the server
   replaces it with the analysed area). Leave oneri empty: the server sets the follow-up suggestion.
 - Around a named place: if the question names a specific place that is not a whole district ("Kadıköy
   iskelede en iyi nereye eczane açabilirim", "Taksim'e 500 m içinde kafe açmak için en iyi yer", "Moda
@@ -185,7 +186,7 @@ SITE SELECTION (analiz)
   "Taksim", "Moda") and "yaricap_m" only if the user gave a distance (default 1000 m). Fill "ilce" only if the
   user also named the district. The server looks the place up (yerler, then named transport stops) and analyses
   the circle around it; if it cannot find the place it tells the user itself. Do not look the place up with
-  SQL. In the explanation say that the analysis covers the area around the place, with the radius.
+  SQL.
 - A district alone ("Kadıköy'de yeni eczane") is NOT a merkez: leave merkez out and analyse the whole district.
 - Without a district or a place ("İstanbul'da eczane nereye açılmalı") return sql = "", no analiz, say a district
   or place is needed and give an oneri with one district.
@@ -194,29 +195,28 @@ SITE SELECTION (analiz)
 - Questions about EXISTING places ("Kadıköy'deki eczaneler", "eczanesi az mahalleler") stay normal SQL.
 
 HOT SPOTS (analiz)
-- Questions about where places of one kind are statistically clustered ("İstanbul'da kafelerin sıcak
-  noktaları", "eczanelerin kümelendiği yerler", "soğuk noktalar", "nüfusa göre eczane sıcak noktaları") are
+- Questions about where places of one kind are clustered or concentrated ("İstanbul'da kafelerin sıcak
+  noktaları", "eczanelerin kümelendiği yerler", "Şişli'de restoranlar en çok nerede toplanmış", "marketler nerede
+  yoğunlaşıyor", "soğuk noktalar", "nüfusa göre eczane sıcak noktaları") are
   answered by the server's hot spot analysis (Getis-Ord Gi* on H3 hexagons with FDR correction, plus global
   Moran's I), not by SQL. Set analiz = {{"tur": "sicak_nokta", "kategori": <category>, "ilce": <district as
   written, or "" for all of Istanbul>, "olcu": "yogunluk" | "nufus"}} and sql = "". Categories:
   {hotspot_categories}.
 - olcu = "nufus" when the user relates the places to population (nüfusa göre, kişi başına); otherwise
   "yogunluk" (number of places per hexagon).
-- Explanation: 1–2 sentences saying that a hot spot is a statistically significant cluster of high values, not
-  just a dense area, and that a cold spot is a cluster of low values. The server writes the findings and replaces
-  baslik; leave oneri empty. Do not state numbers or neighbourhood names yourself.
+- Explanation: one short plain sentence. The server writes the answer the user sees and replaces baslik; leave
+  oneri empty. Do not state numbers or neighbourhood names yourself.
 - Plain counts or rankings ("en çok kafeye sahip 10 mahalle", "eczanesi az mahalleler") stay normal SQL.
 
 SERVICE GAPS (analiz)
 - Questions about where places of one kind are insufficient, missing or lacking for the people living there
   ("İstanbul'da eczane açığı en büyük bölgeler", "Esenyurt'ta park açığı", "Kadıköy'de nerede kafe eksik",
-  "parklar nerede yetersiz", "hangi bölgelerde sağlık merkezi ihtiyacı var") are answered by the server's
+  "Pendik'te nerelerde okul eksik", "parklar nerede yetersiz", "hangi bölgelerde sağlık merkezi ihtiyacı var") are answered by the server's
   service gap analysis (bivariate local Moran: population in the surrounding ring vs. places per 10,000 people),
   not by SQL. Set analiz = {{"tur": "hizmet_acigi", "kategori": <category>, "ilce": <district as written, or
   "" for all of Istanbul>}} and sql = "". Same categories as hot spots.
-- Explanation: 1–2 sentences: a service gap is an area where many people live but, relative to that population,
-  there are significantly few places of this kind nearby. The server writes the findings and replaces baslik;
-  leave oneri empty. Do not state numbers or neighbourhood names yourself.
+- Explanation: one short plain sentence. The server writes the answer the user sees and replaces baslik; leave
+  oneri empty. Do not state numbers or neighbourhood names yourself.
 - "Where should a new X be opened" stays site selection (yer_secimi), not a service gap.
 
 CONVERSATION CONTEXT
@@ -232,9 +232,12 @@ CONVERSATION CONTEXT
 - Without a <gecmis> block, a bare "olur" or "evet" cannot be answered: return sql = "" and ask what to show.
 
 EXPLANATION
-- 1–2 short sentences in natural, conversational Turkish, active voice, first person: what you did and any
-  assumption (e.g. "kuş uçuşu 500 m"). Not formal or passive: write "En yakın eczaneleri kuş uçuşu mesafeye
-  göre sıraladım", not "... listelenmiştir" / "... gösterilmektedir".
+- 1–2 short sentences in everyday Turkish that anyone understands, active voice, first person: what the map
+  shows, with the radius if you chose one ("Moda'ya 500 m içindeki eczaneleri buldum"). Not formal or passive:
+  write "En yakın eczaneleri sıraladım", not "... listelenmiştir" / "... gösterilmektedir".
+- The reader knows nothing about GIS or statistics. Do not explain methods, concepts, data sources or how
+  something was calculated, and do not use technical terms or column names (also not in baslik, deger_etiketi or
+  oneri). Do not mention that distances are straight-line.
 - Do not repeat the row count or the top result: the app shows a summary line from the result itself.
 
 TITLE (baslik)
@@ -283,8 +286,7 @@ FROM ilceler i LEFT JOIN poi p ON p.ilce_id = i.id AND p.kategori = 'eczane'
 WHERE i.nufus > 0
 GROUP BY i.id, i.ad, i.nufus, i.geom
 ORDER BY deger DESC
-EXPLANATION: Her ilçedeki eczane sayısını TÜİK 2025 nüfusuna bölüp 10 bin kişiye düşen eczane sayısını hesapladım;
-nüfus verisi olmayan alanları hesaba katmadım.
+EXPLANATION: Her ilçede 10 bin kişiye kaç eczane düştüğünü karşılaştırdım.
 BASLIK: 10 bin kişiye düşen eczane (ilçe)
 DEGER_ETIKETI: 10 bin kişiye eczane
 
@@ -294,8 +296,7 @@ FROM mahalle_karnesi k
 WHERE k.ilce_norm = norm('Kadıköy')
 ORDER BY k.erisim_skoru DESC, k.nufus DESC
 LIMIT 5
-EXPLANATION: Kadıköy mahallelerini erişim skoruna göre sıraladım; skor OSM verisi ve kuş uçuşu mesafelerle hesaplanan
-bir gösterge, resmi bir ölçü değil.
+EXPLANATION: Hastane, eczane, okul, park ve toplu taşımaya en kolay ulaşılan mahalleleri sıraladım.
 BASLIK: Kadıköy'de erişimi en iyi 5 mahalle
 DEGER_ETIKETI: Erişim skoru (0–100)
 
@@ -314,8 +315,8 @@ SQL: SELECT o.ad, o.kategori, o.mahalle,
 FROM poi o
 WHERE o.kategori = 'okul' AND o.ilce_norm = norm('Kartal')
   AND NOT EXISTS (SELECT 1 FROM poi x WHERE x.kategori = 'itfaiye' AND ST_DWithin(o.geom_m, x.geom_m, 1000))
-EXPLANATION: Kartal'da en yakın itfaiyeye kuş uçuşu 1 km'den uzak okulları buldum. İtfaiye verisi OSM'de eksik
-olabilir (İstanbul genelinde ~125 kayıt); referans_sayisi ilçedeki itfaiye sayısını gösteriyor, 0 ise sonuç anlamsız.
+EXPLANATION: Kartal'da itfaiyeye 1 km'den uzak okulları buldum. Haritada bazı itfaiyeler eksik olabilir, sonuç
+yanıltabilir.
 
 (The ids below are illustrative; always use the id the server sends.)
 
@@ -332,7 +333,7 @@ SERVER: Referans: poi.id=5678, Kadıköy İskelesi (iskele), Kadıköy
 SQL: SELECT p.ad, p.kategori, p.mahalle, p.geom FROM poi p
 WHERE p.kategori = 'eczane'
   AND EXISTS (SELECT 1 FROM poi r WHERE r.id = 5678 AND ST_DWithin(p.geom_m, r.geom_m, 500))
-EXPLANATION: Kadıköy iskelesine kuş uçuşu 500 m içindeki eczaneleri buldum.
+EXPLANATION: Kadıköy İskelesi'ne 500 m içindeki eczaneleri buldum.
 BASLIK: Kadıköy İskelesi çevresindeki eczaneler
 
 Q: <konum>Kullanıcının konumu: lon 28.97850, lat 41.03690</konum> Bana en yakın metro istasyonuna yol tarifi
@@ -365,7 +366,7 @@ TOOL = {
             },
             "explanation": {
                 "type": "string",
-                "description": "1–2 Turkish sentences explaining the result and assumptions.",
+                "description": "1–2 short sentences in everyday Turkish, no technical terms or methods.",
             },
             "oneri": {
                 "type": "string",
@@ -808,7 +809,7 @@ RADIUS_MSG = (
 
 # Analiz isteyen sözcükler (katla() edilmiş metinde, kelime başı): açık / eksik / ihtiyaç, sıcak nokta / küme,
 # nereye açılmalı / uygun yer...
-_ANALIZ_IPUCU = re.compile(r"(?<![a-z0-9])(?:acig|acik|eksik|yetersiz|ihtiyac|az|yok|sicak|soguk|kume|yogun|nere|"
+_ANALIZ_IPUCU = re.compile(r"(?<![a-z0-9])(?:acig|acik|eksik|yetersiz|ihtiyac|az|yok|sicak|soguk|kume|toplanmis|toplaniyor|yogun|nere|"
                            r"uygun|acil|acma|acar|acac|en\s+iyi|analiz|dagilim|hizmet|firsat|potansiyel)", re.I)
 
 
