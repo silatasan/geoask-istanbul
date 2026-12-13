@@ -610,21 +610,25 @@ YALNIZ_TRAM = METRO_SQL.replace("'metro_istasyonu'", "'tramvay_duragi'")
 
 
 @pytest.mark.parametrize("q,sql,expected", [
-    ("Sarıyer'de metroya 200 m'den yakın okullar", GENIS_SQL, ("metro_istasyonu", ["metrobus_duragi", "tren_istasyonu"])),
-    ("Sarıyer'de metro istasyonuna yakın okullar", GENIS_SQL, ("metro_istasyonu", ["metrobus_duragi", "tren_istasyonu"])),
+    ("Sarıyer'de metroya 200 m'den yakın okullar", GENIS_SQL, (["metro_istasyonu"], ["metrobus_duragi", "tren_istasyonu"])),
+    ("Sarıyer'de metro istasyonuna yakın okullar", GENIS_SQL, (["metro_istasyonu"], ["metrobus_duragi", "tren_istasyonu"])),
     ("Sarıyer'de metroya 200 m'den yakın okullar", METRO_SQL, None),
-    ("Beyoğlu'nda tramvay durağına yakın kafeler", TRAM_SQL, ("tramvay_duragi", ["metro_istasyonu"])),
+    ("Beyoğlu'nda tramvay durağına yakın kafeler", TRAM_SQL, (["tramvay_duragi"], ["metro_istasyonu"])),
     ("Beyoğlu'nda tramvay durağına yakın kafeler", YALNIZ_TRAM, None),
-    ("Şişli'de metrobüse yakın okullar", GENIS_SQL, ("metrobus_duragi", ["metro_istasyonu", "tren_istasyonu"])),
-    ("Pendik'te Marmaray'a yakın parklar", GENIS_SQL, ("tren_istasyonu", ["metro_istasyonu", "metrobus_duragi"])),
-    ("vapur iskelesine yakın kafeler", GENIS_SQL, ("iskele", ["metro_istasyonu", "metrobus_duragi", "tren_istasyonu"])),
-    ("metro ya da tramvaya yakın okullar", GENIS_SQL, None),          # birden çok tür
+    ("Şişli'de metrobüse yakın okullar", GENIS_SQL, (["metrobus_duragi"], ["metro_istasyonu", "tren_istasyonu"])),
+    ("Pendik'te Marmaray'a yakın parklar", GENIS_SQL, (["tren_istasyonu"], ["metro_istasyonu", "metrobus_duragi"])),
+    ("vapur iskelesine yakın kafeler", GENIS_SQL, (["iskele"], ["metro_istasyonu", "metrobus_duragi", "tren_istasyonu"])),
+    ("metro ya da metrobüse yakın okullar", GENIS_SQL, (["metro_istasyonu", "metrobus_duragi"], ["tren_istasyonu"])),
+    ("metro, metrobüs ya da trene yakın okullar", GENIS_SQL, None),   # hepsinin adı geçiyor
+    ("Taksim'e yakın metro ve tramvay durakları",
+     "SELECT * FROM poi WHERE kategori IN ('metro_istasyonu', 'tramvay_duragi', 'funikuler')",
+     (["metro_istasyonu", "tramvay_duragi"], ["funikuler"])),
     ("raylı sisteme yakın okullar", GENIS_SQL, None),                 # genel ifade
     ("toplu taşıma ve metro durakları", GENIS_SQL, None),
     ("Kadıköy İskelesi'ne 1 km içindeki duraklar", GENIS_SQL, None),  # tür yer adında, istenen genel "duraklar"
     ("Sarıyer'deki okullar", GENIS_SQL, None),                        # tür yok
     ("metroya yakın parklar", METRO_SQL.replace("ST_DWithin", "'rayli_m' = m.kategori AND ST_DWithin"),
-     ("metro_istasyonu", ["rayli_m"])),
+     (["metro_istasyonu"], ["rayli_m"])),
 ])
 def test_transport_scope_issue(q, sql, expected):
     from app.llm import transport_scope_issue
@@ -637,7 +641,7 @@ def test_transport_scope_is_bounced_once_then_model_decides():
         "Fatih'te tramvay durağına 200 m'den yakın parklar", _rows(lambda s: 4))
     assert out.sql == YALNIZ_TRAM and out.attempts == 1 and len(client.calls) == 2
     fb = client.calls[1]["messages"][-1]["content"][0]["content"]
-    assert fb.startswith("The question names one kind of transport") and "kategori = 'tramvay_duragi'" in fb
+    assert fb.startswith("The question names the kind of transport") and "kategori = 'tramvay_duragi'" in fb
     assert "also uses 'metro_istasyonu'" in fb
     client = FakeClient([(GENIS_SQL, "a"), (GENIS_SQL, "ısrar")])
     out = SqlGenerator(AnthropicBackend("sys", "m", client=client)).ask("metroya yakın parklar", _rows(lambda s: 4))

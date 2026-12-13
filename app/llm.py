@@ -723,9 +723,9 @@ MISSING_MEASURE_MSG = (
     "oneri what the data can show instead. If the question actually asks for something the data has (e.g. "
     "'kalabalık mahalle' = population), submit the same answer again.")
 
-# Sorudaki ulaşım sözcüğü → poi.kategori (katla() edilmiş metinde, kelime başı). Soruda tek bir tür geçiyorsa
-# sorgu yalnızca onu kullanmalı; birden çok tür ya da genel bir ifade (raylı sistem, toplu taşıma, ulaşım) geçiyorsa
-# birden çok türe izin var. "metro" metrobüsü kapsamaz.
+# Sorudaki ulaşım sözcüğü → poi.kategori (katla() edilmiş metinde, kelime başı). Soruda tür adı geçiyorsa
+# sorgu yalnızca adı geçen türleri kullanmalı; genel bir ifade (raylı sistem, toplu taşıma, ulaşım) geçiyorsa hepsine
+# izin var. "metro" metrobüsü kapsamaz.
 ULASIM_SOZCUK = {
     "metro_istasyonu": re.compile(r"(?<![a-z0-9])metro(?!bus)", re.I),
     "metrobus_duragi": re.compile(r"(?<![a-z0-9])metrobus", re.I),
@@ -748,23 +748,23 @@ def transport_types(question: str) -> list[str]:
     return [k for k, rx in ULASIM_SOZCUK.items() if rx.search(m)]
 
 
-def transport_scope_issue(question: str, sql: str) -> tuple[str, list[str]] | None:
-    """Soruda tek bir ulaşım türü geçiyor ama SQL başka ulaşım kategorileri de kullanıyor mu?
-    Dönüş: (sorudaki tür, sorgudaki fazla kategoriler) ya da None."""
+def transport_scope_issue(question: str, sql: str) -> tuple[list[str], list[str]] | None:
+    """Soruda ulaşım türü adı geçiyor ama SQL adı geçmeyen ulaşım kategorileri de kullanıyor mu?
+    Dönüş: (sorudaki türler, sorgudaki fazla kategoriler) ya da None."""
     if not sql:
         return None
     turler = transport_types(question)
     m = _katla(question)
-    if len(turler) != 1 or _GENEL_ULASIM.search(m) or _DURAK.search(_TURLU_DURAK.sub(" ", m)):
+    if not turler or _GENEL_ULASIM.search(m) or _DURAK.search(_TURLU_DURAK.sub(" ", m)):
         return None
-    fazla = [k for k in list(ULASIM_SOZCUK) + list(_SAHTE_KATEGORI) if k != turler[0] and f"'{k}'" in sql]
-    return (turler[0], fazla) if fazla else None
+    fazla = [k for k in list(ULASIM_SOZCUK) + list(_SAHTE_KATEGORI) if k not in turler and f"'{k}'" in sql]
+    return (turler, fazla) if fazla else None
 
 
 TRANSPORT_MSG = (
-    "The question names one kind of transport, so the query should use only kategori = '{tur}', but it also "
+    "The question names the kind of transport, so the query should use only {tur}, but it also "
     "uses {cats}. Other kinds of stops count only when the user names them too or asks for rail / public "
-    "transport in general. Rewrite the query with kategori = '{tur}' only. If the user did ask for the others, "
+    "transport in general. Rewrite the query with {tur} only. If the user did ask for the others, "
     "submit the same answer again.")
 
 # Soruda açık bir mesafe ("300 m", "1,5 km", "500 metre") var mı (katla() edilmiş metinde)
@@ -1195,10 +1195,12 @@ class SqlGenerator:
 
             kapsam = None if transport_warned else transport_scope_issue(question, sql)
             if kapsam:
-                # Soruda tek ulaşım türü var ama sorguda başka türler de: bir kez geri besle (deneme hakkından düşmez)
+                # Soruda ulaşım türü adı var ama sorguda adı geçmeyen türler de: bir kez geri besle (deneme hakkından düşmez)
                 transport_warned = True
-                tur, fazla = kapsam
-                errors.append(f"{tur} sorusunda başka ulaşım türü: " + ", ".join(fazla))
+                turler, fazla = kapsam
+                tur = (f"kategori = '{turler[0]}'" if len(turler) == 1
+                       else "kategori IN (" + ", ".join(f"'{k}'" for k in turler) + ")")
+                errors.append(f"{', '.join(turler)} sorusunda başka ulaşım türü: " + ", ".join(fazla))
                 self.backend.add_feedback(state, handle, TRANSPORT_MSG.format(
                     tur=tur, cats=", ".join(f"'{k}'" for k in fazla)))
                 attempt -= 1
